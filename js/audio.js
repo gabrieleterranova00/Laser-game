@@ -102,6 +102,8 @@ export const sfx = {
   lose() { [392, 330, 262].forEach((f, i) => tone({ type: 'triangle', f0: f, dur: 0.35, vol: 0.3, delay: i * 0.2 })); },
   infect() { tone({ type: 'sawtooth', f0: 90, f1: 50, dur: 0.8, vol: 0.35 }); tone({ type: 'square', f0: 140, f1: 70, dur: 0.8, vol: 0.15 }); },
   drone() { tone({ type: 'sawtooth', f0: 880, f1: 1760, dur: 0.25, vol: 0.12 }); },
+  arm() { [880, 1175, 880, 1175].forEach((f, i) => tone({ type: 'square', f0: f, dur: 0.11, vol: 0.16, delay: i * 0.13 })); },
+  tick(hi) { tone({ type: 'square', f0: hi ? 2100 : 1500, dur: hi ? 0.08 : 0.05, vol: 0.14 }); },
   boom() { noise({ dur: 0.6, vol: 0.45, hp: 60, lp: 1200, decay: 2 }); tone({ type: 'sine', f0: 120, f1: 35, dur: 0.45, vol: 0.45 }); },
 };
 

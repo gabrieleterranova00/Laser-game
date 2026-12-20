@@ -28,7 +28,12 @@ export const MODES = {
   ffa: { name: 'Tutti contro tutti', desc: 'Ognuno per sé. Vince chi resta in piedi o chi fa più punti.' },
   team: { name: 'A squadre', desc: 'Rossi contro Blu. Vince la squadra che elimina l’altra o fa più punti.' },
   zombie: { name: 'Zombie', desc: 'Uno parte zombie. Chi viene eliminato diventa zombie. Gli umani devono resistere fino alla fine.' },
+  bomba: { name: 'Assalto', desc: 'Attaccanti contro difensori, una vita a testa. Esce a caso una stanza da difendere: i difensori hanno 10 secondi per andarci. Un attaccante ha il disinnescatore e deve piazzarlo lì; poi i difensori hanno 20 secondi per distruggerlo.' },
 };
+
+// Modalità Assalto: tempi (secondi) e resistenza del disinnescatore
+export const BOMB = { setup: 10, plant: 3, fuse: 20, hp: 160 };
+export const teamMode = (mode) => mode === 'team' || mode === 'bomba';
 
 // Colore del bersaglio n° 1..8
 export const MARKER_COLORS = ['#ff4d5e', '#3c8dff', '#2fd98f', '#ffc940', '#b06bff', '#ff8a3d', '#35d6f0', '#ff6fc1'];
@@ -48,6 +53,7 @@ export const DEFAULT_SETTINGS = {
   drops: true,
   target: 0,
   hostPlays: true,
+  roomCheck: true,
 };
 
 // Danno della pompa in base a quanto è grande il bersaglio nell’inquadratura

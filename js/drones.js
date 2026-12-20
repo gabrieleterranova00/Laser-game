@@ -6,7 +6,7 @@ import { sfx, buzz } from './audio.js';
 
 const DEG = Math.PI / 180;
 
-function rotMatrix(alpha, beta, gamma) {
+export function rotMatrix(alpha, beta, gamma) {
   const x = beta * DEG, y = gamma * DEG, z = alpha * DEG;
   const cX = Math.cos(x), cY = Math.cos(y), cZ = Math.cos(z);
   const sX = Math.sin(x), sY = Math.sin(y), sZ = Math.sin(z);
@@ -17,7 +17,7 @@ function rotMatrix(alpha, beta, gamma) {
   ];
 }
 
-const dirOf = (az, el) => [Math.cos(el) * Math.sin(az), Math.cos(el) * Math.cos(az), Math.sin(el)];
+export const dirOf = (az, el) => [Math.cos(el) * Math.sin(az), Math.cos(el) * Math.cos(az), Math.sin(el)];
 
 export class Drones {
   constructor({ cam, onHud, onHurt, onEnd }) {

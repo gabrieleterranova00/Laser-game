@@ -2,7 +2,7 @@
 // riceve i colpi dichiarati dai giocatori, controlla che siano validi,
 // aggiorna vita e punti e manda lo stato a tutti.
 
-import { WEAPONS, GADGETS, DEFAULT_SETTINGS, MAX_PLAYERS, weaponDamage } from './data.js';
+import { WEAPONS, GADGETS, DEFAULT_SETTINGS, MAX_PLAYERS, weaponDamage, BOMB, teamMode } from './data.js';
 import { makeKeys, open, matchShot } from './geo.js';
 
 const ZOMBIE_MAX = 70;
@@ -201,6 +201,9 @@ export class Host {
       }
       case 'hit': this.onHit(p, this.P(m.target), m); break;
       case 'gshot': this.onGpsShot(p, m); break;
+      case 'plant': this.onPlant(p); break;
+      case 'dhit': this.onDefuserHit(p); break;
+      case 'rooms': if (pid === this.pid) this.setRooms(m.rooms); break;
       case 'pos': {
         if (!p) return;
         if (m.me && pid === this.pid) this.setPos(p, m.me);
@@ -223,7 +226,7 @@ export class Host {
     const s = this.state;
     if (s.phase !== 'lobby' || !n) return;
     const o = s.settings;
-    if (['ffa', 'team', 'zombie'].includes(n.mode)) o.mode = n.mode;
+    if (['ffa', 'team', 'zombie', 'bomba'].includes(n.mode)) o.mode = n.mode;
     if (['marker', 'color', 'gps'].includes(n.det)) o.det = n.det;
     if (n.lives !== undefined) o.lives = clampInt(n.lives, 0, 20, 3);
     if (n.time !== undefined) o.time = clampInt(n.time, 0, 3600, 300);
@@ -231,6 +234,7 @@ export class Host {
     if (n.target !== undefined) o.target = clampInt(n.target, 0, 100, 0);
     if (typeof n.ff === 'boolean') o.ff = n.ff;
     if (typeof n.drops === 'boolean') o.drops = n.drops;
+    if (typeof n.roomCheck === 'boolean') o.roomCheck = n.roomCheck;
     if (typeof n.hostPlays === 'boolean') {
       o.hostPlays = n.hostPlays;
       const me = this.P(this.pid);
@@ -246,9 +250,10 @@ export class Host {
     const st = s.settings;
     const ps = s.players.filter(p => !p.spec && p.on);
     if (!ps.length) return;
+    if (st.mode === 'bomba' && !(s.rooms && s.rooms.length)) return;
     s.round++;
     // squadre bilanciate se una è vuota
-    if (st.mode === 'team' && ps.length >= 2 && (ps.every(p => p.team === 0) || ps.every(p => p.team === 1))) {
+    if (teamMode(st.mode) && ps.length >= 2 && (ps.every(p => p.team === 0) || ps.every(p => p.team === 1))) {
       ps.forEach((p, i) => { p.team = i % 2; });
     }
     for (const p of s.players) {
@@ -266,6 +271,19 @@ export class Host {
         z.zombie = true; z.max = ZOMBIE_MAX; z.hp = ZOMBIE_MAX;
       }
     }
+    s.bomb = null;
+    if (st.mode === 'bomba') {
+      // una vita a testa; chi difende cambia a ogni partita; stanza e portatore a caso
+      for (const p of ps) p.lives = 1;
+      const def = s.round % 2;
+      const room = s.rooms[Math.floor(Math.random() * s.rooms.length)];
+      const att = ps.filter(p => p.team !== def);
+      s.bomb = {
+        def, room: room.id, name: room.name, phase: 'setup', setupEnds: 0,
+        carrier: att.length ? att[Math.floor(Math.random() * att.length)].id : null,
+        hp: BOMB.hp, max: BOMB.hp, boomAt: 0, by: null,
+      };
+    }
     s.phase = 'countdown';
     s.startAt = now + 5000;
     s.endsAt = 0;
@@ -278,6 +296,7 @@ export class Host {
   toLobby() {
     const s = this.state;
     s.phase = 'lobby';
+    s.bomb = null;
     s.winner = null;
     s.drop = null;
     for (const p of s.players) {
@@ -297,15 +316,21 @@ export class Host {
   canHurt(a, b) {
     const st = this.state.settings;
     if (a === b) return false;
-    if (st.mode === 'team' && a.team === b.team && !st.ff) return false;
+    if (teamMode(st.mode) && a.team === b.team && !st.ff) return false;
     if (st.mode === 'zombie' && a.zombie === b.zombie) return false;
     return true;
+  }
+
+  // nei 10 secondi in cui i difensori si posizionano non spara nessuno
+  armed() {
+    const B = this.state.bomb;
+    return !(B && B.phase === 'setup');
   }
 
   onHit(a, b, m) {
     const s = this.state;
     const now = Date.now();
-    if (s.phase !== 'play' || !this.active(a) || !this.active(b)) return;
+    if (s.phase !== 'play' || !this.active(a) || !this.active(b) || !this.armed()) return;
     if (!this.canHurt(a, b)) return;
     const w = WEAPONS[a.lo.w] || WEAPONS.impulso;
     if (now - (a.lastHit || 0) < w.rate * 0.6) return;
@@ -375,6 +400,9 @@ export class Host {
         this.emit({ t: 'infect', by: a.id, to: b.id });
       }
       b.respAt = now + st.resp * 1000;
+    } else if (st.mode === 'bomba') {
+      b.lives = 0;
+      b.out = true;
     } else {
       if (st.lives > 0) {
         b.lives--;
@@ -383,6 +411,54 @@ export class Host {
       if (!b.out) b.respAt = now + st.resp * 1000;
     }
     this.emit({ t: 'kill', by: a.id, to: b.id, out: b.out });
+    const B = s.bomb;
+    if (B && B.carrier === b.id && B.phase !== 'planted') {
+      // il disinnescatore passa a un altro attaccante ancora in gioco
+      const next = this.participants().filter(p => p.team !== B.def && !p.out && !p.dead);
+      B.carrier = next.length ? next[Math.floor(Math.random() * next.length)].id : null;
+      if (B.carrier) this.emit({ t: 'carrier', to: B.carrier });
+    }
+  }
+
+  // ---- modalità Assalto ----
+  setRooms(list) {
+    if (!Array.isArray(list)) return;
+    this.state.rooms = list
+      .filter(r => r && typeof r.id === 'string' && typeof r.name === 'string')
+      .slice(0, 12)
+      .map(r => ({ id: r.id.slice(0, 16), name: r.name.slice(0, 24), n: Number(r.n) || 0 }));
+    this.mark();
+  }
+
+  onPlant(a) {
+    const s = this.state;
+    const B = s.bomb;
+    if (s.phase !== 'play' || !B || B.phase !== 'attack' || !this.active(a) || B.carrier !== a.id) return;
+    const now = Date.now();
+    B.phase = 'planted';
+    B.by = a.id;
+    B.boomAt = now + BOMB.fuse * 1000;
+    s.endsAt = B.boomAt;
+    this.emit({ t: 'planted', by: a.id });
+  }
+
+  onDefuserHit(a) {
+    const s = this.state;
+    const B = s.bomb;
+    if (s.phase !== 'play' || !B || B.phase !== 'planted' || !this.active(a) || a.team !== B.def) return;
+    const now = Date.now();
+    const w = WEAPONS[a.lo.w] || WEAPONS.impulso;
+    if (now - (a.lastDHit || 0) < w.rate * 0.6) return;
+    a.lastDHit = now;
+    a.hits++;
+    let dmg = w.dmg;
+    if (a.odUntil > now) dmg *= 2;
+    B.hp = Math.max(0, B.hp - dmg);
+    this.emit({ t: 'dhit', by: a.id, hp: B.hp });
+    if (B.hp <= 0) {
+      B.phase = 'done';
+      this.end({ type: 'team', team: B.def, why: 'destroyed', by: a.id });
+    }
   }
 
   onGadget(a, gk) {
@@ -423,6 +499,7 @@ export class Host {
     if (s.phase === 'countdown' && now >= s.startAt) {
       s.phase = 'play';
       s.endsAt = s.settings.time > 0 ? now + s.settings.time * 1000 : 0;
+      if (s.bomb) { s.bomb.setupEnds = now + BOMB.setup * 1000; s.endsAt = s.bomb.setupEnds; }
       this.nextDropAt = now + rand(35000, 60000);
       this.emit({ t: 'go' });
     }
@@ -442,7 +519,7 @@ export class Host {
           this.emit({ t: 'dropGone' });
         } else if (!s.drop && now >= this.nextDropAt && this.nextDropAt) {
           const kinds = ['cura', 'scudo', 'potenza'];
-          if (s.settings.lives > 0 && s.settings.mode !== 'zombie') kinds.push('vita');
+          if (s.settings.lives > 0 && s.settings.mode !== 'zombie' && s.settings.mode !== 'bomba') kinds.push('vita');
           s.drop = { id: Math.random().toString(36).slice(2, 8), kind: kinds[Math.floor(Math.random() * kinds.length)], until: now + 12000 };
           this.emit({ t: 'drop', kind: s.drop.kind });
         }
@@ -503,8 +580,30 @@ export class Host {
       }
     } else if (st.mode === 'zombie') {
       if (multi && !ps.some(p => !p.zombie)) return this.end({ type: 'zombies' });
+    } else if (st.mode === 'bomba' && s.bomb) {
+      return this.checkBomb(now, ps);
     }
     if (s.endsAt && now >= s.endsAt) this.end(this.timeWinner());
+  }
+
+  checkBomb(now, ps) {
+    const s = this.state;
+    const B = s.bomb;
+    const def = B.def, att = 1 - def;
+    if (B.phase === 'setup' && now >= B.setupEnds) {
+      B.phase = 'attack';
+      s.endsAt = s.settings.time > 0 ? now + s.settings.time * 1000 : 0;
+      this.emit({ t: 'attack' });
+    }
+    const alive = (t) => ps.some(p => p.team === t && !p.out);
+    const has = (t) => ps.some(p => p.team === t);
+    if (has(def) && !alive(def)) return this.end({ type: 'team', team: att, why: 'elim' });
+    if (B.phase === 'planted') {
+      if (now >= B.boomAt) { B.phase = 'done'; return this.end({ type: 'team', team: att, why: 'boom', by: B.by }); }
+      return;
+    }
+    if (has(att) && !alive(att)) return this.end({ type: 'team', team: def, why: 'elim' });
+    if (B.phase === 'attack' && s.endsAt && now >= s.endsAt) return this.end({ type: 'team', team: def, why: 'time' });
   }
 
   end(winner, stopped) {

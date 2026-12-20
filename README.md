@@ -21,7 +21,8 @@ Sul telefono puoi poi fare “Aggiungi a Home” per aprirlo come un’app.
    - **Persone + posizione**: niente da stampare né magliette. Il gioco riconosce le persone e, con GPS e bussola dei telefoni, capisce a quale giocatore stai sparando: se colpisci qualcuno che non gioca non succede niente. Funziona all’aperto (al chiuso il GPS non è preciso). Le posizioni arrivano cifrate solo al telefono dell’host e non vengono salvate.
 3. Ognuno sceglie un’arma (Pistola, Mitra, Cecchino, Pompa) e due gadget (Scudo, Medikit, Perforanti, Flashbang, Nastro).
 4. Si gioca col telefono in orizzontale (il gioco si gira da solo, anche col blocco rotazione): a sinistra MIRA e RICARICA, a destra FUOCO e i colpi rimasti. Non c’è un mirino sullo schermo: senza mirare i colpi si disperdono, mirando vanno dove punta l’arma.
-5. Modalità: Tutti contro tutti, A squadre, Zombie. In più l’allenamento da soli contro i droni.
+5. Modalità: Tutti contro tutti, A squadre, Zombie, Assalto. In più l’allenamento da soli contro i droni.
+6. **Assalto** (squadre, una vita a testa): l’host scansiona prima le stanze della casa (almeno 2). A ogni partita esce a caso la stanza da difendere; i difensori hanno 10 secondi per arrivarci. Un attaccante porta il disinnescatore e lo piazza nella stanza tenendo premuto PIAZZA per 3 secondi; poi i difensori hanno 20 secondi per distruggerlo sparandogli. Con “Prova la mira” si vede in che stanza il telefono pensa di essere. Se il riconoscimento non funziona, si spegne “Controllo della stanza” e vale la parola dei giocatori.
 
 Tutte le regole sono nella schermata “Come si gioca”.
 
@@ -33,6 +34,7 @@ Tutte le regole sono nella schermata “Come si gioca”.
 - `js/geo.js`: GPS e bussola per “Persone + posizione”: direzione della fotocamera, cifratura delle posizioni (ECDH + AES-GCM) e scelta del giocatore colpito, fatta dall’host.
 - `js/weapon.js` e `js/weapon-art.js`: l’arma in prima persona, rinculo, fiammata, bossoli, traccianti e animazione di ricarica. La pistola usa le foto in `img/` (fianco, mira, vista laterale, caricatore e mano, sfondo tolto); le altre armi sono ancora disegni SVG.
 - `js/drones.js`: allenamento con i droni; usa il giroscopio per tenerli fermi nella stanza.
+- `js/rooms.js` e `js/defuser.js`: modalità Assalto. Ogni stanza scansionata diventa una trentina di impronte (vettori del modello MobileNet di MediaPipe, non foto), salvate sul telefono dell’host e mandate agli altri all’inizio; in partita ogni telefono confronta quello che inquadra con le impronte per capire in che stanza è. Il disinnescatore è disegnato sopra la fotocamera e, col giroscopio, resta fermo in un punto della stanza.
 - Nessun dato viene salvato su un server: la partita vive nei telefoni dei giocatori.
 
 Librerie incluse in `vendor/`: mqtt.js (MIT), js-aruco2 (MIT), qrcode-generator (MIT).

@@ -476,3 +476,42 @@ body.rotm90 #v-game, body.rotm90 .rot-layer {
 }
 body.rot90 #cam, body.rotm90 #cam { position: absolute; }
 body.rot90, body.rotm90 { overflow: hidden; }
+
+/* ---- modalità Assalto ---- */
+.rooms { list-style: none; margin: 8px 0 10px; padding: 0; display: grid; gap: 8px; }
+.rooms li { display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 14px; background: var(--panel2); border-radius: 14px; }
+.rooms .nm { flex: 1; font-weight: 600; line-height: 1.25; }
+.rooms .nm small { display: block; color: var(--mute); font-weight: 500; font-size: 13px; }
+.end-head .why { color: var(--mute); font-weight: 600; margin: 10px auto 0; max-width: 520px; }
+
+.bomb { position: absolute; left: 50%; top: calc(62px + var(--safe-t)); transform: translateX(-50%); display: none; text-align: center; pointer-events: none; max-width: min(560px, 64%); }
+.bomb.on { display: grid; justify-items: center; gap: 4px; }
+.bomb .bt { font: 700 17px/1.2 var(--disp); background: rgba(10, 12, 18, .7); padding: 7px 14px; border-radius: 12px; box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .08); }
+.bomb.def .bt { box-shadow: inset 0 0 0 2px rgba(60, 141, 255, .5); }
+.bomb.att .bt { box-shadow: inset 0 0 0 2px rgba(255, 201, 64, .5); }
+.bomb .bt b { color: var(--gold); }
+.bomb .n { display: inline-block; min-width: 1.6em; margin-left: 6px; padding: 0 6px; border-radius: 8px; background: rgba(255, 255, 255, .12); }
+.bomb.armed .bt { background: rgba(120, 10, 25, .82); box-shadow: inset 0 0 0 2px #ff4d5e; animation: armed .5s steps(2, start) infinite; }
+.bomb.armed .n { background: #ff4d5e; color: #fff; }
+.bomb small { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 700; background: rgba(10, 12, 18, .6); padding: 3px 10px; border-radius: 99px; color: #cfe; }
+.bomb small svg, .chip.room svg { width: 14px; height: 14px; }
+.chip.room small { color: var(--mute); font-weight: 600; margin-left: 4px; }
+@keyframes armed { 50% { box-shadow: inset 0 0 0 2px #ff4d5e, 0 0 24px rgba(255, 77, 94, .7); } }
+#v-game.mode-practice .bomb { display: none; }
+#v-game.has-bomb .pop { top: max(calc(50% - 64px), calc(134px + var(--safe-t))); }
+
+.plant { position: absolute; left: 50%; bottom: calc(18px + var(--safe-b)); transform: translateX(-50%); display: none; align-items: center; gap: 10px;
+  border: 0; border-radius: 18px; padding: 14px 20px 14px 16px; font: 700 18px var(--disp); letter-spacing: .06em; color: #c8ced8;
+  background: rgba(40, 44, 52, .88); touch-action: none; -webkit-user-select: none; user-select: none; --p: 0; }
+.plant.on { display: inline-flex; }
+.plant.ready { color: #2a1d00; background: linear-gradient(90deg, #ff8a3d calc(var(--p) * 100%), var(--gold) calc(var(--p) * 100%)); box-shadow: 0 8px 30px -6px rgba(255, 201, 64, .7); }
+.plant i { width: 26px; height: 26px; border-radius: 6px; border: 3px solid currentColor; position: relative; }
+.plant i::after { content: ''; position: absolute; left: 50%; top: 50%; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: #ff3b54; }
+
+.scan { position: absolute; inset: 0; display: none; }
+.scan.on { display: block; }
+.scan-frame { position: absolute; inset: 7% 6%; border: 3px dashed rgba(255, 255, 255, .7); border-radius: 18px; pointer-events: none; }
+.scan-prog { height: 8px; border-radius: 99px; background: rgba(255, 255, 255, .15); overflow: hidden; margin: 4px 0 12px; }
+.scan-prog i { display: block; height: 100%; width: 0; background: var(--mint); border-radius: 99px; transition: width .2s linear; }
+#scan-go .btn { width: 100%; }
+#scan-go:empty { display: none; }
