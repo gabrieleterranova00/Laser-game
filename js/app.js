@@ -1,17 +1,17 @@
-import { Net } from './net.js?v=22';
-import { Host, loadSavedHost, clearSavedHost } from './host.js?v=22';
-import { Camera } from './camera.js?v=22';
-import { Vision, chroma, colorDist } from './detect.js?v=22';
-import { Drones } from './drones.js?v=22';
-import { WeaponView } from './weapon.js?v=22';
-import { Geo, makeKeys, seal } from './geo.js?v=22';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=22';
-import { Defuser } from './defuser.js?v=22';
-import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=22';
+import { Net } from './net.js?v=23';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=23';
+import { Camera } from './camera.js?v=23';
+import { Vision, chroma, colorDist } from './detect.js?v=23';
+import { Drones } from './drones.js?v=23';
+import { WeaponView } from './weapon.js?v=23';
+import { Geo, makeKeys, seal } from './geo.js?v=23';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=23';
+import { Defuser } from './defuser.js?v=23';
+import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=23';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, teamMode,
   HEAD_MULT, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js?v=22';
+} from './data.js?v=23';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -512,11 +512,12 @@ const XRAY_WHY = {
   loading: 'Riconoscimento non ancora pronto',
   nocam: 'Fotocamera non pronta',
 };
-const XRAY_COL = [null, [255, 77, 94], [255, 150, 60], [51, 225, 120], [255, 220, 64]];
+const XRAY_COL = [null, [255, 77, 94], [255, 150, 60], [51, 225, 120], [255, 220, 64], [80, 165, 255], [170, 215, 255]];
 
 const NOHIT = {
   nobody: 'Non è un giocatore',
   nophone: 'Non ha il telefono in mano: non gioca',
+  void: 'Annullato: non ha il telefono in mano',
   who: 'Non so chi è: registrate i vestiti',
   dead: 'È già eliminato',
   ally: 'È un alleato!',
@@ -1003,6 +1004,7 @@ function loop(t) {
   fctx.clearRect(0, 0, W, H);
   const now = performance.now();
   drawXray(now);
+  pendStep(now);
   syncWeapon();
   const w = WEAPONS[curWeapon()];
   if (A.reloadUntil && now >= A.reloadUntil) {
@@ -1483,8 +1485,13 @@ function sagomaResult(aim, s) {
     hitAnim(aim.head ? 'head' : 'hit', pt);
     sfx.hitConfirm();
     hitHaptic(aim.head);
-    showDmg(t ? t.id : 'prova', Math.round(weaponDamage(s.wk, aim.r) * (aim.head ? HEAD_MULT : 1)), pt, aim.head);
+    const key = t ? t.id : 'prova';
+    const dmg = Math.round(weaponDamage(s.wk, aim.r) * (aim.head ? HEAD_MULT : 1));
+    showDmg(key, dmg, pt, aim.head);
     popMsg(t ? `${aim.head ? 'In testa' : 'Colpito'}: ${t.name}` : aim.head ? 'Giocatore colpito in testa' : 'Giocatore colpito', t ? pColor(t) : '#fff');
+    // nella prova "chi non gioca" (nessun avversario) passa dallo stesso controllo
+    const check = who.check || (who.why === 'alone' && A.S && A.S.settings.phoneCheck !== false && !aim.player);
+    if (check) pendCheck(aim.track, () => {}, () => { undoDmg(key, dmg); voidHit(); });
     return;
   }
   if (!t) { noHit(who.why); return; }
@@ -1492,10 +1499,48 @@ function sagomaResult(aim, s) {
   if (!canHurt(me(), t)) { noHit('ally'); return; }
   if (!isActive(me())) return;
   gun.confirm(s.tracers);
-  A.hitPts[t.id] = { x: s.px, y: s.py, at: s.now };
-  send({ t: 'hit', target: t.id, w: s.wk, r: aim.r, head: !!aim.head });
   hitAnim(aim.head ? 'head' : 'hit', pt);
   hitHaptic(aim.head);
+  // il colpo si vede subito; il danno parte appena è sicuro che è un giocatore (al massimo un attimo
+  // dopo), oppure si annulla se si vede che non ha il telefono
+  const go = () => {
+    if (A.camMode !== s.camMode || A.camEpoch !== s.epoch || !isActive(me())) return;
+    A.hitPts[t.id] = { x: s.px, y: s.py, at: s.now };
+    send({ t: 'hit', target: t.id, w: s.wk, r: aim.r, head: !!aim.head });
+  };
+  if (who.check) pendCheck(aim.track, go, voidHit);
+  else go();
+}
+
+// Colpi in attesa del controllo del telefono: valgono se la persona risulta un giocatore o se entro
+// PEND_MS non si è visto chiaramente che non ha il telefono; si annullano se lo si vede
+const PEND_MS = 1200;
+const pend = [];
+function pendCheck(track, ok, no) {
+  pend.push({ track, ok, no, until: performance.now() + PEND_MS, epoch: A.camEpoch });
+}
+function pendStep(now) {
+  if (!pend.length) return;
+  const snap = vision.tracks || [];
+  for (let i = pend.length - 1; i >= 0; i--) {
+    const p = pend[i];
+    if (p.epoch !== A.camEpoch) { pend.splice(i, 1); continue; }
+    const tr = snap.find(x => x.id === p.track);
+    const v = tr ? tr.verdict : null;
+    if (v === 'yes' || (v !== 'no' && now > p.until)) { pend.splice(i, 1); p.ok(); }
+    else if (v === 'no') { pend.splice(i, 1); p.no(); }
+  }
+}
+function voidHit() {
+  A.noHitAt = 0;
+  noHit('void');
+}
+function undoDmg(key, dmg) {
+  const d = A.dmgNums.get(key);
+  if (!d) return;
+  d.sum -= dmg;
+  if (d.sum <= 0) { d.el.remove(); A.dmgNums.delete(key); clearTimeout(d.tm); return; }
+  d.el.textContent = String(Math.round(d.sum));
 }
 
 // Prova con "Hitbox": per un attimo si vede dove entravano i colpi in quell'istante (verde = giocatore,
@@ -1562,16 +1607,22 @@ function whoIsIt(aim) {
   const s = A.S, m = me();
   if (!s) return { why: 'alone' };
   const st = s.settings;
-  if (st.phoneCheck !== false && !aim.player) return { why: 'nophone' };
+  // prima la hitbox: se non si è visto il telefono ma nemmeno che non ce l'ha, il colpo vale e si
+  // controlla ancora un attimo (check); si scarta subito solo chi si vede bene che non ce l'ha
+  let check = false;
+  if (st.phoneCheck !== false && !aim.player) {
+    if (aim.verdict !== 'unknown') return { why: 'nophone' };
+    check = true;
+  }
   const practice = A.camMode === 'practice';
   const others = s.players.filter(p => p.id !== A.pid && !p.spec && (practice ? p.on : p.inGame && !p.out));
   const foes = practice ? others : others.filter(p => isActive(p) && canHurt(m, p));
   const withCol = others.filter(p => p.col);
   if (withCol.length && aim.labs && aim.labs.length) {
     const c = withCol.map(p => ({ p, d: Math.min(...aim.labs.map(l => colorDist(l, p.col.lab))) })).sort((a, b) => a.d - b.d);
-    if (c[0].d < 24 && (!c[1] || c[1].d - c[0].d > 5)) return { t: c[0].p };
+    if (c[0].d < 24 && (!c[1] || c[1].d - c[0].d > 5)) return { t: c[0].p, check };
   }
-  if (foes.length === 1) return { t: foes[0] };
+  if (foes.length === 1) return { t: foes[0], check };
   // l'avversario c'è ma è appena stato eliminato (aspetta di rientrare): lo dico, non "non gioca"
   if (!foes.length) return { why: practice ? 'alone' : others.some(p => !isActive(p) && canHurt(m, p)) ? 'dead' : 'nobody' };
   return { why: 'who' };
@@ -1722,7 +1773,7 @@ function renderHud() {
       if (A._ch !== ch) { A._ch = ch; $('#chips').innerHTML = ch; }
     } else if (A.camMode === 'practice' && A.xrayOn) {
       const xs = A.xs || { n: 0 };
-      const ch = `<span class="chip xray">Hitbox<i style="background:#33e178"></i>giocatore<i style="background:#ff4d5e"></i>non gioca<i style="background:#ffdc40"></i>testa${xs.n ? ` · sul corpo ${xs.hit}/${xs.n} · ${xs.ms} ms` : ''}</span>`;
+      const ch = `<span class="chip xray">Hitbox<i style="background:#33e178"></i>giocatore<i style="background:#50a5ff"></i>da verificare<i style="background:#ff4d5e"></i>non gioca<i style="background:#ffdc40"></i>testa${xs.n ? ` · sul corpo ${xs.hit}/${xs.n} · ${xs.ms} ms` : ''}</span>`;
       if (A._ch !== ch) { A._ch = ch; $('#chips').innerHTML = ch; }
     } else if (A.camMode === 'practice' && s?.settings.mode === 'bomba') {
       // nella prova si vede in che stanza ti trova (per controllare le scansioni)
@@ -2453,7 +2504,7 @@ window.addEventListener('beforeunload', () => {
 // ---------------------------------------------------------------- versione
 // Il telefono tiene in memoria la pagina per un po': se online c'è una versione più nuova, la
 // ricarico con un indirizzo diverso, così arriva quella giusta. Mai durante una partita.
-const APP_VERSION = 22;
+const APP_VERSION = 23;
 async function checkUpdate() {
   if (A.camMode || A.room) return;
   try {

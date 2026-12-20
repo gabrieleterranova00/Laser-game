@@ -216,6 +216,20 @@ export function bodyFrame(lm) {
 
 // Tiene il telefono davanti a sé con due mani, come chi gioca? (in orizzontale, all'altezza
 // di petto/viso). Chi ha le braccia giù, il telefono in tasca o all'orecchio non conta.
+// Si vede chiaramente che NON tiene un telefono: braccia e polsi ben visibili e mani lontane tra
+// loro, oppure braccia giù lungo i fianchi, oppure braccia conserte. (Mani vicine davanti al corpo,
+// anche in basso, non bastano a dire di no: potrebbe tenerlo lì.)
+export function clearlyNoPhone(lm, f = bodyFrame(lm)) {
+  const { S, T } = f;
+  const a = lm[WR_L], b = lm[WR_R], ea = lm[EL_L], eb = lm[EL_R];
+  if (![a, b, ea, eb].every(p => p.v > 0.6)) return false;
+  const apart = dist(a, b) > T * 0.85;
+  const hanging = [[a, ea], [b, eb]].every(([w, e]) => (w.y - S.y) / T > 0.8 && w.y > e.y + T * 0.2);
+  const shx = lm[SH_L].x - lm[SH_R].x;
+  const crossed = Math.abs(shx) > T * 0.3 && (a.x - b.x) * shx < 0 && Math.abs(a.x - b.x) > T * 0.22;
+  return apart || hanging || crossed;
+}
+
 export function holdsPhone(lm, f = bodyFrame(lm)) {
   const { S, T } = f;
   const a = lm[WR_L], b = lm[WR_R];
@@ -473,7 +487,7 @@ export class SagomaEngine {
         best.score = Math.max(b.s, best.score * 0.8);
         used.add(best);
       } else {
-        const tr = { id: ++this.trackN, box: b, seenAt: now, turnAt: turn, k, poseAt: 0, pose: null, phoneAt: -1e9, score: b.s, noPose: 0, hist: [], phoneSeen: [], look: null, lookAt: -1e9 };
+        const tr = { id: ++this.trackN, box: b, seenAt: now, turnAt: turn, k, poseAt: 0, pose: null, phoneAt: -1e9, score: b.s, noPose: 0, hist: [], phoneSeen: [], look: null, lookAt: -1e9, neg: 0, negAt: -1e9 };
         this.tracks.push(tr);
         used.add(tr);
       }
@@ -487,6 +501,7 @@ export class SagomaEngine {
       tr.phoneSeen = [...tr.phoneSeen.filter(t => now - t < 700), now];
       // visto due volte di fila (anche se lo scheletro non si trova, es. il telefono copre la faccia)
       if (tr.phoneSeen.length >= 2) {
+        tr.neg = 0;
         tr.phoneAt = now;
         if (tr.pose && now - tr.pose.at < 400) { tr.look = this.torsoColors(tr); tr.lookAt = now; }
       }
@@ -580,7 +595,7 @@ export class SagomaEngine {
     const prev = tr.pose && now - tr.pose.at < 700 ? tr.pose : null;
     if (prev) {
       const r = (P.fr.T / (this.g.k || 1)) / (prev.fr.T / (prev.k || 1));
-      if (r > 1.9 || r < 0.52) { tr.hist = []; tr.phoneAt = -1e9; tr.phoneSeen = []; tr.look = null; tr.lookAt = -1e9; }
+      if (r > 1.9 || r < 0.52) { tr.hist = []; tr.phoneAt = -1e9; tr.phoneSeen = []; tr.look = null; tr.lookAt = -1e9; tr.neg = 0; }
     }
     P.k = this.g.k || 1;
     tr.pose = P;
@@ -592,6 +607,9 @@ export class SagomaEngine {
     const phoneNow = tr.phoneSeen.length && now - tr.phoneSeen[tr.phoneSeen.length - 1] < 300 && !!this.phoneOf(tr);
     tr.hist = [...(tr.hist || []).slice(-3), (holdsPhone(P.lm, P.fr) && handsSeen(P)) || phoneNow];
     if (tr.hist.filter(Boolean).length >= 2) tr.phoneAt = now;
+    // quante volte di fila (in fotogrammi diversi) si vede chiaramente che non ha il telefono
+    if (tr.hist[tr.hist.length - 1]) tr.neg = 0;
+    else if (!phoneNow && clearlyNoPhone(P.lm, P.fr) && handsSeen(P) && now - tr.negAt > 60) { tr.neg++; tr.negAt = now; }
     // i vestiti di quando l'ho visto col telefono in mano (proprio adesso, non per i controlli di
     // prima); poi controllo che siano sempre quelli
     if (now - tr.phoneAt < PLAYER_KEEP) {
@@ -807,7 +825,7 @@ export class SagomaEngine {
       this.diag = 'hit';
       // se lo scheletro non si può calcolare (modello non caricato), non posso controllare il telefono
       const player = this.poseState === 'failed' || this.isPlayer(tr, now);
-      return { pid: null, track: tr.id, head: h.head, player, r: (tr.box.h / g.H) * 0.4, labs: this.torsoColors(tr) };
+      return { pid: null, track: tr.id, head: h.head, player, verdict: this.verdict(tr, now), r: (tr.box.h / g.H) * 0.4, labs: this.torsoColors(tr) };
     }
     return null;
   }
@@ -819,8 +837,16 @@ export class SagomaEngine {
     return since < PHONE_GRACE || (since < PLAYER_KEEP && now - tr.lookAt < 1200);
   }
 
+  // 'yes' = giocatore, 'no' = si è visto bene (2 volte di fila) che non ha il telefono, 'unknown' =
+  // non si può dire (braccia coperte, troppo vicino, appena comparso): il colpo vale, salvo smentita
+  verdict(tr, now) {
+    if (this.poseState === 'failed' || this.isPlayer(tr, now)) return 'yes';
+    return tr.neg >= 2 ? 'no' : 'unknown';
+  }
+
   // Dove entrano i colpi adesso (solo per la prova con "Hitbox" acceso): griglia sullo schermo di
-  // gioco, 0 = niente, 1 corpo e 2 testa di chi non gioca, 3 corpo e 4 testa di un giocatore
+  // gioco, 0 = niente, 1 corpo e 2 testa di chi non gioca, 3 corpo e 4 testa di un giocatore,
+  // 5 corpo e 6 testa di chi è da verificare (il colpo vale salvo smentita)
   xray(now, step = 6) {
     const g = this.g;
     if (!g) return null;
@@ -828,7 +854,8 @@ export class SagomaEngine {
     const data = new Uint8Array(cols * rows);
     for (const tr of this.tracks) {
       if (now - tr.seenAt > 400) continue;
-      const pl = this.poseState === 'failed' || this.isPlayer(tr, now);
+      const v = this.verdict(tr, now);
+      const base = v === 'yes' ? 2 : v === 'no' ? 0 : 4;
       const bs = [tr.box, tr.pose ? tr.pose.bb : null].filter(Boolean);
       const x0 = Math.min(...bs.map(q => q.x - q.w * 0.12)), x1 = Math.max(...bs.map(q => q.x + q.w * 1.12));
       const y0 = Math.min(...bs.map(q => q.y - q.h * 0.06)), y1 = Math.max(...bs.map(q => q.y + q.h * 1.06));
@@ -837,7 +864,7 @@ export class SagomaEngine {
           const i = r * cols + c;
           if (data[i]) continue;
           const h = this.bodyHit(tr, (c + 0.5) * step, (r + 0.5) * step, 1);
-          if (h) data[i] = (h.head ? 2 : 1) + (pl ? 2 : 0);
+          if (h) data[i] = (h.head ? 2 : 1) + base;
         }
       }
     }
@@ -851,6 +878,8 @@ export class SagomaEngine {
       box: tr.box,
       score: tr.score,
       player: this.isPlayer(tr, now),
+      verdict: this.verdict(tr, now),
+      neg: tr.neg,
       pose: tr.pose ? { lm: tr.pose.lm, fr: tr.pose.fr, bb: tr.pose.bb, age: now - tr.pose.at, mask: !!tr.pose.mask } : null,
       seg: !!tr.seg,
     }));
