@@ -6,6 +6,9 @@
 
 // quanto resta "giocatore" una persona dopo l'ultima volta che l'ho vista col telefono in mano
 export const PHONE_GRACE = 1500;
+// Chi è stato riconosciuto come giocatore resta giocatore finché lo seguo senza perderlo e ha
+// gli stessi vestiti (anche se abbassa il telefono per un attimo, si gira o corre)
+export const PLAYER_KEEP = 12000;
 // se il telefono di chi gioca gira più di così tra un controllo e l'altro, la scena è cambiata:
 // le persone che vedo adesso le ricontrollo da capo (non "ereditano" il telefono di chi c'era prima)
 const TURN_RESET = 20;
@@ -46,6 +49,18 @@ export function rgbToLab(r, g, b) {
 export function colorDist(a, b) {
   const dL = (a[0] - b[0]) * 0.45;
   return Math.hypot(dL, a[1] - b[1], a[2] - b[2]);
+}
+
+// Stessi vestiti? Colori del busto presi nello stesso modo (4 punti, o 1 senza scheletro)
+export function sameLook(a, b) {
+  if (!a || !b || !a.length || !b.length) return false;
+  if (a.length !== b.length) {
+    const avg = l => [0, 1, 2].map(i => l.reduce((s, c) => s + c[i], 0) / l.length);
+    return colorDist(avg(a), avg(b)) < 24;
+  }
+  let ok = 0;
+  for (let i = 0; i < a.length; i++) if (colorDist(a[i], b[i]) < 24) ok++;
+  return ok * 2 >= a.length + 1;
 }
 
 export function chroma(lab) {
@@ -434,7 +449,7 @@ export class SagomaEngine {
         best.score = Math.max(b.s, best.score * 0.8);
         used.add(best);
       } else {
-        const tr = { id: ++this.trackN, box: b, seenAt: now, turnAt: turn, k, poseAt: 0, pose: null, phoneAt: -1e9, score: b.s, noPose: 0, hist: [], phoneSeen: [] };
+        const tr = { id: ++this.trackN, box: b, seenAt: now, turnAt: turn, k, poseAt: 0, pose: null, phoneAt: -1e9, score: b.s, noPose: 0, hist: [], phoneSeen: [], look: null, lookAt: -1e9 };
         this.tracks.push(tr);
         used.add(tr);
       }
@@ -447,7 +462,10 @@ export class SagomaEngine {
       if (!ph) continue;
       tr.phoneSeen = [...tr.phoneSeen.filter(t => now - t < 700), now];
       // visto due volte di fila (anche se lo scheletro non si trova, es. il telefono copre la faccia)
-      if (tr.phoneSeen.length >= 2) tr.phoneAt = now;
+      if (tr.phoneSeen.length >= 2) {
+        tr.phoneAt = now;
+        if (tr.pose && now - tr.pose.at < 400) { tr.look = this.torsoColors(tr); tr.lookAt = now; }
+      }
     }
   }
 
@@ -511,7 +529,7 @@ export class SagomaEngine {
     const prev = tr.pose && now - tr.pose.at < 700 ? tr.pose : null;
     if (prev) {
       const r = (P.fr.T / (this.g.k || 1)) / (prev.fr.T / (prev.k || 1));
-      if (r > 1.9 || r < 0.52) { tr.hist = []; tr.phoneAt = -1e9; tr.phoneSeen = []; }
+      if (r > 1.9 || r < 0.52) { tr.hist = []; tr.phoneAt = -1e9; tr.phoneSeen = []; tr.look = null; tr.lookAt = -1e9; }
     }
     P.k = this.g.k || 1;
     tr.pose = P;
@@ -523,11 +541,19 @@ export class SagomaEngine {
     const phoneNow = tr.phoneSeen.length && now - tr.phoneSeen[tr.phoneSeen.length - 1] < 300 && !!this.phoneOf(tr);
     tr.hist = [...(tr.hist || []).slice(-3), (holdsPhone(P.lm, P.fr) && handsSeen(P)) || phoneNow];
     if (tr.hist.filter(Boolean).length >= 2) tr.phoneAt = now;
+    // i vestiti di quando l'ho visto col telefono in mano (proprio adesso, non per i controlli di
+    // prima); poi controllo che siano sempre quelli
+    if (now - tr.phoneAt < PLAYER_KEEP) {
+      const look = this.torsoColors(tr);
+      if (tr.phoneAt === now && tr.hist[tr.hist.length - 1]) { tr.look = look; tr.lookAt = now; }
+      else if (sameLook(tr.look, look)) tr.lookAt = now;
+    }
     // un'altra traccia con la stessa testa è la stessa persona: resta quella col riquadro più grande
     const twin = this.tracks.find(o => o !== tr && o.pose && dist(o.pose.fr.head, P.fr.head) < Math.max(P.fr.head.r, o.pose.fr.head.r) * 1.2);
     if (twin) {
       const keep = twin.box.w * twin.box.h > b.w * b.h ? twin : tr;
       const drop = keep === tr ? twin : tr;
+      if (drop.phoneAt > keep.phoneAt) { keep.look = drop.look; keep.lookAt = drop.lookAt; }
       keep.phoneAt = Math.max(keep.phoneAt, drop.phoneAt);
       keep.phoneSeen = [...new Set([...keep.phoneSeen, ...drop.phoneSeen])].sort((x, y) => x - y);
       if (keep === twin) twin.hist = tr.hist;
@@ -688,10 +714,17 @@ export class SagomaEngine {
       const h = this.bodyHit(tr, px, py, tol);
       if (!h) continue;
       // se lo scheletro non si può calcolare (modello non caricato), non posso controllare il telefono
-      const player = this.poseState === 'failed' || now - tr.phoneAt < PHONE_GRACE;
+      const player = this.poseState === 'failed' || this.isPlayer(tr, now);
       return { pid: null, track: tr.id, head: h.head, player, r: (tr.box.h / g.H) * 0.4, labs: this.torsoColors(tr) };
     }
     return null;
+  }
+
+  // Giocatore: telefono in mano visto da poco, oppure riconosciuto prima e seguito da allora
+  // senza perderlo, con gli stessi vestiti
+  isPlayer(tr, now) {
+    const since = now - tr.phoneAt;
+    return since < PHONE_GRACE || (since < PLAYER_KEEP && now - tr.lookAt < 1200);
   }
 
   // Quello che serve fuori (disegno di prova, test): niente sagome, solo riquadri e scheletri
@@ -700,7 +733,7 @@ export class SagomaEngine {
       id: tr.id,
       box: tr.box,
       score: tr.score,
-      player: now - tr.phoneAt < PHONE_GRACE,
+      player: this.isPlayer(tr, now),
       pose: tr.pose ? { lm: tr.pose.lm, fr: tr.pose.fr, bb: tr.pose.bb, age: now - tr.pose.at, mask: !!tr.pose.mask } : null,
     }));
   }
