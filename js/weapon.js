@@ -1,8 +1,8 @@
 // Arma in prima persona: posizione (fianco / mira), rinculo, fiammata,
 // bossoli, scintille, fumo, traccianti e animazione di ricarica.
-import { ART, MAG } from './weapon-art.js';
-import { sfx } from './audio.js';
-import { WEAPONS } from './data.js';
+import { ART, MAG } from './weapon-art.js?v=14';
+import { sfx } from './audio.js?v=14';
+import { WEAPONS } from './data.js?v=14';
 
 let uidc = 0;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -104,10 +104,13 @@ export class WeaponView {
     // tracciante verso il punto di mira (pallettoni sparsi per la pompa)
     const cx = tx ?? W / 2, cy = ty ?? H / 2;
     const pel = w.pump ? 7 : 1;
+    const tr = [];
     for (let i = 0; i < pel; i++) {
       const sp = w.pump ? Math.min(W, H) * 0.07 : 0;
       const ex = cx + (Math.random() - 0.5) * 2 * sp, ey = cy + (Math.random() - 0.5) * 2 * sp;
-      this.fx.push({ t: 'tracer', x0: m.x, y0: m.y, x1: ex, y1: ey, life: 0.09, age: 0, hit });
+      const f = { t: 'tracer', x0: m.x, y0: m.y, x1: ex, y1: ey, life: 0.09, age: 0, hit };
+      this.fx.push(f);
+      tr.push(f);
     }
     // bossolo (la pompa e il cecchino lo espellono quando riarmi)
     if (w.pump || w.bolt) {
@@ -116,6 +119,15 @@ export class WeaponView {
       this.cycleEj = false;
       w.pump ? sfx.pump(0.18) : sfx.bolt(0.2);
     } else this.eject();
+    return tr;
+  }
+
+  // il colpo ha preso qualcuno (lo si sa un attimo dopo lo sparo): scintille sul bersaglio
+  confirm(tracers) {
+    for (const f of tracers || []) {
+      if (f.done) this.impact(f.x1, f.y1, true);
+      else f.hit = true;
+    }
   }
 
   eject() {

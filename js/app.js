@@ -1,17 +1,17 @@
-import { Net } from './net.js';
-import { Host, loadSavedHost, clearSavedHost } from './host.js';
-import { Camera } from './camera.js';
-import { Vision, chroma, colorDist } from './detect.js';
-import { Drones } from './drones.js';
-import { WeaponView } from './weapon.js';
-import { Geo, makeKeys, seal } from './geo.js';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js';
-import { Defuser } from './defuser.js';
-import { sfx, buzz, unlockAudio } from './audio.js';
+import { Net } from './net.js?v=14';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=14';
+import { Camera } from './camera.js?v=14';
+import { Vision, chroma, colorDist } from './detect.js?v=14';
+import { Drones } from './drones.js?v=14';
+import { WeaponView } from './weapon.js?v=14';
+import { Geo, makeKeys, seal } from './geo.js?v=14';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=14';
+import { Defuser } from './defuser.js?v=14';
+import { sfx, buzz, haptic, unlockAudio } from './audio.js?v=14';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, teamMode,
   HEAD_MULT, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js';
+} from './data.js?v=14';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -88,7 +88,7 @@ function show(v) {
   A.view = v;
   $$('.view').forEach(el => el.classList.toggle('on', el.id === 'v-' + v));
   document.body.dataset.view = v;
-  if (changed && v !== 'game') window.scrollTo(0, 0);
+  if (changed) window.scrollTo(0, 0);
   updateRot();
 }
 
@@ -522,7 +522,7 @@ function onEvents(list) {
         if (e.to === A.pid) { A.plant = null; hurt(e.dmg, by); }
         if (e.by === A.pid) {
           sfx.hitConfirm();
-          buzz(25);
+          if (!(performance.now() - (A.hitBuzzAt || 0) < 600)) hitHaptic(!!e.head);
           const hp = A.hitPts[e.to] || A.hitPts['?'];
           const pt = hp && performance.now() - hp.at < 2000 ? hp : null;
           showDmg(e.to, e.dmg, pt, !!e.head);
@@ -538,8 +538,8 @@ function onEvents(list) {
         break;
       case 'kill':
         addFeed(`<b style="color:${pColor(by)}">${esc(by?.name)}</b>${icon('teschio')}<b style="color:${pColor(to)}">${esc(to?.name)}</b>${e.out ? ' <span class="muted">fuori</span>' : ''}`, e.by === A.pid || e.to === A.pid);
-        if (e.by === A.pid) { sfx.kill(); hitAnim('kill'); popMsg(`Eliminato ${to?.name || ''}!`, '#fff'); buzz([40, 40, 80]); }
-        if (e.to === A.pid) { sfx.die(); buzz([200, 100, 300]); }
+        if (e.by === A.pid) { sfx.kill(); hitAnim('kill'); popMsg(`Eliminato ${to?.name || ''}!`, '#fff'); haptic('kill'); }
+        if (e.to === A.pid) { sfx.die(); haptic('die'); }
         break;
       case 'infect':
         addFeed(`<b style="color:${ZOMBIE_COLOR}">${esc(to?.name)}</b> è diventato zombie`, e.to === A.pid);
@@ -856,6 +856,7 @@ async function enterCamera(mode) {
   A.ammoW = null;
   A.aimHeld = null;
   A.hitPts = {};
+  A.camEpoch = (A.camEpoch || 0) + 1;
   A.dmgNums.forEach(d => d.el.remove());
   A.dmgNums.clear();
   $('#vignette').className = '';
@@ -965,7 +966,9 @@ function stopLoop() {
 function loop(t) {
   if (!A.camMode) return;
   rafId = requestAnimationFrame(loop);
+  checkViewport();
   const dt = Math.min(0.05, (t - lastT) / 1000);
+  if (DEBUG) debugFps(t);
   lastT = t;
   const W = canvas.clientWidth, H = canvas.clientHeight;
   const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -997,7 +1000,6 @@ function loop(t) {
     if (cam.ready) scanStep(now);
   } else if (A.camMode !== 'calib' && cam.ready && !$('#v-game').classList.contains('spectate')) {
     vision.step();
-    drawDetections();
     roomTick(now);
   }
   if (A.camMode === 'game') bombFrame(now, W, H);
@@ -1016,8 +1018,16 @@ function loop(t) {
 // Se lo schermo resta in verticale (iPhone col blocco rotazione, o telefono girato) giriamo noi
 // il gioco di 90°: dal verso in cui tieni il telefono capiamo da che parte.
 let wantRot = 90, rotCand = 0, rotCandAt = 0, lastSW = 0, lastSH = 0;
+// Misure vere dello schermo: un elemento fisso a tutto schermo. (innerWidth/innerHeight su iPhone
+// cambiano se Safari ingrandisce o rimpicciolisce la pagina, e subito dopo una rotazione a volte
+// sono ancora quelle vecchie: da lì veniva il gioco "rimpicciolito".)
+const vpEl = $('#vp-probe');
+function vpSize() {
+  const w = vpEl && vpEl.clientWidth, h = vpEl && vpEl.clientHeight;
+  return w && h ? { w, h } : { w: document.documentElement.clientWidth || innerWidth, h: innerHeight };
+}
 function updateRot() {
-  const sw = innerWidth, sh = innerHeight;
+  const { w: sw, h: sh } = vpSize();
   if (sw !== lastSW || sh !== lastSH) {
     lastSW = sw;
     lastSH = sh;
@@ -1035,7 +1045,30 @@ function updateRot() {
   cam.setRot(rot);
 }
 window.addEventListener('resize', updateRot);
-window.addEventListener('orientationchange', () => setTimeout(updateRot, 300));
+window.addEventListener('orientationchange', () => { updateRot(); setTimeout(updateRot, 300); setTimeout(updateRot, 900); });
+if (window.visualViewport) visualViewport.addEventListener('resize', () => { updateRot(); fixZoom(); });
+
+// Se Safari ha ingrandito o rimpicciolito la pagina (succede girando il telefono), la rimetto
+// subito a grandezza normale: in partita lo schermo deve restare fermo.
+const vpMeta = document.querySelector('meta[name="viewport"]');
+const VP_CONTENT = vpMeta ? vpMeta.content : '';
+let zoomFixAt = 0;
+function fixZoom() {
+  const vv = window.visualViewport;
+  if (!vv || !vpMeta || !A.camMode || Math.abs(vv.scale - 1) < 0.02) return;
+  const now = performance.now();
+  if (now - zoomFixAt < 700) return;
+  zoomFixAt = now;
+  vpMeta.content = 'width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover';
+  setTimeout(() => { vpMeta.content = VP_CONTENT; }, 60);
+  window.scrollTo(0, 0);
+}
+// controllo a ogni fotogramma (costa niente): se le misure sono cambiate, sistemo subito
+function checkViewport() {
+  const { w, h } = vpSize();
+  if (w !== lastSW || h !== lastSH) updateRot();
+  fixZoom();
+}
 window.addEventListener('deviceorientation', e => {
   if (e.beta == null || e.gamma == null) return;
   // quanto il bordo destro del telefono (in verticale) punta verso l'alto
@@ -1057,7 +1090,7 @@ function askMotion() {
   } catch (e) {}
 }
 function toGame(e) {
-  const sw = innerWidth, sh = innerHeight;
+  const sw = lastSW || innerWidth, sh = lastSH || innerHeight;
   if (A.rot === 90) return { x: e.clientY, y: sw - e.clientX };
   if (A.rot === -90) return { x: sh - e.clientY, y: e.clientX };
   const r = canvas.getBoundingClientRect();
@@ -1113,10 +1146,23 @@ function leaveLandscape() {
   try { if (document.fullscreenElement) document.exitFullscreen(); } catch (e) {}
 }
 
-// Come nel gioco vero: nessun riquadro sulle persone. Solo per le prove (?debug=1) si vede lo scheletro.
+// Come nel gioco vero: nessun riquadro e nessuno scheletro sulle persone, mai. Il riconoscimento
+// del corpo serve solo a decidere i colpi e non si vede.
 const DEBUG = new URLSearchParams(location.search).has('debug');
-function drawDetections() {
-  if (DEBUG && vision.mode === 'sagoma') vision.drawDebug(ctx);
+// ?debug=1: fotogrammi al secondo, tempo del riconoscimento, misure dello schermo (per le foto di prova)
+const dbgEl = DEBUG ? Object.assign(document.createElement('div'), { id: 'perf-info' }) : null;
+if (dbgEl) $('#v-game').appendChild(dbgEl);
+let dbgN = 0, dbgAt = 0;
+function debugFps(t) {
+  dbgN++;
+  if (t - dbgAt < 500) return;
+  const fps = dbgN * 1000 / (t - dbgAt);
+  dbgN = 0;
+  dbgAt = t;
+  const vv = window.visualViewport;
+  const v = cam.video;
+  const del = vision.eng ? vision.eng.delegate : vision.sg.delegate;
+  dbgEl.textContent = `${Math.round(fps)} fps · riconoscimento ${Math.round(vision.mlMs)} ms, ${vision.mlFps.toFixed(1)}/s (${vision.sg.where || '-'}${del ? ' ' + del : ''}) · persone ${vision.tracks.length} · schermo ${lastSW}×${lastSH} zoom ${vv ? vv.scale.toFixed(2) : '?'} · video ${v.videoWidth}×${v.videoHeight} · rot ${A.rot}`;
 }
 
 function hitAnim(cls, pt) {
@@ -1199,7 +1245,7 @@ function hurt(dmg, by) {
   clearTimeout(A.hurtT);
   A.hurtT = setTimeout(() => v.classList.remove('hurt'), 700);
   sfx.hurt();
-  buzz(120);
+  haptic('hurt');
 }
 
 function doFlash() {
@@ -1238,7 +1284,7 @@ function fire(tap) {
   if (!inf) A.ammo--;
   if (A.ammo <= Math.ceil(w.mag * 0.25) && A.ammo > 0 && !A.lowWarned) { A.lowWarned = true; sfx.lowAmmo(); }
   sfx.shot(wk);
-  buzz(w.kick >= 1 ? 35 : 12);
+  haptic(w.kick >= 1 ? 'shotHeavy' : 'shot');
 
   // senza mirare i colpi vanno un po' a caso intorno al centro; mirando vanno dritti
   const W = canvas.clientWidth, H = canvas.clientHeight;
@@ -1264,17 +1310,21 @@ function fire(tap) {
     if (A.ammo <= 0 && !inf) setTimeout(() => { if (!A.reloadUntil && A.ammo <= 0) startReload(); }, Math.min(400, w.rate + 120));
     return;
   }
-  let who = null;
+  const autoReload = () => {
+    // dopo l'ultimo colpo la ricarica parte da sola
+    if (A.ammo <= 0 && !inf) setTimeout(() => { if (!A.reloadUntil && A.ammo <= 0) startReload(); }, Math.min(400, w.rate + 120));
+  };
+  if (A.camMode !== 'solo' && vision.mode === 'sagoma') {
+    // il riconoscimento lavora in un thread a parte: l'arma spara subito, chi hai preso si sa
+    // un attimo dopo (calcolato sull'immagine di questo istante)
+    const tracers = gun.fire(now, { hit: false, tx: px, ty: py });
+    autoReload();
+    const shot = { px, py, pt, wk, now, tracers, camMode: A.camMode, epoch: A.camEpoch };
+    vision.shoot(px, py, tol).then(a => sagomaResult(a, shot), () => {});
+    return;
+  }
   if (A.camMode === 'solo') {
     hit = drones.fire(tol, pt, !!tap);
-  } else if (vision.mode === 'sagoma') {
-    aim = vision.hitAt(px, py, tol);
-    if (aim) {
-      who = whoIsIt(aim);
-      t = who.t || null;
-      if (A.camMode === 'practice') hit = !!t || who.why === 'alone';
-      else hit = !!t && isActive(t) && canHurt(me(), t);
-    }
   } else if (vision.mode === 'gps') {
     aim = vision.hitAt(px, py, tol);
     hit = !!aim;
@@ -1285,29 +1335,10 @@ function fire(tap) {
     else if (t && isActive(t) && canHurt(me(), t)) hit = true;
   }
   gun.fire(now, { hit, tx: px, ty: py });
-  // dopo l'ultimo colpo la ricarica parte da sola
-  if (A.ammo <= 0 && !inf) setTimeout(() => { if (!A.reloadUntil && A.ammo <= 0) startReload(); }, Math.min(400, w.rate + 120));
+  autoReload();
 
   if (A.camMode === 'solo') {
-    if (hit) { hitAnim('hit', pt); sfx.hitConfirm(); }
-    return;
-  }
-  if (vision.mode === 'sagoma') {
-    if (!aim) return;
-    if (A.camMode === 'practice') {
-      if (!hit) { noHit(who.why); return; }
-      hitAnim(aim.head ? 'head' : 'hit', pt);
-      sfx.hitConfirm();
-      showDmg(t ? t.id : 'prova', Math.round(weaponDamage(wk, aim.r) * (aim.head ? HEAD_MULT : 1)), pt, aim.head);
-      popMsg(t ? `${aim.head ? 'In testa' : 'Colpito'}: ${t.name}` : aim.head ? 'Giocatore colpito in testa' : 'Giocatore colpito', t ? pColor(t) : '#fff');
-      return;
-    }
-    if (!t) { noHit(who.why); return; }
-    if (!isActive(t)) { noHit('dead'); return; }
-    if (!canHurt(me(), t)) { noHit('ally'); return; }
-    A.hitPts[t.id] = { x: px, y: py, at: now };
-    send({ t: 'hit', target: t.id, w: wk, r: aim.r, head: !!aim.head });
-    hitAnim(aim.head ? 'head' : 'hit', pt);
+    if (hit) { hitAnim('hit', pt); sfx.hitConfirm(); hitHaptic(false); }
     return;
   }
   if (vision.mode === 'gps') {
@@ -1317,6 +1348,7 @@ function fire(tap) {
     if (A.camMode === 'practice') {
       hitAnim('hit', pt);
       sfx.hitConfirm();
+      hitHaptic(false);
       popMsg(sh.h === null ? 'Persona colpita' : `Persona colpita · verso ${dirName(sh.h)}`, '#fff');
       return;
     }
@@ -1329,6 +1361,7 @@ function fire(tap) {
   if (A.camMode === 'practice') {
     hitAnim('hit', pt);
     sfx.hitConfirm();
+    hitHaptic(false);
     popMsg(`Colpito: ${t.name}`, pColor(t));
     return;
   }
@@ -1337,6 +1370,41 @@ function fire(tap) {
   A.hitPts[t.id] = { x: px, y: py, at: now };
   send({ t: 'hit', target: t.id, w: wk, r: aim.r });
   hitAnim('hit', pt);
+  hitHaptic(false);
+}
+
+// Risultato di uno sparo con la sagoma (arriva un attimo dopo lo sparo)
+function sagomaResult(aim, s) {
+  // nel frattempo sei uscito dalla partita o dalla prova
+  if (A.camMode !== s.camMode || A.camEpoch !== s.epoch || !aim) return;
+  const who = whoIsIt(aim);
+  const t = who.t || null;
+  const pt = s.pt;
+  if (A.camMode === 'practice') {
+    if (!t && who.why !== 'alone') { noHit(who.why); return; }
+    gun.confirm(s.tracers);
+    hitAnim(aim.head ? 'head' : 'hit', pt);
+    sfx.hitConfirm();
+    hitHaptic(aim.head);
+    showDmg(t ? t.id : 'prova', Math.round(weaponDamage(s.wk, aim.r) * (aim.head ? HEAD_MULT : 1)), pt, aim.head);
+    popMsg(t ? `${aim.head ? 'In testa' : 'Colpito'}: ${t.name}` : aim.head ? 'Giocatore colpito in testa' : 'Giocatore colpito', t ? pColor(t) : '#fff');
+    return;
+  }
+  if (!t) { noHit(who.why); return; }
+  if (!isActive(t)) { noHit('dead'); return; }
+  if (!canHurt(me(), t)) { noHit('ally'); return; }
+  if (!isActive(me())) return;
+  gun.confirm(s.tracers);
+  A.hitPts[t.id] = { x: s.px, y: s.py, at: s.now };
+  send({ t: 'hit', target: t.id, w: s.wk, r: aim.r, head: !!aim.head });
+  hitAnim(aim.head ? 'head' : 'hit', pt);
+  hitHaptic(aim.head);
+}
+
+// vibrazione forte quando colpisci qualcuno (una sola volta, anche se poi arriva la conferma dell'host)
+function hitHaptic(head) {
+  A.hitBuzzAt = performance.now();
+  haptic(head ? 'head' : 'hit');
 }
 
 // Chi è la persona colpita? Se c'è un solo avversario possibile è lui; altrimenti lo dice il
@@ -1440,6 +1508,15 @@ function useGadget(i) {
   if (gk !== 'scudo') popMsg(GADGETS[gk].name, '#33e1c1');
 }
 
+// cambia uno stile solo se è diverso (scrivere gli stili a ogni fotogramma rallenta il telefono)
+function setSty(el, prop, val) {
+  const c = el._sty || (el._sty = {});
+  if (c[prop] === val) return;
+  c[prop] = val;
+  if (prop.startsWith('--')) el.style.setProperty(prop, val);
+  else el.style[prop] = val;
+}
+
 function renderHud() {
   const s = A.S;
   const g = $('#v-game');
@@ -1467,7 +1544,7 @@ function renderHud() {
   const rb = $('#btn-reload');
   rb.classList.toggle('loading', !!A.reloadUntil);
   rb.classList.toggle('need', !A.reloadUntil && low);
-  rb.style.setProperty('--p', A.reloadUntil ? String(1 - Math.max(0, A.reloadUntil - performance.now()) / (w.reload * 1000)) : '0');
+  setSty(rb, '--p', A.reloadUntil ? (1 - Math.max(0, A.reloadUntil - performance.now()) / (w.reload * 1000)).toFixed(3) : '0');
   $('#fire').classList.toggle('cold', !!A.reloadUntil || !canShoot());
 
   // gadget
@@ -1477,7 +1554,7 @@ function renderHud() {
     const left = Math.max(0, (A.localCd[gk] || 0) - now);
     const cd = GADGETS[gk].cd * 1000;
     b.classList.toggle('wait', left > 0);
-    b.querySelector('.cd').style.transform = `scaleY(${left / cd})`;
+    setSty(b.querySelector('.cd'), 'transform', `scaleY(${(left / cd).toFixed(3)})`);
     const txt = left > 0 ? String(Math.ceil(left / 1000)) : '';
     const t = b.querySelector('.t');
     if (t.textContent !== txt) t.textContent = txt;
@@ -1487,10 +1564,10 @@ function renderHud() {
   if (A.camMode !== 'game' || !s) {
     $('#timer').textContent = '';
     $('#score').textContent = A.camMode === 'practice' ? 'Prova' : '';
-    $('#hp-fill').style.setProperty('--hp', '100');
+    setSty($('#hp-fill'), '--hp', '100');
     $('#hp-num').textContent = '100';
     $('#lives').innerHTML = '';
-    if (A.camMode === 'practice' && vision.mode === 'sagoma' && (vision.loading || vision.poseState === 'failed')) {
+    if (A.camMode === 'practice' && vision.mode === 'sagoma' && (vision.loading || vision.sgPose === 'failed')) {
       const ch = `<span class="chip">${vision.loading ? 'Carico il riconoscimento delle persone…' : 'Riconoscimento del corpo non disponibile: conta il riquadro della persona'}</span>`;
       if (A._ch !== ch) { A._ch = ch; $('#chips').innerHTML = ch; }
     } else if (A.camMode === 'practice' && s?.settings.mode === 'bomba') {
@@ -1550,7 +1627,7 @@ function renderHud() {
 
   // vita
   const hpf = $('#hp-fill');
-  hpf.style.setProperty('--hp', String(Math.max(0, (m.hp / m.max) * 100)));
+  setSty(hpf, '--hp', String(Math.max(0, (m.hp / m.max) * 100)));
   hpf.classList.toggle('low', m.hp / m.max <= 0.3);
   hpf.classList.toggle('shield', m.shieldUntil > hn);
   $('#vignette').classList.toggle('low', s.phase === 'play' && !m.dead && m.hp > 0 && m.hp / m.max <= 0.3);
@@ -1854,7 +1931,7 @@ async function startSolo() {
   const d = new Drones({
     cam,
     onHud: h => {
-      $('#hp-fill').style.setProperty('--hp', String(h.hp));
+      setSty($('#hp-fill'), '--hp', String(h.hp));
       $('#hp-fill').classList.toggle('low', h.hp <= 30);
       $('#hp-fill').classList.toggle('shield', drones && drones.shieldUntil > performance.now());
       $('#hp-num').textContent = String(h.hp);

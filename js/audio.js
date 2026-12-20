@@ -107,6 +107,58 @@ export const sfx = {
   boom() { noise({ dur: 0.6, vol: 0.45, hp: 60, lp: 1200, decay: 2 }); tone({ type: 'sine', f0: 120, f1: 35, dur: 0.45, vol: 0.45 }); },
 };
 
+// ---------------------------------------------------------------- vibrazione
+// Android: navigator.vibrate (durata in millisecondi).
+// iPhone: Safari non ha navigator.vibrate, ma da iOS 18 un interruttore (<input switch>) fa un
+// piccolo "tic" del motore di vibrazione quando cambia: lo tocchiamo di nascosto.
+// Più tic ravvicinati = vibrazione più forte.
+const canVibrate = typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function';
+let sw = null;
+function iosTick() {
+  try {
+    if (!sw) {
+      sw = document.createElement('label');
+      sw.setAttribute('aria-hidden', 'true');
+      sw.style.display = 'none';
+      const i = document.createElement('input');
+      i.type = 'checkbox';
+      i.setAttribute('switch', '');
+      i.tabIndex = -1;
+      sw.appendChild(i);
+      document.head.appendChild(sw);
+    }
+    sw.click();
+  } catch (e) {}
+}
+let tickT = [];
+function ticks(n, gap) {
+  // una vibrazione lunga sostituisce quella di prima; un tic singolo (sparo) no
+  if (n > 1) { tickT.forEach(clearTimeout); tickT = []; }
+  iosTick();
+  for (let k = 1; k < n; k++) tickT.push(setTimeout(iosTick, k * gap));
+}
+
+// pattern Android, quanti tic su iPhone e a che distanza
+const HAPTIC = {
+  shot: [14, 1],
+  shotHeavy: [30, 1],
+  hit: [[55, 30, 45], 2, 70],
+  head: [[70, 25, 70], 3, 60],
+  kill: [[60, 40, 60, 40, 140], 3, 90],
+  hurt: [[110], 2, 90],
+  die: [[200, 100, 300], 3, 140],
+};
+
+export function haptic(kind) {
+  const h = HAPTIC[kind];
+  if (!h) return;
+  if (canVibrate) { try { navigator.vibrate(h[0]); } catch (e) {} return; }
+  ticks(h[1], h[2] || 80);
+}
+
 export function buzz(pattern) {
-  try { if (navigator.vibrate) navigator.vibrate(pattern); } catch (e) {}
+  if (canVibrate) { try { navigator.vibrate(pattern); } catch (e) {} return; }
+  // iPhone: un tic, due se la vibrazione era lunga
+  const total = Array.isArray(pattern) ? pattern.reduce((a, b) => a + b, 0) : pattern;
+  ticks(total >= 150 ? 2 : 1, 90);
 }

@@ -24,7 +24,8 @@ export class Camera {
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({
         audio: false,
-        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } },
+        // 1280×720 basta per riconoscere le persone e pesa meno della metà del Full HD
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } },
       });
     } catch (e) {
       this.error = e && e.name === 'NotAllowedError'
@@ -56,8 +57,14 @@ export class Camera {
   // Il gioco può essere girato di 90° (schermo bloccato in verticale, telefono tenuto in orizzontale):
   // l'immagine della fotocamera invece resta ferma, come una finestra, quindi la giriamo al contrario.
   setRot(r) {
+    if (r === this.rot) return;
     this.rot = r;
+    // girando il gioco l'immagine deve cambiare subito, senza l'animazione dello zoom
+    const v = this.video;
+    v.style.transition = 'none';
     this.apply();
+    void v.offsetWidth;
+    requestAnimationFrame(() => { v.style.transition = ''; });
   }
 
   apply() {
