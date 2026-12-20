@@ -6,6 +6,7 @@ export class Camera {
     this.video = video;
     this.stream = null;
     this.zoom = 1;
+    this.rot = 0; // 90 / -90 quando il gioco è girato in orizzontale con lo schermo bloccato in verticale
     this.error = null;
   }
 
@@ -49,25 +50,48 @@ export class Camera {
 
   setZoom(z) {
     this.zoom = z;
-    this.video.style.transform = z !== 1 ? `scale(${z})` : '';
+    this.apply();
+  }
+
+  // Il gioco può essere girato di 90° (schermo bloccato in verticale, telefono tenuto in orizzontale):
+  // l'immagine della fotocamera invece resta ferma, come una finestra, quindi la giriamo al contrario.
+  setRot(r) {
+    this.rot = r;
+    this.apply();
+  }
+
+  apply() {
+    const t = [];
+    if (this.rot) t.push(`rotate(${-this.rot}deg)`);
+    if (this.zoom !== 1) t.push(`scale(${this.zoom})`);
+    this.video.style.transform = t.join(' ');
   }
 
   // Geometria di "object-fit: cover": il centro dello schermo è il centro del video.
+  // W e H sono le misure dello spazio di gioco (già girato), k i pixel di schermo per pixel di video.
   geom() {
     const v = this.video;
-    const W = v.clientWidth || innerWidth;
-    const H = v.clientHeight || innerHeight;
+    const ew = v.clientWidth || innerWidth;
+    const eh = v.clientHeight || innerHeight;
     const vw = v.videoWidth || 1;
     const vh = v.videoHeight || 1;
-    const k = Math.max(W / vw, H / vh) * this.zoom;
-    return { W, H, vw, vh, k };
+    const k = Math.max(ew / vw, eh / vh) * this.zoom;
+    const rot = this.rot;
+    return { W: rot ? eh : ew, H: rot ? ew : eh, vw, vh, k, rot };
   }
 
   toScreen(x, y, g = this.geom()) {
-    return { x: g.W / 2 + (x - g.vw / 2) * g.k, y: g.H / 2 + (y - g.vh / 2) * g.k };
+    const dx = (x - g.vw / 2) * g.k, dy = (y - g.vh / 2) * g.k;
+    if (g.rot === 90) return { x: g.W / 2 + dy, y: g.H / 2 - dx };
+    if (g.rot === -90) return { x: g.W / 2 - dy, y: g.H / 2 + dx };
+    return { x: g.W / 2 + dx, y: g.H / 2 + dy };
   }
 
   toVideo(sx, sy, g = this.geom()) {
-    return { x: g.vw / 2 + (sx - g.W / 2) / g.k, y: g.vh / 2 + (sy - g.H / 2) / g.k };
+    const a = sx - g.W / 2, b = sy - g.H / 2;
+    let dx = a, dy = b;
+    if (g.rot === 90) { dx = -b; dy = a; }
+    if (g.rot === -90) { dx = b; dy = -a; }
+    return { x: g.vw / 2 + dx / g.k, y: g.vh / 2 + dy / g.k };
   }
 }

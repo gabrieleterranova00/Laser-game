@@ -3,10 +3,10 @@
 // Armi a proiettili. Le chiavi restano quelle di prima per compatibilità.
 // mag: colpi nel caricatore · reload: secondi di ricarica · ads: zoom mirando · tol: tolleranza mira
 export const WEAPONS = {
-  impulso: { name: 'Pistola', desc: 'Precisa e veloce da ricaricare', dmg: 20, rate: 260, mag: 12, reload: 1.6, ads: 1.35, tol: 1.15, kick: 0.55 },
-  raffica: { name: 'Mitra', desc: 'Tieni premuto: tanti colpi leggeri', dmg: 9, rate: 105, mag: 30, reload: 2.1, ads: 1.3, tol: 1.0, kick: 0.22, auto: true },
-  cecchino: { name: 'Cecchino', desc: 'Un colpo potente, mira col cannocchiale', dmg: 55, rate: 1300, mag: 5, reload: 2.6, ads: 2.6, tol: 0.95, hipTol: 0.55, kick: 1, bolt: true, scope: true },
-  pompa: { name: 'Pompa', desc: 'Devastante da vicino, debole da lontano', dmg: 40, rate: 850, mag: 6, reload: 2.4, ads: 1.25, tol: 1.9, kick: 1, close: true, pump: true },
+  impulso: { name: 'Pistola', desc: 'Precisa e veloce da ricaricare', dmg: 20, rate: 260, mag: 12, reload: 1.6, ads: 1.35, tol: 1.15, kick: 0.55, spread: 0.08 },
+  raffica: { name: 'Mitra', desc: 'Tieni premuto: tanti colpi leggeri', dmg: 9, rate: 105, mag: 30, reload: 2.1, ads: 1.3, tol: 1.0, kick: 0.22, auto: true, spread: 0.1, adsSpread: 0.015 },
+  cecchino: { name: 'Cecchino', desc: 'Un colpo potente, mira col cannocchiale', dmg: 55, rate: 1300, mag: 5, reload: 2.6, ads: 2.6, tol: 0.95, hipTol: 0.75, kick: 1, bolt: true, scope: true, spread: 0.17 },
+  pompa: { name: 'Pompa', desc: 'Devastante da vicino, debole da lontano', dmg: 40, rate: 850, mag: 6, reload: 2.4, ads: 1.25, tol: 1.9, kick: 1, close: true, pump: true, spread: 0.06 },
 };
 
 export const GADGETS = {

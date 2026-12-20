@@ -43,6 +43,8 @@ const A = {
   shotsRound: -1,
   localCd: {},
   ads: false,
+  rot: 0,
+  hitPt: null,
   boardOpen: false,
   lastJoinAsk: 0,
   hb: null,
@@ -72,6 +74,7 @@ function show(v) {
   $$('.view').forEach(el => el.classList.toggle('on', el.id === 'v-' + v));
   document.body.dataset.view = v;
   if (changed && v !== 'game') window.scrollTo(0, 0);
+  updateRot();
 }
 
 let toastT = 0;
@@ -669,12 +672,11 @@ function loop(t) {
     A.lowWarned = false;
   }
 
-  let aim = null;
   if (A.camMode === 'solo') {
     if (drones) drones.frame(dt, ctx, W, H);
   } else if (A.camMode !== 'calib' && cam.ready && !$('#v-game').classList.contains('spectate')) {
-    aim = vision.step(w.tol);
-    drawDetections(aim, W, H);
+    vision.step();
+    drawDetections();
   }
   if (A.firing && w.auto) fire();
   const g = $('#v-game');
@@ -684,8 +686,59 @@ function loop(t) {
   g.classList.toggle('ads', A.ads);
   g.classList.toggle('reloading', !!A.reloadUntil);
   g.classList.toggle('scoped', gun.scoped);
-  updateReticle(aim);
   renderHud();
+}
+
+// ---------------------------------------------------------------- sempre in orizzontale
+// Se lo schermo resta in verticale (iPhone col blocco rotazione, o telefono girato) giriamo noi
+// il gioco di 90°: dal verso in cui tieni il telefono capiamo da che parte.
+let wantRot = 90, rotCand = 0, rotCandAt = 0, lastSW = 0, lastSH = 0;
+function updateRot() {
+  const sw = innerWidth, sh = innerHeight;
+  if (sw !== lastSW || sh !== lastSH) {
+    lastSW = sw;
+    lastSH = sh;
+    document.documentElement.style.setProperty('--sw', sw + 'px');
+    document.documentElement.style.setProperty('--sh', sh + 'px');
+  }
+  const rot = A.view === 'game' && sh > sw ? wantRot : 0;
+  const v = $('#cam');
+  if (rot) Object.assign(v.style, { width: sw + 'px', height: sh + 'px', left: (sh - sw) / 2 + 'px', top: (sw - sh) / 2 + 'px', right: 'auto', bottom: 'auto' });
+  if (rot === A.rot) return;
+  A.rot = rot;
+  document.body.classList.toggle('rot90', rot === 90);
+  document.body.classList.toggle('rotm90', rot === -90);
+  if (!rot) Object.assign(v.style, { width: '', height: '', left: '', top: '', right: '', bottom: '' });
+  cam.setRot(rot);
+}
+window.addEventListener('resize', updateRot);
+window.addEventListener('orientationchange', () => setTimeout(updateRot, 300));
+window.addEventListener('deviceorientation', e => {
+  if (e.beta == null || e.gamma == null) return;
+  // quanto il bordo destro del telefono (in verticale) punta verso l'alto
+  const ux = -Math.cos(e.beta * Math.PI / 180) * Math.sin(e.gamma * Math.PI / 180);
+  const c = ux > 0.6 ? 90 : ux < -0.6 ? -90 : 0;
+  const now = performance.now();
+  if (!c || c === wantRot) { rotCand = 0; return; }
+  if (c !== rotCand) { rotCand = c; rotCandAt = now; return; }
+  if (now - rotCandAt > 350) { wantRot = c; rotCand = 0; updateRot(); }
+});
+let motionAsked = false;
+function askMotion() {
+  if (motionAsked) return;
+  motionAsked = true;
+  try {
+    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+      DeviceOrientationEvent.requestPermission().catch(() => {});
+    }
+  } catch (e) {}
+}
+function toGame(e) {
+  const sw = innerWidth, sh = innerHeight;
+  if (A.rot === 90) return { x: e.clientY, y: sw - e.clientX };
+  if (A.rot === -90) return { x: sh - e.clientY, y: e.clientX };
+  const r = canvas.getBoundingClientRect();
+  return { x: e.clientX - r.left, y: e.clientY - r.top };
 }
 
 // arma in mano: cambia disegno e caricatore se cambia l'arma
@@ -737,18 +790,17 @@ function leaveLandscape() {
   try { if (document.fullscreenElement) document.exitFullscreen(); } catch (e) {}
 }
 
-function drawDetections(aim) {
+function drawDetections() {
   const g = cam.geom();
   if (vision.mode === 'marker') {
     for (const mk of vision.marks) {
       const p = A.S?.players.find(pl => pl.mk === mk.mk && (A.camMode !== 'game' || pl.inGame));
       const pts = mk.pts.map(q => cam.toScreen(q.x, q.y, g));
       const col = p ? pColor(p) : '#ffffff';
-      const isAim = aim && aim.mk === mk.mk;
       ctx.beginPath();
       pts.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
       ctx.closePath();
-      ctx.lineWidth = isAim ? 5 : 3;
+      ctx.lineWidth = 3;
       ctx.strokeStyle = col;
       ctx.stroke();
       const top = pts.reduce((a, b) => (b.y < a.y ? b : a));
@@ -771,10 +823,10 @@ function drawDetections(aim) {
     }
   } else {
     for (const b of vision.persons) {
-      const a = cam.toScreen(b.x, b.y, g), c = cam.toScreen(b.x + b.w, b.y + b.h, g);
-      const isAim = aim && aim.box === b;
-      ctx.lineWidth = isAim ? 4 : 1.5;
-      ctx.strokeStyle = isAim ? pColor(P(aim.pid)) : 'rgba(255,255,255,.45)';
+      // le persone sono già in coordinate dello schermo di gioco
+      const a = { x: b.x, y: b.y }, c = { x: b.x + b.w, y: b.y + b.h };
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = 'rgba(255,255,255,.45)';
       const L = Math.min(30, (c.x - a.x) / 4);
       ctx.beginPath();
       for (const [x, y, dx, dy] of [[a.x, a.y, 1, 1], [c.x, a.y, -1, 1], [a.x, c.y, 1, -1], [c.x, c.y, -1, -1]]) {
@@ -787,32 +839,12 @@ function drawDetections(aim) {
   }
 }
 
-function updateReticle(aim) {
+function hitAnim(cls, pt) {
   const r = $('#reticle');
-  const t = aim && aim.pid ? P(aim.pid) : null;
-  let lock = false, friend = false, name = '';
-  if (A.camMode === 'solo' || A.camMode === 'calib') {
-    name = '';
-  } else if (t) {
-    if (A.camMode === 'game') {
-      const m = me();
-      if (canHurt(m, t)) lock = isActive(t); else friend = true;
-      const tag = friend ? 'alleato' : !isActive(t) ? 'eliminato' : '';
-      // con i bersagli stampati il nome è già scritto sopra il foglio
-      name = vision.mode === 'marker' ? (tag ? `${t.name} · ${tag}` : '') : t.name + (tag ? ' · ' + tag : '');
-    } else { lock = true; name = vision.mode === 'marker' ? '' : t.name; }
-  } else if (aim && aim.mk != null) {
-    name = `Bersaglio n° ${aim.mk + 1}`;
-  }
-  r.classList.toggle('lock', lock);
-  r.classList.toggle('friend', friend);
-  const an = $('#aim-name');
-  if (an.textContent !== name) an.textContent = name;
-  an.style.color = t ? pColor(t) : '';
-}
-
-function hitAnim(cls) {
-  const r = $('#reticle');
+  if (pt) A.hitPt = pt;
+  const q = A.hitPt;
+  r.style.left = q ? q.x + 'px' : '';
+  r.style.top = q ? q.y + 'px' : '';
   r.classList.remove('hit', 'kill');
   void r.offsetWidth;
   r.classList.add(cls);
@@ -886,27 +918,40 @@ function fire(tap) {
   sfx.shot(wk);
   buzz(w.kick >= 1 ? 35 : 12);
 
+  // senza mirare i colpi vanno un po' a caso intorno al centro; mirando vanno dritti
+  const W = canvas.clientWidth, H = canvas.clientHeight;
+  let px = W / 2, py = H / 2;
+  if (tap) { px = tap.x; py = tap.y; }
+  else {
+    const sp = (A.ads ? w.adsSpread || 0 : w.spread) * Math.min(W, H);
+    const an = Math.random() * Math.PI * 2, rr = sp * Math.sqrt(Math.random());
+    px += Math.cos(an) * rr;
+    py += Math.sin(an) * rr;
+  }
+  const tol = !A.ads && w.hipTol ? w.hipTol : w.tol;
+  const pt = { x: px, y: py };
+
   let hit = false;
   let t = null, aim = null;
   if (A.camMode === 'solo') {
-    hit = drones.fire(w.tol, tap);
+    hit = drones.fire(tol, pt, !!tap);
   } else {
-    aim = vision.aim;
+    aim = vision.hitAt(px, py, tol);
     t = aim && aim.pid ? P(aim.pid) : null;
     if (t && A.camMode === 'practice') hit = true;
     else if (t && isActive(t) && canHurt(me(), t)) hit = true;
   }
-  gun.fire(now, { hit, tx: tap?.x, ty: tap?.y });
+  gun.fire(now, { hit, tx: px, ty: py });
   // dopo l'ultimo colpo la ricarica parte da sola
   if (A.ammo <= 0 && !inf) setTimeout(() => { if (!A.reloadUntil && A.ammo <= 0) startReload(); }, Math.min(400, w.rate + 120));
 
   if (A.camMode === 'solo') {
-    if (hit) { hitAnim('hit'); sfx.hitConfirm(); }
+    if (hit) { hitAnim('hit', pt); sfx.hitConfirm(); }
     return;
   }
   if (!t) return;
   if (A.camMode === 'practice') {
-    hitAnim('hit');
+    hitAnim('hit', pt);
     sfx.hitConfirm();
     popMsg(`Colpito: ${t.name}`, pColor(t));
     return;
@@ -914,7 +959,7 @@ function fire(tap) {
   if (!isActive(t)) return;
   if (!canHurt(me(), t)) { popMsg('È un alleato!', '#33e1c1'); return; }
   send({ t: 'hit', target: t.id, w: wk, r: aim.r });
-  hitAnim('hit');
+  hitAnim('hit', pt);
 }
 
 function renderGads() {
@@ -1347,7 +1392,7 @@ document.addEventListener('click', async e => {
       if (r) await leaveRoom();
       break;
     }
-    case 'main': mainButton(); break;
+    case 'main': askMotion(); mainButton(); break;
     case 'kick': send({ t: 'kick', who: t.dataset.who }); break;
     case 'team': send({ t: 'set', team: Number(t.dataset.team) }); break;
     case 'mk': send({ t: 'set', mk: Number(t.dataset.mk) }); break;
@@ -1361,8 +1406,8 @@ document.addEventListener('click', async e => {
       renderMySetup();
       break;
     }
-    case 'practice': enterCamera('practice'); break;
-    case 'calib': enterCamera('calib'); break;
+    case 'practice': askMotion(); enterCamera('practice'); break;
+    case 'calib': askMotion(); enterCamera('calib'); break;
     case 'calib-go': doCalib(); break;
     case 'calib-cancel': exitCamera(); show('lobby'); renderLobby(); break;
     case 'claim': if (A.S?.drop) send({ t: 'claim', id: A.S.drop.id }); break;
@@ -1422,8 +1467,7 @@ const stopFire = () => { A.firing = false; fireBtn.classList.remove('down'); };
 // toccare lo schermo spara (senza giroscopio, nell'allenamento colpisce il punto toccato)
 canvas.addEventListener('pointerdown', e => {
   if (A.camMode === 'solo' && drones && !drones.gyro) {
-    const r = canvas.getBoundingClientRect();
-    fire({ x: e.clientX - r.left, y: e.clientY - r.top });
+    fire(toGame(e));
   } else if (A.camMode === 'game' || A.camMode === 'practice' || A.camMode === 'solo') {
     fire();
   }

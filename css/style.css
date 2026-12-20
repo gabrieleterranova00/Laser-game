@@ -240,8 +240,6 @@ body.is-host .host-only { display: block; }
 .reticle.hit .hitx { animation: hitx .3s; }
 .reticle.kill .hitx { stroke: var(--laser); animation: hitx .6s; }
 @keyframes hitx { 0% { opacity: 1; transform: scale(1.3); transform-origin: 50% 50%; } 100% { opacity: 0; transform: scale(1); transform-origin: 50% 50%; } }
-.aim-name { position: absolute; left: 50%; top: calc(50% + 58px); transform: translateX(-50%); font: 700 18px var(--disp); padding: 3px 12px; border-radius: 10px; background: rgba(10, 12, 18, .6); white-space: nowrap; }
-.aim-name:empty { display: none; }
 .pop { position: absolute; left: 50%; top: max(calc(50% - 128px), calc(64px + var(--safe-t))); transform: translateX(-50%); font: 700 24px var(--disp); text-align: center; text-shadow: 0 2px 10px rgba(0, 0, 0, .8); opacity: 0; white-space: nowrap; background: rgba(10, 12, 18, .72); padding: 4px 14px; border-radius: 12px; }
 #v-game.mode-practice .hp-wrap, #v-game.mode-calib .hp-wrap { visibility: hidden; }
 .pop.on { animation: pop 1.1s ease-out; }
@@ -300,21 +298,11 @@ body.is-host .host-only { display: block; }
 @keyframes blink { to { visibility: hidden; } }
 #v-game.mode-calib .ctl-left, #v-game.mode-calib .ctl-right, #v-game.mode-calib .ammo-warn { display: none; }
 #v-game.spectate .ctl-left, #v-game.spectate .ctl-right { display: none; }
-/* mirando: resta solo un anello sottile intorno al mirino dell'arma */
-#v-game.ads .reticle .ticks, #v-game.ads .reticle .dot { opacity: 0; }
-#v-game.ads .reticle .ring { r: 16; stroke-width: 1.5; stroke: rgba(255, 255, 255, .5); }
-#v-game.ads .reticle.lock .ring { stroke: var(--laser); stroke-width: 3; }
-#v-game.scoped .reticle .ring { opacity: 0; }
-#v-game.reloading .reticle { opacity: .35; }
+/* niente mirino: si mira con l'arma. Resta solo il segno quando colpisci */
+.reticle { width: 70px; height: 70px; pointer-events: none; }
+.reticle .ring, .reticle .ticks, .reticle .dot { display: none; }
 #v-game.scoped .reticle.lock .ring { opacity: 1; r: 40; }
 
-/* telefono in verticale: chiedi di girarlo */
-.rotate { position: absolute; inset: 0; z-index: 20; display: none; place-items: center; text-align: center; padding: 24px; background: rgba(10, 12, 18, .94); }
-.rotate > div { max-width: 340px; }
-.rotate h2 { font-size: 28px; margin-bottom: 8px; }
-.rot-ico { width: 96px; height: 96px; color: var(--mint); animation: rot 2.2s ease-in-out infinite; margin-bottom: 8px; }
-@keyframes rot { 0%, 25% { transform: rotate(0); } 55%, 85% { transform: rotate(-90deg); } 100% { transform: rotate(0); } }
-@media (orientation: portrait) { #v-game .rotate { display: grid; } }
 
 .overlay-msg { position: absolute; inset: 0; display: none; place-items: center; text-align: center; padding: 24px; pointer-events: none; }
 .overlay-msg.on { display: grid; }
@@ -360,6 +348,9 @@ body.is-host .host-only { display: block; }
   .calib-box { left: auto; right: calc(14px + var(--safe-r)); top: 50%; bottom: auto; transform: translateY(-50%); width: min(290px, 30vw); margin: 0; padding: 14px; font-size: 15px; }
   .calib-btns { grid-template-columns: 1fr; }
 }
+body.rot90 .calib-ring, body.rotm90 .calib-ring { width: 52vmin; height: 52vmin; }
+body.rot90 .calib-box, body.rotm90 .calib-box { left: auto; right: calc(14px + var(--safe-r)); top: 50%; bottom: auto; transform: translateY(-50%); width: min(290px, 30vh); margin: 0; padding: 14px; font-size: 15px; }
+body.rot90 .calib-btns, body.rotm90 .calib-btns { grid-template-columns: 1fr; }
 
 /* ---------- risultati ---------- */
 .end-head { text-align: center; padding: 18px 0 8px; }
@@ -405,6 +396,7 @@ body.is-host .host-only { display: block; }
 .modal-box { background: var(--panel); border: 1px solid var(--line); border-radius: 22px; padding: 22px; width: min(100%, 420px); }
 .modal-box h3 { font-size: 22px; }
 .modal-btns { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 10px; margin-top: 16px; }
+.toast-layer { position: fixed; inset: 0; pointer-events: none; z-index: 60; }
 .toast { position: fixed; left: 50%; bottom: calc(24px + var(--safe-b)); transform: translate(-50%, 20px); background: #f1f4f8; color: #11141a; padding: 10px 18px; border-radius: 14px; font-weight: 600; opacity: 0; transition: .25s; z-index: 60; pointer-events: none; max-width: calc(100% - 32px); text-align: center; }
 .toast.on { opacity: 1; transform: translate(-50%, 0); }
 .busy { position: fixed; inset: 0; z-index: 55; background: rgba(10, 12, 18, .8); display: grid; place-content: center; justify-items: center; gap: 16px; }
@@ -460,3 +452,18 @@ body.is-host .host-only { display: block; }
     linear-gradient(#000, #000) center / 2px 100% no-repeat,
     linear-gradient(#000, #000) center / 30% 4px no-repeat; }
 .scope i::after { content: ''; position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px; border-radius: 50%; background: #ff3b5c; box-shadow: 0 0 6px #ff3b5c; }
+
+/* gioco girato di 90° quando lo schermo resta in verticale */
+body.rot90 #v-game, body.rot90 .rot-layer, body.rotm90 #v-game, body.rotm90 .rot-layer {
+  position: fixed; top: 0; left: 0; right: auto; bottom: auto; width: var(--sh); height: var(--sw); min-height: 0; transform-origin: 0 0;
+}
+body.rot90 #v-game, body.rot90 .rot-layer {
+  transform: translateX(var(--sw)) rotate(90deg);
+  --safe-l: env(safe-area-inset-top, 0px); --safe-r: env(safe-area-inset-bottom, 0px); --safe-t: env(safe-area-inset-right, 0px); --safe-b: env(safe-area-inset-left, 0px);
+}
+body.rotm90 #v-game, body.rotm90 .rot-layer {
+  transform: translateY(var(--sh)) rotate(-90deg);
+  --safe-l: env(safe-area-inset-bottom, 0px); --safe-r: env(safe-area-inset-top, 0px); --safe-t: env(safe-area-inset-left, 0px); --safe-b: env(safe-area-inset-right, 0px);
+}
+body.rot90 #cam, body.rotm90 #cam { position: absolute; }
+body.rot90, body.rotm90 { overflow: hidden; }

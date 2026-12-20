@@ -213,7 +213,6 @@
         <path d="M36 36l-6-6M64 36l6-6M36 64l-6 6M64 64l6 6" class="hitx"/>
       </svg>
     </div>
-    <div class="aim-name" id="aim-name"></div>
     <div class="ammo-warn" id="ammo-warn"></div>
     <div class="pop" id="pop"></div>
 
@@ -247,15 +246,6 @@
   <div class="overlay-msg" id="dead"></div>
   <div class="overlay-msg big-num" id="countdown"></div>
   <div class="board" id="board"></div>
-  <div class="rotate" id="rotate">
-    <div>
-      <svg viewBox="0 0 120 120" class="rot-ico"><rect x="38" y="14" width="44" height="80" rx="8" fill="none" stroke="currentColor" stroke-width="5"/><circle cx="60" cy="84" r="3.5" fill="currentColor"/><path d="M96 40a40 40 0 0 1 4 34" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/><path d="M92 70l8 6 6-9" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      <h2>Gira il telefono</h2>
-      <p>Si gioca in orizzontale, come una pistola vera.</p>
-      <p class="small muted">Se lo schermo non gira: su iPhone apri il Centro di Controllo (scorri giù dall'angolo in alto a destra) e spegni il lucchetto della rotazione. Su Android attiva "Rotazione automatica".</p>
-      <button class="btn sm" data-act="exit-game">Esci</button>
-    </div>
-  </div>
 </section>
 
 <!-- ============ RISULTATI ============ -->
@@ -293,8 +283,8 @@
       <li><b>Uno crea la partita</b> e gli altri entrano con il codice di 4 lettere o inquadrando il QR. Serve Internet su ogni telefono (Wi-Fi di casa o dati).</li>
       <li><b>Scegliete come riconoscervi.</b> Con i <em>bersagli stampati</em> ognuno porta il foglio col suo numero su petto e schiena: è il modo più preciso. Con le <em>magliette colorate</em> non serve stampare: ognuno indossa un colore diverso e lo registra prima di iniziare.</li>
       <li><b>Scegli l’arma e due gadget.</b> La Pistola è precisa e ricarica in fretta, il Mitra spara a raffica, il Cecchino ha il cannocchiale, il Pompa è fortissimo da vicino.</li>
-      <li><b>Prova la mira</b> nella sala d’attesa: quando inquadri un cugino il mirino diventa rosso e compare il suo nome.</li>
-      <li><b>Tieni il telefono in orizzontale</b> con due mani, come una pistola. A destra c’è <b>FUOCO</b> (puoi anche toccare lo schermo). A sinistra <b>MIRA</b> avvicina l’immagine e porta l’arma all’occhio, e <b>RICARICA</b> cambia il caricatore. Quando i colpi finiscono la ricarica parte da sola.</li>
+      <li><b>Prova la mira</b> nella sala d’attesa: inquadra un cugino, premi MIRA e spara per vedere se lo colpisci.</li>
+      <li><b>Tieni il telefono in orizzontale</b> con due mani, come una pistola. A destra c’è <b>FUOCO</b> (puoi anche toccare lo schermo). A sinistra <b>MIRA</b> porta l’arma all’occhio e avvicina l’immagine: non c’è un mirino sullo schermo, quindi se spari senza mirare i colpi vanno un po’ a caso. <b>RICARICA</b> cambia il caricatore. Quando i colpi finiscono la ricarica parte da sola.</li>
       <li><b>Quando vieni eliminato</b> lo schermo diventa grigio: torna alla tua “base” (decidetela prima) e aspetta il conto alla rovescia.</li>
     </ol>
     <h3>Modalità</h3>
@@ -319,15 +309,15 @@
   </div>
 </section>
 
-<div class="modal" id="modal" hidden>
+<div class="modal rot-layer" id="modal" hidden>
   <div class="modal-box">
     <h3 id="modal-title"></h3>
     <div id="modal-body"></div>
     <div class="modal-btns" id="modal-btns"></div>
   </div>
 </div>
-<div class="toast" id="toast" role="status" aria-live="polite"></div>
-<div class="busy" id="busy" hidden><div class="spin"></div><p id="busy-text">Connessione…</p></div>
+<div class="toast-layer rot-layer"><div class="toast" id="toast" role="status" aria-live="polite"></div></div>
+<div class="busy rot-layer" id="busy" hidden><div class="spin"></div><p id="busy-text">Connessione…</p></div>
 
 <script src="vendor/mqtt.min.js"></script>
 <script src="vendor/qrcode.js"></script>

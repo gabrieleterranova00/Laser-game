@@ -80,7 +80,7 @@ export class Drones {
       f = H / (2 * Math.tan(30 * DEG));
     }
     const R = this.ori ? rotMatrix(this.ori.a, this.ori.b, this.ori.g) : null;
-    const ang = ((screen.orientation && screen.orientation.angle) || window.orientation || 0) * DEG;
+    const ang = (((screen.orientation && screen.orientation.angle) || window.orientation || 0) + (this.cam.rot || 0)) * DEG;
     const right = [Math.cos(ang), -Math.sin(ang), 0];
     const up = [Math.sin(ang), Math.cos(ang), 0];
     const fw = R ? [-R[2], -R[5], -R[8]] : [0, 1, 0];
@@ -131,15 +131,15 @@ export class Drones {
     if (gk === 'flash') for (const d of this.drones) { d.charge = 0; d.nextAtk += 3; }
   }
 
-  // colpo dal centro del mirino (o dal punto toccato, senza giroscopio)
-  fire(tol = 1, tap = null) {
+  // colpo nel punto pt dello schermo (centro, punto sparso se non miri, o punto toccato)
+  fire(tol = 1, pt = null, tap = false) {
     if (!this.running) return false;
     const fi = this.last;
     if (!fi) return false;
     let best = null, bd = Infinity;
     for (const d of this.drones) {
       if (!d.scr || !d.scr.vis) continue;
-      const px = tap ? tap.x : fi.W / 2, py = tap ? tap.y : fi.H / 2;
+      const px = pt ? pt.x : fi.W / 2, py = pt ? pt.y : fi.H / 2;
       const dist = Math.hypot(d.scr.x - px, d.scr.y - py);
       const lim = d.rad * (tap ? 1.4 : 1.25 * tol);
       if (dist < lim && dist < bd) { bd = dist; best = d; }

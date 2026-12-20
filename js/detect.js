@@ -43,6 +43,8 @@ export class Vision {
     this.me = null;
     this.canvas = document.createElement('canvas');
     this.ctx = this.canvas.getContext('2d', { willReadFrequently: true });
+    this.pcan = document.createElement('canvas');
+    this.pctx = this.pcan.getContext('2d');
     this.small = document.createElement('canvas');
     this.sctx = this.small.getContext('2d', { willReadFrequently: true });
     this.worker = null;
@@ -57,10 +59,6 @@ export class Vision {
     this.personsAt = 0;
     this.personModel = null;
     this.personState = 'off';
-    this.centerLab = null;
-    this.centerHex = '#000000';
-    this.lastSample = 0;
-    this.aim = null;
     this.fps = 0;
   }
 
@@ -113,7 +111,7 @@ export class Vision {
     const g = this.cam.geom();
     const m = Math.min(g.vw, g.vh);
     // zona centrale alla risoluzione piena (ingrandita se si usa lo zoom): così si vede più lontano
-    const side = Math.min(m * 0.75 / this.cam.zoom, 560);
+    const side = Math.min(m * 0.95 / this.cam.zoom, 560);
     const sx = g.vw / 2 - side / 2;
     const sy = g.vh / 2 - side / 2;
     const scale = Math.min(1.5, 600 / side);
@@ -183,66 +181,74 @@ export class Vision {
     return { lab, hex };
   }
 
-  // ---- ciclo ----
-  step(tol = 1) {
+  // ---- ciclo: aggiorna bersagli e persone viste dalla fotocamera ----
+  step() {
     const now = performance.now();
-    if (!this.cam.ready) { this.aim = null; return null; }
-    const g = this.cam.geom();
-    const cx = g.vw / 2, cy = g.vh / 2;
-    let aim = null;
-
+    if (!this.cam.ready) return;
     if (this.mode === 'marker') {
       if (this.worker && !this.busy && now - this.lastSent > 55) this.sendFrame(now);
       if (this.busy && now - this.lastSent > 1500) this.busy = false;
-      if (now - this.marksAt < 260) {
-        let best = Infinity;
-        for (const m of this.marks) {
-          const hw = m.s * tol;
-          const inX = Math.abs(cx - m.c.x) < hw;
-          const inY = cy > m.c.y - m.s * tol * 1.2 && cy < m.c.y + m.s * tol * 1.9;
-          if (!inX || !inY) continue;
-          const d = Math.hypot(cx - m.c.x, cy - m.c.y);
-          if (d < best) {
-            best = d;
-            const p = this.players.find(pl => pl.mk === m.mk);
-            aim = { pid: p ? p.id : null, mk: m.mk, r: m.r };
-          }
-        }
-      } else {
-        this.marks = [];
-      }
-    } else {
-      if (this.personState === 'ready' && now - this.personsAt > 110) {
-        try {
-          const res = this.personModel.detectForVideo(this.cam.video, now);
-          this.persons = (res.detections || []).map(d => ({ x: d.boundingBox.originX, y: d.boundingBox.originY, w: d.boundingBox.width, h: d.boundingBox.height }));
-        } catch (e) { this.persons = []; }
-        this.personsAt = now;
-      }
-      if (now - this.lastSample > 45) {
-        const rad = Math.max(4, (Math.min(g.vw, g.vh) * 0.022) / this.cam.zoom * (0.7 + tol * 0.3));
-        const s = this.sample(cx, cy, rad);
-        this.centerLab = s.lab;
-        this.centerHex = s.hex;
-        this.lastSample = now;
-      }
-      let box = null;
-      if (this.personState === 'ready') {
-        box = this.persons.find(b => cx > b.x - b.w * 0.08 && cx < b.x + b.w * 1.08 && cy > b.y && cy < b.y + b.h);
-      }
-      const usable = this.personState !== 'ready' || box;
-      if (usable && this.centerLab) {
-        const cands = this.players
-          .filter(p => p.id !== this.me && p.col)
-          .map(p => ({ p, d: colorDist(this.centerLab, p.col.lab) }))
-          .sort((a, b) => a.d - b.d);
-        const lim = 22 + tol * 4;
-        if (cands[0] && cands[0].d < lim && (!cands[1] || cands[1].d - cands[0].d > 4)) {
-          aim = { pid: cands[0].p.id, mk: null, r: box ? (box.h / g.vh) * 0.4 : 0.1, box };
-        }
-      }
+      if (now - this.marksAt > 260) this.marks = [];
+    } else if (this.personState === 'ready' && now - this.personsAt > 110) {
+      // il modello vede l'immagine dritta, come la vedi tu sullo schermo (anche se il gioco è girato)
+      const g = this.cam.geom();
+      const sc = Math.min(1, 512 / Math.max(g.W, g.H));
+      const cw = Math.round(g.W * sc), ch = Math.round(g.H * sc);
+      if (this.pcan.width !== cw || this.pcan.height !== ch) { this.pcan.width = cw; this.pcan.height = ch; }
+      const c = this.pctx;
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      c.translate(cw / 2, ch / 2);
+      c.rotate(-g.rot * Math.PI / 180);
+      c.scale(g.k * sc, g.k * sc);
+      c.drawImage(this.cam.video, -g.vw / 2, -g.vh / 2);
+      try {
+        const res = this.personModel.detectForVideo(this.pcan, now);
+        this.persons = (res.detections || []).map(d => ({ x: d.boundingBox.originX / sc, y: d.boundingBox.originY / sc, w: d.boundingBox.width / sc, h: d.boundingBox.height / sc }));
+      } catch (e) { this.persons = []; }
+      this.personsAt = now;
     }
-    this.aim = aim;
-    return aim;
+  }
+
+  // Chi colpisce un proiettile che arriva nel punto (px, py) dello schermo di gioco?
+  hitAt(px, py, tol = 1) {
+    if (!this.cam.ready) return null;
+    const g = this.cam.geom();
+    const now = performance.now();
+    if (this.mode === 'marker') {
+      if (now - this.marksAt > 260) return null;
+      let best = Infinity, aim = null;
+      for (const m of this.marks) {
+        const c = this.cam.toScreen(m.c.x, m.c.y, g);
+        const s = m.s * g.k;
+        // il foglio è sul petto: vale anche un po' sopra (spalle) e parecchio sotto (pancia)
+        const inX = Math.abs(px - c.x) < s * tol;
+        const inY = py > c.y - s * tol * 1.2 && py < c.y + s * tol * 1.9;
+        if (!inX || !inY) continue;
+        const d = Math.hypot(px - c.x, py - c.y);
+        if (d < best) {
+          best = d;
+          const p = this.players.find(pl => pl.mk === m.mk);
+          aim = { pid: p ? p.id : null, mk: m.mk, r: m.r };
+        }
+      }
+      return aim;
+    }
+    let box = null;
+    if (this.personState === 'ready') {
+      box = this.persons.find(b => px > b.x - b.w * 0.08 && px < b.x + b.w * 1.08 && py > b.y && py < b.y + b.h);
+      if (!box) return null;
+    }
+    const v = this.cam.toVideo(px, py, g);
+    const rad = Math.max(4, (Math.min(g.vw, g.vh) * 0.022) / this.cam.zoom * (0.7 + tol * 0.3));
+    const smp = this.sample(v.x, v.y, rad);
+    const cands = this.players
+      .filter(p => p.id !== this.me && p.col)
+      .map(p => ({ p, d: colorDist(smp.lab, p.col.lab) }))
+      .sort((a, b) => a.d - b.d);
+    const lim = 22 + tol * 4;
+    if (cands[0] && cands[0].d < lim && (!cands[1] || cands[1].d - cands[0].d > 4)) {
+      return { pid: cands[0].p.id, mk: null, r: box ? (box.h / g.H) * 0.4 : 0.1, box };
+    }
+    return null;
   }
 }

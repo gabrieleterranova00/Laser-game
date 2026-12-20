@@ -19,7 +19,7 @@ Sul telefono puoi poi fare “Aggiungi a Home” per aprirlo come un’app.
    - **Bersagli stampati** (consigliato): ognuno attacca il foglio col suo numero su petto e schiena. Si stampano da “Stampa i bersagli”.
    - **Magliette colorate**: niente da stampare, ognuno indossa un colore diverso e lo registra nella sala d’attesa.
 3. Ognuno sceglie un’arma (Pistola, Mitra, Cecchino, Pompa) e due gadget (Scudo, Medikit, Perforanti, Flashbang, Nastro).
-4. Si gioca col telefono in orizzontale: a sinistra MIRA e RICARICA, a destra FUOCO e i colpi rimasti.
+4. Si gioca col telefono in orizzontale (il gioco si gira da solo, anche col blocco rotazione): a sinistra MIRA e RICARICA, a destra FUOCO e i colpi rimasti. Non c’è un mirino sullo schermo: senza mirare i colpi si disperdono, mirando vanno dove punta l’arma.
 5. Modalità: Tutti contro tutti, A squadre, Zombie. In più l’allenamento da soli contro i droni.
 
 Tutte le regole sono nella schermata “Come si gioca”.
