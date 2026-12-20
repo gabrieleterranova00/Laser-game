@@ -2,7 +2,7 @@
 // (animazioni, tocchi, suoni) continua fluido.
 // Messaggi: { t: 'load', opts } · { t: 'frame' | 'shoot', id, bmp, g, px, py, tol } · { t: 'reset' }
 // Risposte: { t: 'state', person, pose, delegate } · { t: 'done', id, kind, ms, shot, snap }
-import { SagomaEngine } from './sagoma.js?v=14';
+import { SagomaEngine } from './sagoma.js?v=15';
 
 let eng = null;
 

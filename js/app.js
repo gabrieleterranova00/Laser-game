@@ -1,17 +1,17 @@
-import { Net } from './net.js?v=14';
-import { Host, loadSavedHost, clearSavedHost } from './host.js?v=14';
-import { Camera } from './camera.js?v=14';
-import { Vision, chroma, colorDist } from './detect.js?v=14';
-import { Drones } from './drones.js?v=14';
-import { WeaponView } from './weapon.js?v=14';
-import { Geo, makeKeys, seal } from './geo.js?v=14';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=14';
-import { Defuser } from './defuser.js?v=14';
-import { sfx, buzz, haptic, unlockAudio } from './audio.js?v=14';
+import { Net } from './net.js?v=15';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=15';
+import { Camera } from './camera.js?v=15';
+import { Vision, chroma, colorDist } from './detect.js?v=15';
+import { Drones } from './drones.js?v=15';
+import { WeaponView } from './weapon.js?v=15';
+import { Geo, makeKeys, seal } from './geo.js?v=15';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=15';
+import { Defuser } from './defuser.js?v=15';
+import { sfx, buzz, haptic, unlockAudio } from './audio.js?v=15';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, teamMode,
   HEAD_MULT, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js?v=14';
+} from './data.js?v=15';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -1007,7 +1007,11 @@ function loop(t) {
   const g = $('#v-game');
   gun.setVisible(A.camMode !== 'calib' && A.camMode !== 'scan' && !g.classList.contains('spectate') && !g.classList.contains('dead'));
   gun.update(now, W, H, dt);
+  gun.drawFlash(ctx, dt);
   gun.drawFx(fctx, dt);
+  // il colpo fa sobbalzare un poco anche l'immagine
+  const pu = Math.round(gun.punch * 2) / 2;
+  if (pu !== A.punch) { A.punch = pu; cam.video.style.translate = pu ? `0 ${-pu}px` : ''; }
   g.classList.toggle('ads', A.ads);
   g.classList.toggle('reloading', !!A.reloadUntil);
   g.classList.toggle('scoped', gun.scoped);
@@ -1079,6 +1083,21 @@ window.addEventListener('deviceorientation', e => {
   if (c !== rotCand) { rotCand = c; rotCandAt = now; return; }
   if (now - rotCandAt > 350) { wantRot = c; rotCand = 0; updateRot(); }
 });
+// Peso dell'arma: quanto velocemente giri il telefono (giroscopio). Tenendolo in orizzontale,
+// girarsi a destra/sinistra è una rotazione attorno al lato corto del telefono, guardare su/giù
+// attorno al lato lungo; il segno dipende da che parte è girato.
+window.addEventListener('devicemotion', e => {
+  if (!A.camMode) return;
+  const rr = e.rotationRate;
+  if (!rr || rr.beta == null || rr.gamma == null) return;
+  let s = 0;
+  if (A.rot) s = A.rot === 90 ? 1 : -1;
+  else {
+    const ang = screen.orientation ? screen.orientation.angle : window.orientation;
+    s = ang === 90 ? 1 : ang === 270 || ang === -90 ? -1 : 0;
+  }
+  if (s) gun.look(-s * rr.beta, s * rr.gamma);
+});
 let motionAsked = false;
 function askMotion() {
   if (motionAsked) return;
@@ -1086,6 +1105,9 @@ function askMotion() {
   try {
     if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
       DeviceOrientationEvent.requestPermission().catch(() => {});
+    }
+    if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+      DeviceMotionEvent.requestPermission().catch(() => {});
     }
   } catch (e) {}
 }
@@ -1117,6 +1139,8 @@ function setAds(on) {
   on = !!on && !!A.camMode && A.camMode !== 'calib';
   A.ads = on;
   gun.setAds(on);
+  // lo zoom dell'immagine va di pari passo con l'arma che sale al viso
+  cam.video.style.transition = `transform ${on ? gun.adsMs : 150}ms cubic-bezier(.65,0,.35,1), filter .3s`;
   cam.setZoom(on ? w.ads : 1);
   $('#btn-aim').classList.toggle('on', on);
 }

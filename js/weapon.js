@@ -1,8 +1,8 @@
 // Arma in prima persona: posizione (fianco / mira), rinculo, fiammata,
 // bossoli, scintille, fumo, traccianti e animazione di ricarica.
-import { ART, MAG } from './weapon-art.js?v=14';
-import { sfx } from './audio.js?v=14';
-import { WEAPONS } from './data.js?v=14';
+import { ART, MAG } from './weapon-art.js?v=15';
+import { sfx } from './audio.js?v=15';
+import { WEAPONS } from './data.js?v=15';
 
 let uidc = 0;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -10,6 +10,19 @@ const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
 const out = (t) => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
 const seg = (p, a, b) => clamp((p - a) / (b - a), 0, 1);
 const SIGHT = [200, 52]; // punto di mira nella vista posteriore (su 400x400)
+// rettangolo con gli angoli arrotondati (roundRect manca nei browser vecchi)
+const rrect = (ctx, x, y, w, h, r) => (ctx.roundRect ? ctx.roundRect(x, y, w, h, r) : ctx.rect(x, y, w, h));
+
+// Rinculo di ogni arma (molle smorzate): lift = quanto sale (frazione della grandezza dell'arma),
+// pitch = quanto si alza la bocca (gradi), back = quanto viene verso di te, roll = quanto ruota,
+// yaw = spostamento di lato, f = rapidità della molla (Hz), z = smorzamento.
+// flash = grandezza della fiammata, adsIn / adsOut = millisecondi per mirare / tornare al fianco.
+const REC = {
+  impulso: { lift: 0.06, pitch: 11, back: 0.05, roll: 3, yaw: 0.012, f: 7.5, z: 0.5, flash: 0.065, adsIn: 170, adsOut: 140 },
+  raffica: { lift: 0.025, pitch: 5, back: 0.025, roll: 1.8, yaw: 0.01, f: 11, z: 0.55, flash: 0.04, adsIn: 180, adsOut: 140 },
+  cecchino: { lift: 0.11, pitch: 17, back: 0.07, roll: 4, yaw: 0.02, f: 4.5, z: 0.5, flash: 0.075, adsIn: 300, adsOut: 180 },
+  pompa: { lift: 0.1, pitch: 15, back: 0.085, roll: 4.5, yaw: 0.02, f: 5, z: 0.5, flash: 0.08, adsIn: 220, adsOut: 160 },
+};
 
 export class WeaponView {
   constructor(host) {
@@ -23,9 +36,14 @@ export class WeaponView {
     this.key = null;
     this.ads = 0;
     this.adsOn = false;
-    this.kick = 0;
-    this.kickRoll = 0;
-    this.flashUntil = 0;
+    // molle del rinculo: y = su, p = bocca in alto, z = verso di te, r = rotazione, x = di lato
+    this.sp = { y: { x: 0, v: 0 }, p: { x: 0, v: 0 }, z: { x: 0, v: 0 }, r: { x: 0, v: 0 }, x: { x: 0, v: 0 } };
+    this.adsP = 0;
+    this.adsDir = 0;
+    // l'arma ha un peso: girando il telefono resta un attimo indietro
+    this.lookT = { x: 0, y: 0 };
+    this.lookO = { x: 0, y: 0, r: 0 };
+    this.flashes = [];
     this.reloadAt = 0;
     this.reloadDur = 0;
     this.reloadEv = 0;
@@ -51,7 +69,10 @@ export class WeaponView {
     this.el.innerHTML = `<div class="g-rear">${this.art.rear(k, color)}</div><div class="g-side">${this.art.side(k + 's', color)}</div>`;
     this.rear = this.el.firstElementChild;
     this.side = this.el.lastElementChild;
+    // la fiammata ora si disegna sulla tela dietro all'arma (più realistica)
     this.mflash = this.rear.querySelector('.mflash');
+    if (this.mflash) this.mflash.style.display = 'none';
+    this.rec = REC[key] || REC.impulso;
     this.boltr = this.rear.querySelector('.boltr');
     // pistola con le foto: una per il fianco e una per la mira
     this.hipImg = this.rear.querySelector('.hipimg');
@@ -74,6 +95,22 @@ export class WeaponView {
   }
 
   setAds(on) { this.adsOn = !!on; }
+  get adsMs() { return this.rec ? this.rec.adsIn : 180; }
+
+  // velocità con cui giri il telefono (gradi al secondo: x = verso destra, y = verso il basso)
+  look(x, y) {
+    this.lookT.x = x;
+    this.lookT.y = y;
+  }
+
+  // spostamento in alto della visuale per il colpo (pixel), per far sobbalzare anche l'immagine
+  get punch() { return this.sp.y.x * (this.size || 0) * 0.12; }
+
+  kickSpring(ch, amp) {
+    const R = this.rec;
+    // con questa velocità iniziale la molla arriva a circa "amp" in un paio di fotogrammi
+    this.sp[ch].v += amp * 2 * Math.PI * R.f * 1.83;
+  }
   get reloading() { return this.reloadAt > 0; }
   get scoped() { return !!(this.w && this.w.scope && this.ads > 0.85 && !this.reloading); }
 
@@ -82,23 +119,37 @@ export class WeaponView {
     const w = this.w;
     if (!w) return;
     const a = this.ads;
-    this.kick = Math.min(1.6, this.kick + w.kick * (1 - a * 0.35));
-    this.kickRoll = (Math.random() - 0.5) * (w.auto ? 5 : 3);
-    this.flashUntil = now + (w.auto ? 40 : 55);
-    if (this.mflash) this.mflash.setAttribute('transform', this.mflash.getAttribute('transform').replace(/rotate\([^)]*\)/, '') + ` rotate(${Math.random() * 360})`);
+    const R = this.rec;
+    // mirando il rinculo è più contenuto e il mirino torna preciso al centro
+    const k = 1 - a * 0.45;
+    const rnd = (x) => x * (0.85 + Math.random() * 0.3);
+    this.kickSpring('y', rnd(R.lift) * k);
+    this.kickSpring('p', rnd(R.pitch) * k);
+    this.kickSpring('z', rnd(R.back) * k);
+    this.kickSpring('r', R.roll * k * (Math.random() < 0.5 ? -1 : 1) * (0.5 + Math.random() * 0.5));
+    this.kickSpring('x', R.yaw * k * (Math.random() * 2 - 1));
     const m = this.pt(this.art.muzzle);
     if (!m) return;
     const W = this.W, H = this.H;
     const sc = this.last.size / 400;
-    // scintille dalla bocca
-    const n = w.pump ? 14 : w.auto ? 5 : 9;
+    // fiammata: punte irregolari, nucleo bianco e bagliore (diversa a ogni colpo)
+    if (!this.scoped) {
+      const n = 4 + (Math.random() * 2 | 0);
+      const sp = [];
+      for (let i = 0; i < n; i++) sp.push({ a: (i / n) * Math.PI * 2 + (Math.random() - 0.5) * 0.9, l: 0.9 + Math.random() * 0.9, w: 0.32 + Math.random() * 0.2 });
+      const fr = this.last.size * R.flash * (1 - a * 0.3) * (0.85 + Math.random() * 0.35);
+      // un po' sopra la bocca: così si vede oltre il carrello
+      this.flashes.push({ x: m.x, y: m.y - fr * 0.3, r: fr, sp, rot: Math.random() * Math.PI, age: 0, life: w.auto ? 0.045 : 0.06 });
+    }
+    // qualche brace piccola dalla bocca (poche: tante sembrano fuochi d'artificio)
+    const n = this.scoped ? 0 : w.pump ? 5 : w.auto ? 1 : 2;
     for (let i = 0; i < n; i++) {
-      const ang = -Math.PI / 2 + (Math.random() - 0.5) * 2.6;
-      const sp = (250 + Math.random() * 550) * sc * 2.2;
-      this.fx.push({ t: 'spark', x: m.x, y: m.y, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, life: 0.12 + Math.random() * 0.15, age: 0 });
+      const ang = -Math.PI / 2 + (Math.random() - 0.5) * 1.4;
+      const sp = (160 + Math.random() * 260) * sc * 2;
+      this.fx.push({ t: 'spark', x: m.x, y: m.y, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, life: 0.06 + Math.random() * 0.08, age: 0, thin: true });
     }
     // fumo
-    for (let i = 0; i < (w.pump || w.scope ? 4 : 2); i++) {
+    for (let i = 0; i < (this.scoped ? 0 : w.pump || w.scope ? 4 : 2); i++) {
       this.fx.push({ t: 'smoke', x: m.x + (Math.random() - 0.5) * 20 * sc, y: m.y, vx: (Math.random() - 0.5) * 40, vy: -30 - Math.random() * 40, r: 18 * sc + Math.random() * 14, life: 0.7 + Math.random() * 0.5, age: 0 });
     }
     // tracciante verso il punto di mira (pallettoni sparsi per la pompa)
@@ -199,27 +250,65 @@ export class WeaponView {
       rp = (now - this.reloadAt) / this.reloadDur;
       if (rp >= 1) { this.reloadAt = 0; rp = -1; }
     }
+    // mira: passaggio a tempo fisso (niente coda lenta alla fine), più lento col cecchino
+    const R = this.rec;
     const adsT = this.adsOn && rp < 0 ? 1 : 0;
-    this.ads += (adsT - this.ads) * Math.min(1, dt * 11);
-    if (Math.abs(adsT - this.ads) < 0.002) this.ads = adsT;
-    this.kick *= Math.exp(-dt * (this.w.auto ? 16 : 11));
+    // andando in mira parte subito e rallenta alla fine; tornando al fianco si stacca subito dal viso
+    // (curve diverse: se cambi idea a metà, riparto dal punto in cui è l'arma)
+    const prevP = this.adsP;
+    if (adsT !== this.adsDir) {
+      this.adsDir = adsT;
+      this.adsP = adsT ? 1 - Math.cbrt(1 - this.ads) : Math.cbrt(this.ads);
+    }
+    this.adsP = clamp(this.adsP + (adsT ? 1 : -1) * dt * 1000 / (adsT ? R.adsIn : R.adsOut), 0, 1);
+    this.ads = adsT ? 1 - Math.pow(1 - this.adsP, 3) : Math.pow(this.adsP, 3);
+    // arrivando in mira l'arma si "appoggia": piccolo assestamento
+    if (prevP < 1 && this.adsP === 1) { this.sp.y.v -= 0.01 * 2 * Math.PI * R.f; this.sp.p.v -= 1.2 * 2 * Math.PI * R.f; }
     this.raise += (1 - this.raise) * Math.min(1, dt * 7);
 
-    const a = ease(this.ads);
-    const breath = Math.sin(this.t * 1.6) * (1 - a * 0.8);
-    const sway = Math.sin(this.t * 0.8) * (1 - a * 0.8);
+    // molle del rinculo (passi piccoli per restare stabili anche a pochi fotogrammi al secondo)
+    const om = 2 * Math.PI * R.f, ze = R.z;
+    const steps = Math.max(1, Math.ceil(dt * 240));
+    const h = dt / steps;
+    for (const ch in this.sp) {
+      const q = this.sp[ch];
+      for (let i = 0; i < steps; i++) { q.v += (-om * om * q.x - 2 * ze * om * q.v) * h; q.x += q.v * h; }
+    }
+    // peso dell'arma: resta indietro quando giri il telefono
+    const lk = 1 - this.ads * 0.65;
+    const lim = size * 0.07;
+    const ltx = clamp(-this.lookT.x * size * 0.0009, -lim, lim) * lk;
+    const lty = clamp(-this.lookT.y * size * 0.0009, -lim, lim) * lk;
+    const ltr = clamp(-this.lookT.x * 0.025, -3.5, 3.5) * lk;
+    const lf = Math.min(1, dt * 9);
+    this.lookO.x += (ltx - this.lookO.x) * lf;
+    this.lookO.y += (lty - this.lookO.y) * lf;
+    this.lookO.r += (ltr - this.lookO.r) * lf;
+    this.lookT.x *= Math.exp(-dt * 6);
+    this.lookT.y *= Math.exp(-dt * 6);
+
+    const a = this.ads;
+    // respiro: a fianco un dondolio, in mira un piccolo otto quasi fermo
+    const breath = Math.sin(this.t * 1.6) * (1 - a * 0.85);
+    const sway = Math.sin(this.t * 0.8) * (1 - a * 0.85);
     // posizione a fianco: in basso a destra del centro; in mira: mirino al centro
     const C = this.cfg;
     const hipX = W / 2 + H * C.hx, hipY = H * C.hy;
-    let sx = hipX + (W / 2 - hipX) * a + sway * size * 0.012;
-    let sy = hipY + (H / 2 - hipY) * a + breath * size * 0.01;
+    let sx = hipX + (W / 2 - hipX) * a + sway * size * 0.012 + this.lookO.x;
+    let sy = hipY + (H / 2 - hipY) * a + breath * size * 0.01 + this.lookO.y;
     let s = C.hs + (C.as - C.hs) * a;
-    let r = (C.hr * (1 - a)) * Math.PI / 180;
-    // rinculo: su, verso di me (più grande) e un po' ruotato
-    const k = this.kick;
-    sy -= k * size * (0.07 - a * 0.025);
-    s *= 1 + k * 0.06;
-    r += (k * this.kickRoll) * Math.PI / 180;
+    let r = (C.hr * (1 - a) + this.lookO.r) * Math.PI / 180;
+    // durante il passaggio l'arma fa un piccolo arco e ruota un po', come portata su con le braccia
+    const arc = Math.sin(Math.PI * this.adsP);
+    sy += arc * size * 0.028;
+    r += arc * -3.5 * Math.PI / 180;
+    // rinculo
+    const S = this.sp;
+    sy -= S.y.x * size;
+    sx += S.x.x * size;
+    s *= 1 + S.z.x;
+    r += S.r.x * Math.PI / 180;
+    const pitch = S.p.x;
     // estrazione all'inizio
     sy += (1 - this.raise) * size * 0.9;
 
@@ -249,17 +338,20 @@ export class WeaponView {
 
     this.last = { sx, sy, s, r, size };
     const tx = sx - size / 2, ty = sy - size * 0.13;
-    this.rear.style.transform = `translate(${tx.toFixed(1)}px,${ty.toFixed(1)}px) rotate(${(r * 180 / Math.PI).toFixed(2)}deg) scale(${s.toFixed(3)})`;
+    // la bocca che si alza è una rotazione in 3D attorno alle mani (in basso)
+    const pv = (size * 0.72).toFixed(1);
+    this.rear.style.transform = `translate(${tx.toFixed(1)}px,${ty.toFixed(1)}px) rotate(${(r * 180 / Math.PI).toFixed(2)}deg) scale(${s.toFixed(3)}) translateY(${pv}px) perspective(${(size * 2.2).toFixed(0)}px) rotateX(${(-pitch).toFixed(2)}deg) translateY(-${pv}px)`;
     this.rear.style.visibility = rearOff > 0.98 ? 'hidden' : '';
     if (this.adsImg) {
-      const mix = Math.round(clamp((a - 0.3) / 0.4, 0, 1) * 20) / 20;
+      // la foto in mira entra sopra quella a fianco, che resta piena finché l'altra non la copre
+      // tutta: così a metà strada la pistola non diventa trasparente
+      const mix = Math.round(clamp((a - 0.35) / 0.3, 0, 1) * 20) / 20;
       if (mix !== this.adsMix) {
         this.adsMix = mix;
         this.adsImg.setAttribute('opacity', mix);
-        this.hipImg.setAttribute('opacity', 1 - mix);
+        this.hipImg.setAttribute('opacity', mix >= 1 ? 0 : 1);
       }
     }
-    if (this.mflash) this.mflash.style.opacity = now < this.flashUntil && !this.scoped ? 1 : 0;
 
     if (sideOn > 0.001 && photo) {
       // la foto resta attaccata al bordo sinistro e in basso: entra ruotando dalla spalla
@@ -382,6 +474,59 @@ export class WeaponView {
     this.jerk = J;
   }
 
+  // Fiammata: si disegna sulla tela DIETRO all'arma, così il carrello la copre in parte come
+  // succede davvero (la bocca è lontana, il carrello vicino a te).
+  drawFlash(ctx, dt) {
+    if (!this.flashes.length) return;
+    const keep = [];
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const f of this.flashes) {
+      f.age += dt;
+      if (f.age > f.life) continue;
+      keep.push(f);
+      const k = f.age / f.life;
+      const R = f.r * (1 + k * 0.5);
+      const al = 1 - k;
+      // bagliore largo (illumina un po' anche l'immagine)
+      let gr = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, R * 4);
+      gr.addColorStop(0, `rgba(255,180,80,${0.45 * al})`);
+      gr.addColorStop(1, 'rgba(255,110,30,0)');
+      ctx.fillStyle = gr;
+      ctx.beginPath(); ctx.arc(f.x, f.y, R * 4, 0, Math.PI * 2); ctx.fill();
+      // petali morbidi (sfumano verso la punta)
+      ctx.save();
+      ctx.translate(f.x, f.y);
+      ctx.rotate(f.rot);
+      const pg = ctx.createRadialGradient(0, 0, R * 0.2, 0, 0, R * 1.9);
+      pg.addColorStop(0, `rgba(255,230,150,${0.85 * al})`);
+      pg.addColorStop(0.5, `rgba(255,160,60,${0.55 * al})`);
+      pg.addColorStop(1, 'rgba(255,110,30,0)');
+      ctx.fillStyle = pg;
+      ctx.beginPath();
+      for (const q of f.sp) {
+        const L = R * q.l * 1.8, wd = R * q.w;
+        const c = Math.cos(q.a), sn = Math.sin(q.a);
+        ctx.moveTo(-sn * wd, c * wd);
+        ctx.quadraticCurveTo(c * L * 0.5 - sn * wd * 0.9, sn * L * 0.5 + c * wd * 0.9, c * L, sn * L);
+        ctx.quadraticCurveTo(c * L * 0.5 + sn * wd * 0.9, sn * L * 0.5 - c * wd * 0.9, sn * wd, -c * wd);
+        ctx.closePath();
+      }
+      ctx.fill();
+      ctx.restore();
+      // nucleo bianco-giallo
+      gr = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, R);
+      gr.addColorStop(0, `rgba(255,255,245,${al})`);
+      gr.addColorStop(0.35, `rgba(255,236,160,${0.95 * al})`);
+      gr.addColorStop(0.75, `rgba(255,150,40,${0.5 * al})`);
+      gr.addColorStop(1, 'rgba(255,100,20,0)');
+      ctx.fillStyle = gr;
+      ctx.beginPath(); ctx.arc(f.x, f.y, R, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+    this.flashes = keep;
+  }
+
   // effetti disegnati sulla tela sopra la camera
   drawFx(ctx, dt) {
     const keep = [];
@@ -397,7 +542,7 @@ export class WeaponView {
         f.x += f.vx * dt;
         f.y += f.vy * dt;
         ctx.strokeStyle = f.t === 'dust' ? `rgba(200,190,170,${0.6 * (1 - k)})` : `rgba(255,${180 - k * 90 | 0},60,${1 - k})`;
-        ctx.lineWidth = f.t === 'dust' ? 3 : 2;
+        ctx.lineWidth = f.t === 'dust' ? 3 : f.thin ? 1.4 : 2;
         ctx.beginPath();
         ctx.moveTo(x0 - f.vx * 0.02, y0 - f.vy * 0.02);
         ctx.lineTo(f.x, f.y);
@@ -430,21 +575,28 @@ export class WeaponView {
         f.x += f.vx * dt;
         f.y += f.vy * dt;
         f.rot += f.vr * dt;
-        const L = (f.shell ? 30 : f.big ? 30 : 17) * f.sc * 1.6, T = (f.shell ? 11 : f.big ? 8 : 7) * f.sc * 1.6;
+        // il bossolo gira su se stesso: visto di sbieco si accorcia (sembra in 3D)
+        const L0 = (f.shell ? 30 : f.big ? 30 : 17) * f.sc * 1.6, T = (f.shell ? 11 : f.big ? 8 : 7) * f.sc * 1.6;
+        const L = Math.max(T * 0.9, L0 * Math.abs(Math.cos(f.rot * 0.7)));
         ctx.save();
         ctx.translate(f.x, f.y);
         ctx.rotate(f.rot);
         ctx.globalAlpha = 1 - Math.max(0, k - 0.7) / 0.3;
+        const rr = Math.min(T / 2, 3 * f.sc);
         if (f.shell) {
-          ctx.fillStyle = '#c8323a'; ctx.fillRect(-L / 2, -T / 2, L * 0.7, T);
-          ctx.fillStyle = '#d9b25a'; ctx.fillRect(L * 0.2, -T / 2, L * 0.3, T);
+          ctx.fillStyle = '#b8282f'; ctx.beginPath(); rrect(ctx, -L / 2, -T / 2, L * 0.72, T, rr); ctx.fill();
+          ctx.fillStyle = 'rgba(255,255,255,.25)'; ctx.fillRect(-L / 2 + 2, -T / 2 + 1, L * 0.68, T * 0.22);
+          const gb = ctx.createLinearGradient(0, -T / 2, 0, T / 2);
+          gb.addColorStop(0, '#fbe3a0'); gb.addColorStop(0.45, '#d4a644'); gb.addColorStop(1, '#7a561a');
+          ctx.fillStyle = gb; ctx.fillRect(L * 0.22, -T / 2 - 1, L * 0.28, T + 2);
         } else {
           const gr = ctx.createLinearGradient(0, -T / 2, 0, T / 2);
-          gr.addColorStop(0, '#fff1b8'); gr.addColorStop(0.4, '#e0b04a'); gr.addColorStop(1, '#8a6420');
+          gr.addColorStop(0, '#fff4c4'); gr.addColorStop(0.3, '#eabd55'); gr.addColorStop(0.7, '#b88a2c'); gr.addColorStop(1, '#6e4f17');
           ctx.fillStyle = gr;
-          ctx.fillRect(-L / 2, -T / 2, L, T);
-          ctx.fillStyle = '#6d4e18';
-          ctx.fillRect(L / 2 - T * 0.4, -T / 2, T * 0.4, T);
+          ctx.beginPath(); rrect(ctx, -L / 2, -T / 2, L, T, rr); ctx.fill();
+          // fondello (il bordo in fondo) e bocca scura
+          ctx.fillStyle = '#9c7425'; ctx.fillRect(L / 2 - T * 0.35, -T / 2 - 0.8, T * 0.35, T + 1.6);
+          ctx.fillStyle = '#3a2a0c'; ctx.fillRect(-L / 2, -T * 0.32, Math.max(1, T * 0.18), T * 0.64);
         }
         ctx.restore();
       }
