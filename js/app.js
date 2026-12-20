@@ -1,17 +1,17 @@
-import { Net } from './net.js?v=18';
-import { Host, loadSavedHost, clearSavedHost } from './host.js?v=18';
-import { Camera } from './camera.js?v=18';
-import { Vision, chroma, colorDist } from './detect.js?v=18';
-import { Drones } from './drones.js?v=18';
-import { WeaponView } from './weapon.js?v=18';
-import { Geo, makeKeys, seal } from './geo.js?v=18';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=18';
-import { Defuser } from './defuser.js?v=18';
-import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=18';
+import { Net } from './net.js?v=19';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=19';
+import { Camera } from './camera.js?v=19';
+import { Vision, chroma, colorDist } from './detect.js?v=19';
+import { Drones } from './drones.js?v=19';
+import { WeaponView } from './weapon.js?v=19';
+import { Geo, makeKeys, seal } from './geo.js?v=19';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=19';
+import { Defuser } from './defuser.js?v=19';
+import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=19';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, teamMode,
   HEAD_MULT, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js?v=18';
+} from './data.js?v=19';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -1089,10 +1089,16 @@ window.addEventListener('deviceorientation', e => {
 // Peso dell'arma: quanto velocemente giri il telefono (giroscopio). Tenendolo in orizzontale,
 // girarsi a destra/sinistra è una rotazione attorno al lato corto del telefono, guardare su/giù
 // attorno al lato lungo; il segno dipende da che parte è girato.
+let motionT = 0;
 window.addEventListener('devicemotion', e => {
   if (!A.camMode) return;
   const rr = e.rotationRate;
   if (!rr || rr.beta == null || rr.gamma == null) return;
+  // gradi girati in totale: se tra un controllo e l'altro sono tanti, quello che vedo è un'altra scena
+  const t = performance.now();
+  const dt = motionT ? Math.min(0.1, (t - motionT) / 1000) : 0;
+  motionT = t;
+  cam.turn = (cam.turn || 0) + Math.hypot(rr.alpha || 0, rr.beta, rr.gamma) * dt;
   let s = 0;
   if (A.rot) s = A.rot === 90 ? 1 : -1;
   else {
@@ -1493,7 +1499,8 @@ function whoIsIt(aim) {
     if (c[0].d < 24 && (!c[1] || c[1].d - c[0].d > 5)) return { t: c[0].p };
   }
   if (foes.length === 1) return { t: foes[0] };
-  if (!foes.length) return { why: practice ? 'alone' : 'nobody' };
+  // l'avversario c'è ma è appena stato eliminato (aspetta di rientrare): lo dico, non "non gioca"
+  if (!foes.length) return { why: practice ? 'alone' : others.some(p => !isActive(p) && canHurt(m, p)) ? 'dead' : 'nobody' };
   return { why: 'who' };
 }
 
@@ -2361,7 +2368,7 @@ window.addEventListener('beforeunload', () => {
 // ---------------------------------------------------------------- versione
 // Il telefono tiene in memoria la pagina per un po': se online c'è una versione più nuova, la
 // ricarico con un indirizzo diverso, così arriva quella giusta. Mai durante una partita.
-const APP_VERSION = 18;
+const APP_VERSION = 19;
 async function checkUpdate() {
   if (A.camMode || A.room) return;
   try {

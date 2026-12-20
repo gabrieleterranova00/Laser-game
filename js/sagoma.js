@@ -5,7 +5,10 @@
 // Non usa mai "document": le tele (canvas) le crea la funzione opts.canvas(w, h).
 
 // quanto resta "giocatore" una persona dopo l'ultima volta che l'ho vista col telefono in mano
-export const PHONE_GRACE = 2500;
+export const PHONE_GRACE = 1500;
+// se il telefono di chi gioca gira più di così tra un controllo e l'altro, la scena è cambiata:
+// le persone che vedo adesso le ricontrollo da capo (non "ereditano" il telefono di chi c'era prima)
+const TURN_RESET = 20;
 const CROP = 256;
 const SCAN_MS = 120; // ogni quanto cerco le persone
 const POSE_MS = 100; // ogni quanto aggiorno lo scheletro di ognuno
@@ -112,7 +115,7 @@ function onMask(P, x, y, r) {
 }
 
 // Tutte e due le mani si vedono sulla sagoma (non sono nascoste da qualcosa)?
-function handsSeen(P) {
+export function handsSeen(P) {
   if (!P.mask) return true;
   const { lm, fr } = P;
   const hand = (w, p, i, t) => ({ x: (lm[w].x + lm[p].x + lm[i].x + lm[t].x) / 4, y: (lm[w].y + lm[p].y + lm[i].y + lm[t].y) / 4 });
@@ -143,11 +146,11 @@ export function holdsPhone(lm, f = bodyFrame(lm)) {
   const W = mid(a, b);
   // le due mani vicine (tengono lo stesso telefono): centro della mano = polso + dita
   const hand = (w, p, i, t) => ({ x: (lm[w].x + lm[p].x + lm[i].x + lm[t].x) / 4, y: (lm[w].y + lm[p].y + lm[i].y + lm[t].y) / 4 });
-  const together = dist(a, b) < T * 0.55 && dist(hand(15, 17, 19, 21), hand(16, 18, 20, 22)) < T * 0.5;
+  const together = dist(a, b) < T * 0.62 && dist(hand(15, 17, 19, 21), hand(16, 18, 20, 22)) < T * 0.56;
   // all'altezza del petto o più su (mani giunte in vita o braccia giù non valgono)
   const rel = (W.y - S.y) / T; // 0 = spalle, 1 = bacino
   const relNose = (W.y - lm[NOSE].y) / T;
-  const raised = rel < 0.42 && relNose > -0.4;
+  const raised = rel < 0.42 && relNose > -0.6;
   // avambracci alzati (non penzolano lungo i fianchi)
   const forearms = (a.y < ea.y + T * 0.12) || (b.y < eb.y + T * 0.12);
   const front = Math.abs(W.x - S.x) < T * 0.95;
@@ -186,6 +189,7 @@ export class SagomaEngine {
     this.tracks = [];
     this.trackN = 0;
     this.persons = [];
+    this.phones = [];
     this.personsAt = 0;
     this.lastTs = 0;
     this.src = null;
@@ -210,6 +214,7 @@ export class SagomaEngine {
   reset() {
     this.tracks = [];
     this.persons = [];
+    this.phones = [];
     this.personsAt = 0;
   }
 
@@ -222,8 +227,9 @@ export class SagomaEngine {
         baseOptions: { modelAssetPath: this.o.personModel, delegate: d },
         runningMode: 'VIDEO',
         scoreThreshold: 0.22,
-        maxResults: 6,
-        categoryAllowlist: ['person'],
+        maxResults: 10,
+        // anche i telefoni: chi gioca ne tiene uno in orizzontale davanti a sé
+        categoryAllowlist: ['person', 'cell phone'],
       });
       try {
         this.personModel = await mp.ObjectDetector.createFromOptions(fs, opts(this.o.first));
@@ -303,37 +309,81 @@ export class SagomaEngine {
     this.lastTs = ts;
     try {
       const res = this.personModel.detectForVideo(this.pcan, ts);
-      this.persons = (res.detections || [])
-        .map(d => ({ x: d.boundingBox.originX / sc, y: d.boundingBox.originY / sc, w: d.boundingBox.width / sc, h: d.boundingBox.height / sc, s: d.categories && d.categories[0] ? d.categories[0].score : 1 }));
-    } catch (e) { this.persons = []; }
+      const all = (res.detections || []).map(d => ({
+        x: d.boundingBox.originX / sc, y: d.boundingBox.originY / sc, w: d.boundingBox.width / sc, h: d.boundingBox.height / sc,
+        s: d.categories && d.categories[0] ? d.categories[0].score : 1,
+        c: d.categories && d.categories[0] ? d.categories[0].categoryName : 'person',
+      }));
+      this.persons = all.filter(d => d.c !== 'cell phone');
+      this.phones = all.filter(d => d.c === 'cell phone' && d.s >= 0.18);
+    } catch (e) { this.persons = []; this.phones = []; }
     this.personsAt = now;
     this.matchTracks(now);
   }
 
   // Segue le persone da un fotogramma all'altro, per ricordare chi aveva il telefono in mano.
+  // Mai scambiare due persone: se il telefono di chi gioca è girato di colpo, o il riquadro ha
+  // cambiato grandezza di molto (uno lontano e poi uno vicinissimo), è un'altra persona.
   matchTracks(now) {
+    const g = this.g;
+    const turn = g.turn || 0, k = g.k || 1;
     const used = new Set();
     for (const b of [...this.persons].sort((x, y) => y.s - x.s)) {
       const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
       let best = null, bd = Infinity;
       for (const tr of this.tracks) {
         if (used.has(tr)) continue;
+        if (turn - tr.turnAt > TURN_RESET) continue;
         const o = tr.box;
+        // grandezza in pixel della fotocamera (mirando l'immagine si ingrandisce, la persona no)
+        const area = (b.w * b.h) / (k * k), oArea = (o.w * o.h) / (tr.k * tr.k);
+        if (area > oArea * 3 || area < oArea / 3) continue;
         const d = Math.hypot(o.x + o.w / 2 - cx, o.y + o.h / 2 - cy) / Math.max(b.w, b.h, o.w, o.h);
         if (d < 0.6 && d < bd) { bd = d; best = tr; }
       }
       if (best) {
         best.box = b;
         best.seenAt = now;
+        best.turnAt = turn;
+        best.k = k;
         best.score = Math.max(b.s, best.score * 0.8);
         used.add(best);
       } else {
-        const tr = { id: ++this.trackN, box: b, seenAt: now, poseAt: 0, pose: null, phoneAt: 0, score: b.s, noPose: 0, hist: [] };
+        const tr = { id: ++this.trackN, box: b, seenAt: now, turnAt: turn, k, poseAt: 0, pose: null, phoneAt: -1e9, score: b.s, noPose: 0, hist: [], phoneSeen: [] };
         this.tracks.push(tr);
         used.add(tr);
       }
     }
-    this.tracks = this.tracks.filter(tr => now - tr.seenAt < 800);
+    this.tracks = this.tracks.filter(tr => now - tr.seenAt < 800 && turn - tr.turnAt <= TURN_RESET);
+    // telefoni in mano: in orizzontale, nella parte alta del corpo, verso il centro
+    for (const tr of this.tracks) {
+      if (tr.seenAt !== now) continue;
+      const ph = this.phoneOf(tr);
+      if (!ph) continue;
+      tr.phoneSeen = [...tr.phoneSeen.filter(t => now - t < 700), now];
+      // visto due volte di fila (anche se lo scheletro non si trova, es. il telefono copre la faccia)
+      if (tr.phoneSeen.length >= 2) tr.phoneAt = now;
+    }
+  }
+
+  // Il telefono che questa persona tiene davanti a sé (in orizzontale), se lo vedo
+  phoneOf(tr) {
+    const b = tr.box, P = tr.pose && this.personsAt - tr.pose.at < 400 ? tr.pose : null;
+    for (const p of this.phones || []) {
+      if (p.w < p.h * 1.1 || p.w > b.w * 0.7) continue;
+      const px = p.x + p.w / 2, py = p.y + p.h / 2;
+      if (px < b.x + b.w * 0.12 || px > b.x + b.w * 0.88 || py < b.y || py > b.y + b.h * 0.62) continue;
+      if (P) {
+        // con lo scheletro: davanti al viso o al petto, o vicino alle mani
+        const { S, T, head } = P.fr, lm = P.lm;
+        const W = { x: (lm[15].x + lm[16].x) / 2, y: (lm[15].y + lm[16].y) / 2 };
+        const nearHands = Math.hypot(px - W.x, py - W.y) < T * 0.7;
+        const front = Math.abs(px - S.x) < T * 0.75 && py > head.y - head.r * 1.2 && py < S.y + T * 0.55;
+        if (!nearHands && !front) continue;
+      }
+      return p;
+    }
+    return null;
   }
 
   // Una persona "vera": riquadro sicuro, oppure confermata dallo scheletro
@@ -372,12 +422,21 @@ export class SagomaEngine {
       return;
     }
     tr.noPose = 0;
+    // stessa persona? Il busto non può raddoppiare o dimezzarsi da un controllo all'altro
+    const prev = tr.pose && now - tr.pose.at < 700 ? tr.pose : null;
+    if (prev) {
+      const r = (P.fr.T / (this.g.k || 1)) / (prev.fr.T / (prev.k || 1));
+      if (r > 1.9 || r < 0.52) { tr.hist = []; tr.phoneAt = -1e9; tr.phoneSeen = []; }
+    }
+    P.k = this.g.k || 1;
     tr.pose = P;
     // giocatore solo se lo vedo col telefono in mano in almeno 2 delle ultime 4 volte
     // (un gesto veloce, come indicare, non basta)
     // le mani devono vedersi davvero sulla sagoma: se sono dietro un muro o un divano il modello
     // le immagina, e non posso dire che tiene il telefono
-    tr.hist = [...(tr.hist || []).slice(-3), holdsPhone(P.lm, P.fr) && handsSeen(P)];
+    // oppure il telefono stesso, visto adesso davanti a lui
+    const phoneNow = tr.phoneSeen.length && now - tr.phoneSeen[tr.phoneSeen.length - 1] < 300 && !!this.phoneOf(tr);
+    tr.hist = [...(tr.hist || []).slice(-3), (holdsPhone(P.lm, P.fr) && handsSeen(P)) || phoneNow];
     if (tr.hist.filter(Boolean).length >= 2) tr.phoneAt = now;
     // un'altra traccia con la stessa testa è la stessa persona: resta quella col riquadro più grande
     const twin = this.tracks.find(o => o !== tr && o.pose && dist(o.pose.fr.head, P.fr.head) < Math.max(P.fr.head.r, o.pose.fr.head.r) * 1.2);
@@ -385,6 +444,7 @@ export class SagomaEngine {
       const keep = twin.box.w * twin.box.h > b.w * b.h ? twin : tr;
       const drop = keep === tr ? twin : tr;
       keep.phoneAt = Math.max(keep.phoneAt, drop.phoneAt);
+      keep.phoneSeen = [...new Set([...keep.phoneSeen, ...drop.phoneSeen])].sort((x, y) => x - y);
       if (keep === twin) twin.hist = tr.hist;
       if (keep === twin) { twin.pose = P; twin.poseAt = now; }
       this.tracks = this.tracks.filter(o => o !== drop);
