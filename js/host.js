@@ -202,6 +202,11 @@ export class Host {
       case 'hit': this.onHit(p, this.P(m.target), m); break;
       case 'gshot': this.onGpsShot(p, m); break;
       case 'plant': this.onPlant(p); break;
+      case 'pickup': this.onPickup(p); break;
+      case 'where':
+        // stanza in cui si trova chi porta il disinnescatore (resta solo qui, non va nello stato)
+        if (p && s.bomb && (m.room === null || typeof m.room === 'string')) (this.where ||= new Map()).set(p.id, { room: m.room, at: now });
+        break;
       case 'dhit': this.onDefuserHit(p); break;
       case 'rooms': if (pid === this.pid) this.setRooms(m.rooms); break;
       case 'pos': {
@@ -281,8 +286,9 @@ export class Host {
       s.bomb = {
         def, room: room.id, name: room.name, phase: 'setup', setupEnds: 0,
         carrier: att.length ? att[Math.floor(Math.random() * att.length)].id : null,
-        hp: BOMB.hp, max: BOMB.hp, boomAt: 0, by: null,
+        hp: BOMB.hp, max: BOMB.hp, boomAt: 0, by: null, drop: null,
       };
+      this.where = new Map();
     }
     s.phase = 'countdown';
     s.startAt = now + 5000;
@@ -412,12 +418,27 @@ export class Host {
     }
     this.emit({ t: 'kill', by: a.id, to: b.id, out: b.out });
     const B = s.bomb;
-    if (B && B.carrier === b.id && B.phase !== 'planted') {
-      // il disinnescatore passa a un altro attaccante ancora in gioco
-      const next = this.participants().filter(p => p.team !== B.def && !p.out && !p.dead);
-      B.carrier = next.length ? next[Math.floor(Math.random() * next.length)].id : null;
-      if (B.carrier) this.emit({ t: 'carrier', to: B.carrier });
-    }
+    if (B && B.carrier === b.id && (B.phase === 'attack' || B.phase === 'setup')) this.dropBomb(b, now);
+  }
+
+  // il disinnescatore cade nella stanza dove si trovava chi lo portava: un compagno deve raccoglierlo
+  dropBomb(b, now) {
+    const s = this.state, B = s.bomb;
+    const w = this.where && this.where.get(b.id);
+    const r = w && now - w.at < 30000 ? (s.rooms || []).find(x => x.id === w.room) : null;
+    B.carrier = null;
+    B.drop = { room: r ? r.id : null, name: r ? r.name : null, by: b.id, at: now };
+    this.emit({ t: 'bombDrop', by: b.id, room: B.drop.room });
+    this.mark();
+  }
+
+  onPickup(a) {
+    const s = this.state, B = s.bomb;
+    if (s.phase !== 'play' || !B || B.phase !== 'attack' || B.carrier || !B.drop || !this.active(a) || a.team === B.def) return;
+    B.carrier = a.id;
+    B.drop = null;
+    this.emit({ t: 'carrier', to: a.id, pick: true });
+    this.mark();
   }
 
   // ---- modalità Assalto ----
@@ -590,6 +611,9 @@ export class Host {
     const s = this.state;
     const B = s.bomb;
     const def = B.def, att = 1 - def;
+    // chi porta il disinnescatore si è scollegato: lo lascia cadere
+    const car = B.carrier && this.P(B.carrier);
+    if (car && B.phase === 'attack' && !car.on && now - (car.seen || 0) > 15000) this.dropBomb(car, now);
     if (B.phase === 'setup' && now >= B.setupEnds) {
       B.phase = 'attack';
       s.endsAt = s.settings.time > 0 ? now + s.settings.time * 1000 : 0;

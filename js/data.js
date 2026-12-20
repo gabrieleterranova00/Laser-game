@@ -28,11 +28,11 @@ export const MODES = {
   ffa: { name: 'Tutti contro tutti', desc: 'Ognuno per sé. Vince chi resta in piedi o chi fa più punti.' },
   team: { name: 'A squadre', desc: 'Rossi contro Blu. Vince la squadra che elimina l’altra o fa più punti.' },
   zombie: { name: 'Zombie', desc: 'Uno parte zombie. Chi viene eliminato diventa zombie. Gli umani devono resistere fino alla fine.' },
-  bomba: { name: 'Assalto', desc: 'Attaccanti contro difensori, una vita a testa. Esce a caso una stanza da difendere: i difensori hanno 10 secondi per andarci. Un attaccante ha il disinnescatore e deve piazzarlo lì; poi i difensori hanno 20 secondi per distruggerlo.' },
+  bomba: { name: 'Assalto', desc: 'Attaccanti contro difensori, una vita a testa. Esce a caso una stanza da difendere: i difensori hanno 10 secondi per andarci. Un attaccante ha il disinnescatore e deve piazzarlo lì (se viene eliminato, il disinnescatore resta a terra e un compagno deve raccoglierlo); poi i difensori hanno 20 secondi per distruggerlo.' },
 };
 
 // Modalità Assalto: tempi (secondi) e resistenza del disinnescatore
-export const BOMB = { setup: 10, plant: 3, fuse: 20, hp: 160 };
+export const BOMB = { setup: 10, plant: 3, pick: 1.5, fuse: 20, hp: 160 };
 export const teamMode = (mode) => mode === 'team' || mode === 'bomba';
 
 // Colore del bersaglio n° 1..8

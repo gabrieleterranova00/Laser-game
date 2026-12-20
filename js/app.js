@@ -75,7 +75,8 @@ const geo = new Geo();
 const gun = new WeaponView($('#gunhost'));
 const roomSense = new RoomSense(cam);
 const defuser = new Defuser(cam);
-A.dbg = { roomSense, defuser };
+const dropView = new Defuser(cam, { drop: true });
+A.dbg = { roomSense, defuser, dropView };
 let drones = null;
 
 // ---------------------------------------------------------------- utilità
@@ -578,8 +579,16 @@ function onEvents(list) {
         if (e.by === A.pid) popMsg(e.hp > 0 ? `Disinnescatore ${Math.round((e.hp / (A.S?.bomb?.max || BOMB.hp)) * 100)}%` : 'Distrutto!', '#ffc940');
         break;
       case 'carrier':
-        addFeed(`<b style="color:${pColor(to)}">${esc(to?.name)}</b> ha il disinnescatore`, e.to === A.pid);
-        if (e.to === A.pid && A.camMode === 'game') { popMsg('Ora hai tu il disinnescatore!', '#ffc940'); buzz([50, 50, 50]); sfx.gadget(); }
+        addFeed(`<b style="color:${pColor(to)}">${esc(to?.name)}</b> ${e.pick ? 'ha raccolto' : 'ha'} il disinnescatore`, e.to === A.pid);
+        if (e.to === A.pid && A.camMode === 'game') { popMsg(e.pick ? 'Hai raccolto il disinnescatore!' : 'Ora hai tu il disinnescatore!', '#ffc940'); buzz([50, 50, 50]); sfx.gadget(); }
+        break;
+      case 'bombDrop':
+        addFeed(`<b style="color:${pColor(by)}">${esc(by?.name)}</b> ha perso il disinnescatore${e.room ? ' in ' + esc(roomName(e.room)) : ''}`, e.by === A.pid);
+        if (A.camMode === 'game' && bombRole() === 'att' && isActive(me())) {
+          sfx.tick(true);
+          buzz([80, 60, 80]);
+          popMsg(e.room ? `Disinnescatore a terra in ${roomName(e.room)}!` : 'Disinnescatore a terra: raccoglietelo!', '#ffc940');
+        }
         break;
       case 'closed':
         if (!A.isHost && A.room) {
@@ -839,6 +848,7 @@ async function enterCamera(mode) {
   A.boomSec = null;
   roomSense.reset();
   defuser.hide();
+  dropView.hide();
   $('#feed').innerHTML = '';
   $('#chips').innerHTML = '';
   $('#drop').classList.remove('on');
@@ -874,6 +884,7 @@ function exitCamera() {
   A.scan = null;
   A.plant = null;
   defuser.hide();
+  dropView.hide();
   A.firing = false;
   setAds(false);
   stopLoop();
@@ -1528,14 +1539,28 @@ function bombRole() {
   return m.team === B.def ? 'def' : 'att';
 }
 
-function plantReady() {
-  const s = A.S, B = s?.bomb;
-  return !!(A.camMode === 'game' && s.phase === 'play' && B && B.phase === 'attack' && B.carrier === A.pid && isActive(me()) && inRoom(B.room));
+// cosa può fare adesso questo attaccante col pulsante: piazzare, raccogliere o niente
+function bombAction() {
+  const s = A.S, B = s?.bomb, m = me();
+  if (A.camMode !== 'game' || !B || s.phase !== 'play' || B.phase !== 'attack' || !isActive(m) || m.team === B.def) return null;
+  if (B.carrier === A.pid) return 'plant';
+  if (!B.carrier && B.drop) return 'pick';
+  return null;
+}
+
+// il disinnescatore a terra si vede nella stanza dove è caduto (o ovunque, se non si sa quale)
+const dropHere = B => !!(B.drop && (!B.drop.room || inRoom(B.drop.room)));
+
+function actionReady(kind) {
+  const B = A.S?.bomb;
+  if (!kind || bombAction() !== kind) return false;
+  if (kind === 'plant') return inRoom(B.room);
+  return dropHere(B) && dropView.inView(canvas.clientWidth, canvas.clientHeight);
 }
 
 function bombFrame(now, W, H) {
   const s = A.S, B = s?.bomb;
-  if (!B) { defuser.hide(); return; }
+  if (!B) { defuser.hide(); dropView.hide(); return; }
   const hn = hostNow();
   // il disinnescatore lo vedono i difensori arrivati nella stanza giusta
   const showDef = s.phase === 'play' && B.phase === 'planted' && bombRole() === 'def' && isActive(me()) && inRoom(B.room);
@@ -1543,18 +1568,30 @@ function bombFrame(now, W, H) {
     defuser.show();
     defuser.frame(ctx, W, H, now, Math.ceil((B.boomAt - hn) / 1000), B.hp / B.max);
   } else defuser.hide();
-  // piazzare: si tiene premuto per qualche secondo
+  // quello caduto a terra lo vedono gli attaccanti nella stanza dove è caduto
+  if (bombAction() === 'pick' && dropHere(B)) {
+    dropView.show();
+    dropView.frame(ctx, W, H, now, 0, 1);
+  } else dropView.hide();
+  // chi lo porta dice all'host in che stanza è (così se cade si sa dove)
+  if (B.carrier === A.pid && B.phase === 'attack' && roomSense.current && (roomSense.current !== A.whereSent || now - (A.whereAt || 0) > 2000)) {
+    A.whereSent = roomSense.current;
+    A.whereAt = now;
+    send({ t: 'where', room: roomSense.current });
+  }
+  // piazzare o raccogliere: si tiene premuto per qualche secondo
   if (A.plant) {
-    if (!plantReady()) {
+    const kind = A.plant.kind;
+    if (!actionReady(kind)) {
       A.plant = null;
-      popMsg('Piazzamento interrotto', '#ffc940');
+      popMsg(kind === 'plant' ? 'Piazzamento interrotto' : 'Non l’hai raccolto', '#ffc940');
     } else {
-      const p = (now - A.plant.t0) / (BOMB.plant * 1000);
+      const p = (now - A.plant.t0) / ((kind === 'plant' ? BOMB.plant : BOMB.pick) * 1000);
       const k = Math.floor(p * 6);
       if (k !== A.plant.k) { A.plant.k = k; sfx.tick(false); buzz(15); }
       if (p >= 1) {
         A.plant = null;
-        send({ t: 'plant' });
+        send({ t: kind === 'plant' ? 'plant' : 'pickup' });
       }
     }
   }
@@ -1583,8 +1620,10 @@ function renderBomb(s, m, hn) {
     const n = Math.max(0, Math.ceil((B.setupEnds - hn) / 1000));
     html = role === 'def' ? `Correte in ${room}! <span class="n">${n}</span>` : `I difensori si posizionano… <span class="n">${n}</span>`;
   } else if (B.phase === 'attack') {
-    if (role === 'def') html = `Difendete ${room}`;
+    const dr = B.drop ? (B.drop.room ? `in <b>${esc(B.drop.name)}</b>` : `dove è caduto <b>${esc(P(B.drop.by)?.name || '?')}</b>`) : '';
+    if (role === 'def') html = B.drop ? `Difendete ${room} · disinnescatore a terra ${dr}` : `Difendete ${room}`;
     else if (B.carrier === A.pid) html = `Piazza il disinnescatore in ${room}`;
+    else if (B.drop) html = `Disinnescatore a terra ${dr}: raccoglietelo!`;
     else html = carrier ? `Scorta <b>${esc(carrier.name)}</b> in ${room}` : `Andate in ${room}`;
   } else if (B.phase === 'planted') {
     cls += ' armed';
@@ -1605,14 +1644,17 @@ function renderBomb(s, m, hn) {
     $('#v-game').classList.add('has-bomb');
     el.innerHTML = `<div class="bt">${html}</div>${where ? `<small>${icon('casa')}${where}</small>` : ''}`;
   }
-  const showPlant = s.phase === 'play' && B.phase === 'attack' && B.carrier === A.pid && isActive(m);
-  pb.classList.toggle('on', showPlant);
-  if (showPlant) {
-    const ok = plantReady();
+  const kind = bombAction();
+  pb.classList.toggle('on', !!kind);
+  if (kind) {
+    const ok = actionReady(kind);
     pb.classList.toggle('ready', ok);
-    const p = A.plant ? Math.min(1, (performance.now() - A.plant.t0) / (BOMB.plant * 1000)) : 0;
+    const p = A.plant ? Math.min(1, (performance.now() - A.plant.t0) / ((A.plant.kind === 'plant' ? BOMB.plant : BOMB.pick) * 1000)) : 0;
     pb.style.setProperty('--p', p.toFixed(3));
-    const lbl = A.plant ? 'TIENI PREMUTO…' : ok ? 'PIAZZA' : `VAI IN ${B.name.toUpperCase()}`;
+    let lbl;
+    if (A.plant) lbl = 'TIENI PREMUTO…';
+    else if (kind === 'plant') lbl = ok ? 'PIAZZA' : `VAI IN ${B.name.toUpperCase()}`;
+    else lbl = ok ? 'RACCOGLI' : dropHere(B) ? 'INQUADRALO' : `VAI IN ${B.drop.name.toUpperCase()}`;
     const sp = pb.querySelector('span');
     if (sp.textContent !== lbl) sp.textContent = lbl;
   }
@@ -1637,7 +1679,7 @@ function renderBoard() {
   if (s.bomb) {
     const B = s.bomb;
     const ph = { setup: 'i difensori si posizionano', attack: 'gli attaccanti cercano di piazzare', planted: `disinnescatore piazzato (${Math.round((B.hp / B.max) * 100)}%)`, done: 'finita' }[B.phase] || '';
-    h += `<p class="muted">Stanza: <b>${esc(B.name)}</b> · difendono i <b style="color:${TEAM_COLORS[B.def]}">${TEAM_NAMES[B.def]}</b> · ${ph}${B.carrier && B.phase === 'attack' ? ` · disinnescatore: ${esc(P(B.carrier)?.name || '?')}` : ''}</p>`;
+    h += `<p class="muted">Stanza: <b>${esc(B.name)}</b> · difendono i <b style="color:${TEAM_COLORS[B.def]}">${TEAM_NAMES[B.def]}</b> · ${ph}${B.carrier && B.phase === 'attack' ? ` · disinnescatore: ${esc(P(B.carrier)?.name || '?')}` : ''}${B.drop && B.phase === 'attack' ? ` · disinnescatore a terra${B.drop.name ? ' in ' + esc(B.drop.name) : ''}` : ''}</p>`;
   }
   if (teamMode(st.mode)) {
     const k = [0, 1].map(t => ps.filter(p => p.team === t).reduce((n, p) => n + p.kills, 0));
@@ -2007,13 +2049,19 @@ const plantBtn = $('#btn-plant');
 plantBtn.addEventListener('pointerdown', e => {
   e.preventDefault();
   const B = A.S?.bomb;
-  if (!B || B.carrier !== A.pid || A.plant) return;
-  if (!plantReady()) { popMsg(`Devi essere in ${B.name}`, '#ffc940'); buzz(60); return; }
+  const kind = bombAction();
+  if (!kind || A.plant) return;
+  if (!actionReady(kind)) {
+    if (kind === 'plant') popMsg(`Devi essere in ${B.name}`, '#ffc940');
+    else popMsg(dropHere(B) ? 'Inquadra il disinnescatore a terra' : `È a terra in ${B.drop.name}`, '#ffc940');
+    buzz(60);
+    return;
+  }
   plantBtn.setPointerCapture?.(e.pointerId);
-  A.plant = { t0: performance.now(), k: -1 };
+  A.plant = { t0: performance.now(), k: -1, kind };
 });
 ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev => plantBtn.addEventListener(ev, () => {
-  if (A.plant) { A.plant = null; popMsg('Tieni premuto finché non è piazzato', '#ffc940'); }
+  if (A.plant) { A.plant = null; popMsg('Tieni premuto fino alla fine', '#ffc940'); }
 }));
 
 // toccare lo schermo spara (senza giroscopio, nell'allenamento colpisce il punto toccato)

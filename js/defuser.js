@@ -1,14 +1,16 @@
-// Il disinnescatore piazzato dagli attaccanti, come lo vede un difensore.
+// Il disinnescatore piazzato dagli attaccanti, come lo vede un difensore
+// (o, con drop, quello caduto a terra che gli attaccanti devono raccogliere).
 // Con il giroscopio resta fermo in un punto della stanza (ti devi girare per trovarlo);
-// senza, si muove piano sullo schermo.
+// senza, si muove piano sullo schermo (quello a terra sta fermo).
 
 import { rotMatrix, dirOf } from './drones.js';
 
 const DEG = Math.PI / 180;
 
 export class Defuser {
-  constructor(cam) {
+  constructor(cam, opts = {}) {
     this.cam = cam;
+    this.drop = !!opts.drop;
     this.ori = null;
     this.on = false;
     this.scr = null;
@@ -60,10 +62,13 @@ export class Defuser {
       if (this.az == null) {
         // compare un po' di lato rispetto a dove guardi, all'altezza di un mobile
         this.az = Math.atan2(fi.fw[0], fi.fw[1]) + (Math.random() < 0.5 ? -1 : 1) * (25 + Math.random() * 35) * DEG;
-        this.el = (-12 + Math.random() * 10) * DEG;
+        this.el = (this.drop ? -32 + Math.random() * 10 : -12 + Math.random() * 10) * DEG;
       }
-      p = this.project(dirOf(this.az + Math.sin(now / 1300) * 1.5 * DEG, this.el), fi);
+      p = this.project(dirOf(this.az + (this.drop ? 0 : Math.sin(now / 1300) * 1.5 * DEG), this.el), fi);
       rad = Math.max(34, fi.f * 0.11);
+    } else if (this.drop) {
+      p = { x: W * 0.34, y: H * 0.66, vis: true };
+      rad = Math.max(30, Math.min(W, H) * 0.1);
     } else {
       const t = (now - this.t0) / 1000;
       p = { x: W * (0.5 + 0.3 * Math.sin(t * 0.55)), y: H * (0.42 + 0.12 * Math.sin(t * 0.9 + 1)), vis: true };
@@ -88,7 +93,7 @@ export class Defuser {
     ctx.translate(x, y);
     ctx.rotate(a);
     ctx.globalAlpha = 0.6 + 0.4 * Math.sin(now / 160);
-    ctx.fillStyle = '#ff4d5e';
+    ctx.fillStyle = this.drop ? '#ffc940' : '#ff4d5e';
     ctx.beginPath();
     ctx.moveTo(20, 0); ctx.lineTo(-10, -15); ctx.lineTo(-4, 0); ctx.lineTo(-10, 15);
     ctx.closePath();
@@ -99,11 +104,12 @@ export class Defuser {
   draw(ctx, x, y, r, now, secs, k) {
     ctx.save();
     ctx.translate(x, y);
-    // alone rosso che pulsa
-    const pulse = 0.5 + 0.5 * Math.sin(now / 140);
+    // alone che pulsa: rosso se è acceso, giallo se è a terra
+    const pulse = 0.5 + 0.5 * Math.sin(now / (this.drop ? 400 : 140));
     const gl = ctx.createRadialGradient(0, 0, r * 0.4, 0, 0, r * 1.6);
-    gl.addColorStop(0, `rgba(255,60,80,${0.25 + 0.25 * pulse})`);
-    gl.addColorStop(1, 'rgba(255,60,80,0)');
+    const gc = this.drop ? '255,201,64' : '255,60,80';
+    gl.addColorStop(0, `rgba(${gc},${0.25 + 0.25 * pulse})`);
+    gl.addColorStop(1, `rgba(${gc},0)`);
     ctx.fillStyle = gl;
     ctx.beginPath(); ctx.arc(0, 0, r * 1.6, 0, Math.PI * 2); ctx.fill();
     const w = r * 1.7, h = r * 1.15;
@@ -111,8 +117,9 @@ export class Defuser {
     // antenna
     ctx.strokeStyle = '#9aa3ad'; ctx.lineWidth = r * 0.06;
     ctx.beginPath(); ctx.moveTo(w * 0.32, -h / 2); ctx.lineTo(w * 0.42, -h * 0.95); ctx.stroke();
-    ctx.fillStyle = pulse > 0.5 ? '#ff3b54' : '#5a1520';
+    ctx.fillStyle = this.drop ? '#5a1520' : pulse > 0.5 ? '#ff3b54' : '#5a1520';
     ctx.beginPath(); ctx.arc(w * 0.42, -h * 0.95, r * 0.08, 0, Math.PI * 2); ctx.fill();
+    if (this.drop) ctx.rotate(-0.18);
     // corpo
     rr(-w / 2, -h / 2, w, h, r * 0.18);
     ctx.fillStyle = '#23272f'; ctx.fill();
@@ -128,10 +135,11 @@ export class Defuser {
     // display con i secondi
     rr(-w * 0.36, -h * 0.36, w * 0.72, h * 0.46, r * 0.08);
     ctx.fillStyle = '#12050a'; ctx.fill();
-    ctx.fillStyle = '#ff3b54';
+    ctx.fillStyle = this.drop ? '#6a2a33' : '#ff3b54';
     ctx.font = `700 ${Math.round(r * 0.42)}px "Chakra Petch", system-ui, sans-serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(String(Math.max(0, secs)).padStart(2, '0'), 0, -h * 0.13);
+    ctx.fillText(this.drop ? '--' : String(Math.max(0, secs)).padStart(2, '0'), 0, -h * 0.13);
+    if (this.drop) { ctx.restore(); return; }
     // vita
     const bw = w * 1.05;
     ctx.fillStyle = 'rgba(255,255,255,.25)';
@@ -139,6 +147,13 @@ export class Defuser {
     ctx.fillStyle = k > 0.35 ? '#ffc940' : '#ff4d5e';
     ctx.fillRect(-bw / 2, h / 2 + r * 0.22, bw * Math.max(0, k), r * 0.12);
     ctx.restore();
+  }
+
+  // è inquadrato abbastanza al centro (per raccoglierlo)?
+  inView(W, H) {
+    const s = this.scr;
+    if (!this.on || !s) return false;
+    return Math.abs(s.x - W / 2) < W * 0.36 && Math.abs(s.y - H / 2) < H * 0.44;
   }
 
   // il colpo (punto sullo schermo) prende il disinnescatore?
