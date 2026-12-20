@@ -1,8 +1,8 @@
 // Arma in prima persona: posizione (fianco / mira), rinculo, fiammata,
 // bossoli, scintille, fumo, traccianti e animazione di ricarica.
-import { ART, MAG } from './weapon-art.js?v=15';
-import { sfx } from './audio.js?v=15';
-import { WEAPONS } from './data.js?v=15';
+import { ART, MAG } from './weapon-art.js?v=16';
+import { sfx } from './audio.js?v=16';
+import { WEAPONS } from './data.js?v=16';
 
 let uidc = 0;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -108,8 +108,11 @@ export class WeaponView {
 
   kickSpring(ch, amp) {
     const R = this.rec;
-    // con questa velocità iniziale la molla arriva a circa "amp" in un paio di fotogrammi
-    this.sp[ch].v += amp * 2 * Math.PI * R.f * 1.83;
+    // con questa velocità iniziale la molla arriva a circa "amp" in un paio di fotogrammi;
+    // con tanti colpi di fila si somma, ma fino a un limite (l'arma non vola via)
+    const add = amp * 2 * Math.PI * R.f * 1.83;
+    const cap = Math.abs(add) * 2.2;
+    this.sp[ch].v = clamp(this.sp[ch].v + add, -cap, cap);
   }
   get reloading() { return this.reloadAt > 0; }
   get scoped() { return !!(this.w && this.w.scope && this.ads > 0.85 && !this.reloading); }
@@ -192,11 +195,14 @@ export class WeaponView {
     sfx.casing();
   }
 
+  // Dove arriva il proiettile: è LONTANO (nella stanza), quindi l'effetto è piccolo e si disegna
+  // dietro all'arma: se il punto è dietro alla pistola, la pistola lo copre.
   impact(x, y, hit) {
-    for (let i = 0; i < (hit ? 14 : 6); i++) {
+    this.fx.push({ t: 'puff', x, y, hit, r: hit ? 7 : 10, life: hit ? 0.16 : 0.4, age: 0 });
+    for (let i = 0; i < (hit ? 5 : 3); i++) {
       const ang = Math.random() * Math.PI * 2;
-      const sp = (hit ? 160 : 70) + Math.random() * 220;
-      this.fx.push({ t: hit ? 'spark' : 'dust', x, y, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp - 60, life: 0.18 + Math.random() * 0.2, age: 0 });
+      const sp = (hit ? 50 : 25) + Math.random() * (hit ? 90 : 50);
+      this.fx.push({ t: hit ? 'spark' : 'dust', x, y, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp - 30, life: 0.12 + Math.random() * 0.14, age: 0, small: true });
     }
   }
 
@@ -527,24 +533,35 @@ export class WeaponView {
     this.flashes = keep;
   }
 
-  // effetti disegnati sulla tela sopra la camera
-  drawFx(ctx, dt) {
+  // Effetti dello sparo su due tele: near = davanti all'arma (bossoli, che volano vicino a te),
+  // altrimenti dietro all'arma (traccianti, punto d'arrivo, braci e fumo dalla bocca).
+  drawFx(ctx, dt, near = true) {
     const keep = [];
     const g = 2200;
     for (const f of this.fx) {
+      if ((f.t === 'case') !== near) { keep.push(f); continue; }
       f.age += dt;
       if (f.age > f.life) continue;
       keep.push(f);
       const k = f.age / f.life;
-      if (f.t === 'spark' || f.t === 'dust') {
-        f.vy += (f.t === 'dust' ? 300 : 900) * dt;
+      if (f.t === 'puff') {
+        // lampo piccolo (colpito) o sbuffo di polvere (mancato)
+        const R = f.hit ? f.r * (1 - k * 0.5) : f.r * (0.4 + k);
+        const gr = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, R);
+        if (f.hit) { gr.addColorStop(0, `rgba(255,250,225,${1 - k})`); gr.addColorStop(0.5, `rgba(255,190,90,${0.7 * (1 - k)})`); gr.addColorStop(1, 'rgba(255,140,40,0)'); }
+        else { gr.addColorStop(0, `rgba(205,198,185,${0.45 * (1 - k)})`); gr.addColorStop(1, 'rgba(205,198,185,0)'); }
+        ctx.fillStyle = gr;
+        ctx.beginPath(); ctx.arc(f.x, f.y, R, 0, Math.PI * 2); ctx.fill();
+      } else if (f.t === 'spark' || f.t === 'dust') {
+        f.vy += (f.small ? 250 : f.t === 'dust' ? 300 : 900) * dt;
         const x0 = f.x, y0 = f.y;
         f.x += f.vx * dt;
         f.y += f.vy * dt;
         ctx.strokeStyle = f.t === 'dust' ? `rgba(200,190,170,${0.6 * (1 - k)})` : `rgba(255,${180 - k * 90 | 0},60,${1 - k})`;
-        ctx.lineWidth = f.t === 'dust' ? 3 : f.thin ? 1.4 : 2;
+        ctx.lineWidth = f.small ? (f.t === 'dust' ? 1.6 : 1.1) : f.t === 'dust' ? 3 : f.thin ? 1.4 : 2;
+        const tl = f.small ? 0.03 : 0.02;
         ctx.beginPath();
-        ctx.moveTo(x0 - f.vx * 0.02, y0 - f.vy * 0.02);
+        ctx.moveTo(x0 - f.vx * tl, y0 - f.vy * tl);
         ctx.lineTo(f.x, f.y);
         ctx.stroke();
       } else if (f.t === 'smoke') {
@@ -559,17 +576,27 @@ export class WeaponView {
         ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
         ctx.fill();
       } else if (f.t === 'tracer') {
-        const a = clamp(k * 1.3, 0, 1), b = clamp(k * 1.3 - 0.35, 0, 1);
-        const xa = f.x0 + (f.x1 - f.x0) * a, ya = f.y0 + (f.y1 - f.y0) * a;
-        const xb = f.x0 + (f.x1 - f.x0) * b, yb = f.y0 + (f.y1 - f.y0) * b;
-        ctx.lineCap = 'round';
-        ctx.strokeStyle = 'rgba(255,210,120,.35)';
-        ctx.lineWidth = 7 * (1 - a) + 2;
-        ctx.beginPath(); ctx.moveTo(xb, yb); ctx.lineTo(xa, ya); ctx.stroke();
-        ctx.strokeStyle = 'rgba(255,250,220,.95)';
-        ctx.lineWidth = 2.5 * (1 - a) + 1;
-        ctx.beginPath(); ctx.moveTo(xb, yb); ctx.lineTo(xa, ya); ctx.stroke();
-        if (!f.done && a >= 1) { f.done = true; this.impact(f.x1, f.y1, f.hit); }
+        // il proiettile si allontana: parte largo dalla bocca e si assottiglia verso il punto lontano
+        // (prospettiva), e va sempre più piano sullo schermo
+        const ea = (t) => 1 - Math.pow(1 - t, 2.2);
+        const a = ea(clamp(k * 1.25, 0, 1)), b = ea(clamp(k * 1.25 - 0.3, 0, 1));
+        const dx = f.x1 - f.x0, dy = f.y1 - f.y0;
+        const len = Math.hypot(dx, dy) || 1;
+        const nx = -dy / len, ny = dx / len;
+        const wd = (t) => 4.5 * (1 - t) + 0.4;
+        const quad = (m) => {
+          const wa = wd(a) * m, wb = wd(b) * m;
+          const xa = f.x0 + dx * a, ya = f.y0 + dy * a, xb = f.x0 + dx * b, yb = f.y0 + dy * b;
+          ctx.beginPath();
+          ctx.moveTo(xb + nx * wb, yb + ny * wb); ctx.lineTo(xa + nx * wa, ya + ny * wa);
+          ctx.lineTo(xa - nx * wa, ya - ny * wa); ctx.lineTo(xb - nx * wb, yb - ny * wb);
+          ctx.closePath(); ctx.fill();
+        };
+        if (len > 6) {
+          ctx.fillStyle = 'rgba(255,200,110,.3)'; quad(2.2);
+          ctx.fillStyle = 'rgba(255,248,215,.95)'; quad(0.6);
+        }
+        if (!f.done && a >= 0.995) { f.done = true; this.impact(f.x1, f.y1, f.hit); }
       } else if (f.t === 'case') {
         f.vy += g * f.sc * dt;
         f.x += f.vx * dt;

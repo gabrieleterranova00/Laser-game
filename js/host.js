@@ -2,8 +2,8 @@
 // riceve i colpi dichiarati dai giocatori, controlla che siano validi,
 // aggiorna vita e punti e manda lo stato a tutti.
 
-import { WEAPONS, GADGETS, DEFAULT_SETTINGS, MAX_PLAYERS, weaponDamage, BOMB, teamMode, HEAD_MULT } from './data.js?v=15';
-import { makeKeys, open, matchShot } from './geo.js?v=15';
+import { WEAPONS, GADGETS, DEFAULT_SETTINGS, MAX_PLAYERS, weaponDamage, BOMB, teamMode, HEAD_MULT } from './data.js?v=16';
+import { makeKeys, open, matchShot } from './geo.js?v=16';
 
 const ZOMBIE_MAX = 70;
 const HUMAN_MAX = 100;
@@ -340,7 +340,8 @@ export class Host {
     if (s.phase !== 'play' || !this.active(a) || !this.active(b) || !this.armed()) return;
     if (!this.canHurt(a, b)) return;
     const w = WEAPONS[a.lo.w] || WEAPONS.impulso;
-    if (now - (a.lastHit || 0) < w.rate * 0.6) return;
+    // ogni tocco è un colpo (anche tanti di fila); solo pompa e cecchino devono riarmare
+    if ((w.pump || w.bolt) && now - (a.lastHit || 0) < w.rate * 0.6) return;
     a.lastHit = now;
     if (b.shieldUntil > now) {
       this.emit({ t: 'blocked', by: a.id, to: b.id });
@@ -472,7 +473,7 @@ export class Host {
     if (s.phase !== 'play' || !B || B.phase !== 'planted' || !this.active(a) || a.team !== B.def) return;
     const now = Date.now();
     const w = WEAPONS[a.lo.w] || WEAPONS.impulso;
-    if (now - (a.lastDHit || 0) < w.rate * 0.6) return;
+    if ((w.pump || w.bolt) && now - (a.lastDHit || 0) < w.rate * 0.6) return;
     a.lastDHit = now;
     a.hits++;
     let dmg = w.dmg;

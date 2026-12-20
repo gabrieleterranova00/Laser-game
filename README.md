@@ -36,4 +36,4 @@ Tutte le regole sono nella schermata “Come si gioca”.
 
 Librerie incluse in `vendor/`: mqtt.js (MIT), js-aruco2 (MIT), qrcode-generator (MIT).
 
-Vibrazione: su Android con `navigator.vibrate`; su iPhone (iOS 18 o più) con un interruttore nascosto, che fa un piccolo “tic” quando cambia: un tic allo sparo, due o tre ravvicinati quando colpisci qualcuno o vieni colpito. I file JavaScript e il CSS si caricano con `?v=N` (da aumentare a ogni modifica) così dopo un aggiornamento il telefono non mescola file vecchi e nuovi.
+Vibrazione: su Android con `navigator.vibrate`; su iPhone (iOS 18 o più) con un interruttore nascosto, che fa un piccolo “tic” quando cambia: un tic allo sparo, due o tre ravvicinati quando colpisci qualcuno o vieni colpito. I file JavaScript e il CSS si caricano con `?v=N` così dopo un aggiornamento il telefono non mescola file vecchi e nuovi. A ogni modifica si aumentano insieme `?v=N`, `APP_VERSION` in `js/app.js` e `version.json`: all'apertura (fuori dalla partita) il gioco legge `version.json` e, se online c'è una versione più nuova di quella in memoria, ricarica la pagina da solo. Il numero si vede in fondo alla schermata iniziale.

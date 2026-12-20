@@ -1,17 +1,17 @@
-import { Net } from './net.js?v=15';
-import { Host, loadSavedHost, clearSavedHost } from './host.js?v=15';
-import { Camera } from './camera.js?v=15';
-import { Vision, chroma, colorDist } from './detect.js?v=15';
-import { Drones } from './drones.js?v=15';
-import { WeaponView } from './weapon.js?v=15';
-import { Geo, makeKeys, seal } from './geo.js?v=15';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=15';
-import { Defuser } from './defuser.js?v=15';
-import { sfx, buzz, haptic, unlockAudio } from './audio.js?v=15';
+import { Net } from './net.js?v=16';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=16';
+import { Camera } from './camera.js?v=16';
+import { Vision, chroma, colorDist } from './detect.js?v=16';
+import { Drones } from './drones.js?v=16';
+import { WeaponView } from './weapon.js?v=16';
+import { Geo, makeKeys, seal } from './geo.js?v=16';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=16';
+import { Defuser } from './defuser.js?v=16';
+import { sfx, buzz, haptic, unlockAudio } from './audio.js?v=16';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, teamMode,
   HEAD_MULT, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js?v=15';
+} from './data.js?v=16';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -1007,8 +1007,10 @@ function loop(t) {
   const g = $('#v-game');
   gun.setVisible(A.camMode !== 'calib' && A.camMode !== 'scan' && !g.classList.contains('spectate') && !g.classList.contains('dead'));
   gun.update(now, W, H, dt);
+  // dietro all'arma: traccianti, punto d'arrivo e fiammata; davanti: i bossoli
+  gun.drawFx(ctx, dt, false);
   gun.drawFlash(ctx, dt);
-  gun.drawFx(fctx, dt);
+  gun.drawFx(fctx, dt, true);
   // il colpo fa sobbalzare un poco anche l'immagine
   const pu = Math.round(gun.punch * 2) / 2;
   if (pu !== A.punch) { A.punch = pu; cam.video.style.translate = pu ? `0 ${-pu}px` : ''; }
@@ -1290,12 +1292,16 @@ function canShoot() {
   return A.S?.phase === 'play' && isActive(me());
 }
 
-function fire(tap) {
+// manual = colpo dato col dito (ogni tocco spara subito, anche tre tocchi in un decimo di secondo);
+// altrimenti è il mitra tenuto premuto, che spara alla sua cadenza. Fucile a pompa e cecchino
+// devono riarmare tra un colpo e l'altro.
+function fire(tap, manual = false) {
   if (!canShoot()) return;
   const now = performance.now();
   const wk = curWeapon();
   const w = WEAPONS[wk];
-  if (now - A.lastShot < w.rate) return;
+  const gap = manual && !w.pump && !w.bolt ? 20 : w.rate;
+  if (now - A.lastShot < gap) return;
   if (A.reloadUntil) return;
   const inf = A.frozenUntil > Date.now();
   if (A.ammo <= 0 && !inf) {
@@ -2233,7 +2239,7 @@ fireBtn.addEventListener('pointerdown', e => {
   fireBtn.setPointerCapture?.(e.pointerId);
   A.firing = true;
   fireBtn.classList.add('down');
-  fire();
+  fire(null, true);
 });
 const stopFire = () => { A.firing = false; fireBtn.classList.remove('down'); };
 ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev => fireBtn.addEventListener(ev, stopFire));
@@ -2260,9 +2266,9 @@ plantBtn.addEventListener('pointerdown', e => {
 // toccare lo schermo spara (senza giroscopio, nell'allenamento colpisce il punto toccato)
 canvas.addEventListener('pointerdown', e => {
   if (A.camMode === 'solo' && drones && !drones.gyro) {
-    fire(toGame(e));
+    fire(toGame(e), true);
   } else if (A.camMode === 'game' || A.camMode === 'practice' || A.camMode === 'solo') {
-    fire();
+    fire(null, true);
   }
 });
 
@@ -2293,8 +2299,31 @@ window.addEventListener('beforeunload', () => {
   if (A.net && !A.isHost) send({ t: 'leave' });
 });
 
+// ---------------------------------------------------------------- versione
+// Il telefono tiene in memoria la pagina per un po': se online c'è una versione più nuova, la
+// ricarico con un indirizzo diverso, così arriva quella giusta. Mai durante una partita.
+const APP_VERSION = 16;
+async function checkUpdate() {
+  if (A.camMode || A.room) return;
+  try {
+    const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
+    const { v } = await r.json();
+    if (!(v > APP_VERSION)) return;
+    const u = new URL(location.href);
+    if (u.searchParams.get('v') === String(v)) return; // già provato: niente giri infiniti
+    u.searchParams.set('v', v);
+    location.replace(u.toString());
+  } catch (e) {}
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && A.view === 'home') checkUpdate(); });
+{
+  const ver = $('#app-ver');
+  if (ver) ver.textContent = 'Versione ' + APP_VERSION;
+}
+
 // ---------------------------------------------------------------- avvio
 (async function init() {
+  checkUpdate();
   $('#in-name').value = A.name;
   $('#in-name2').value = A.name;
   const code = (new URLSearchParams(location.search).get('r') || '').toUpperCase();
