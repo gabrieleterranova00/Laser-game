@@ -1,6 +1,6 @@
 // Arma in prima persona: posizione (fianco / mira), rinculo, fiammata,
 // bossoli, scintille, fumo, traccianti e animazione di ricarica.
-import { ART } from './weapon-art.js';
+import { ART, MAG } from './weapon-art.js';
 import { sfx } from './audio.js';
 import { WEAPONS } from './data.js';
 
@@ -36,7 +36,9 @@ export class WeaponView {
     this.visible = true;
     this.t = 0;
     this.last = { sx: 0, sy: 0, s: 1, r: 0, size: 0 };
-    this.cfg = { hx: 0.3, hy: 0.62, hs: 0.62, as: 0.8, hr: -5 };
+    this.baseCfg = { hx: 0.3, hy: 0.62, hs: 0.62, as: 0.8, hr: -5 };
+    this.cfg = { ...this.baseCfg };
+    this.jerk = { x: 0, y: 0, r: 0 };
   }
 
   setWeapon(key, color = '#33e1c1') {
@@ -51,9 +53,15 @@ export class WeaponView {
     this.side = this.el.lastElementChild;
     this.mflash = this.rear.querySelector('.mflash');
     this.boltr = this.rear.querySelector('.boltr');
+    // pistola con le foto: una per il fianco e una per la mira
+    this.hipImg = this.rear.querySelector('.hipimg');
+    this.adsImg = this.rear.querySelector('.adsimg');
+    this.adsMix = -1;
     const q = (s) => this.side.querySelector(s);
     this.parts = { mag: q('.mag'), handl: q('.handl'), newmag: q('.newmag'), slide: q('.slide') };
+    this.cfg = { ...this.baseCfg, ...(this.art.cfg || {}) };
     this.size = 0;
+    this.sideKey = '';
     this.raise = 0;
     this.reloadAt = 0;
     this.cycleAt = 0;
@@ -160,10 +168,17 @@ export class WeaponView {
       this.size = size;
       this.rear.style.width = this.rear.style.height = size + 'px';
       this.rear.style.transformOrigin = `${size / 2}px ${size * 0.13}px`;
-      const sw = Math.round(size * 0.95);
-      this.side.style.width = sw + 'px';
-      this.side.style.height = Math.round(sw * 360 / 520) + 'px';
-      this.side.style.transformOrigin = '50% 50%';
+    }
+    // vista laterale: il disegno è grande quanto l'arma, la foto quanto lo schermo (il braccio entra dal bordo)
+    const photo = !!this.art.photo;
+    const vb = this.art.sideVB || [520, 360];
+    const sw = photo ? H * 0.95 * vb[0] / vb[1] : size * 0.95, sh = sw * vb[1] / vb[0];
+    const sk = `${Math.round(sw)}x${Math.round(sh)}`;
+    if (sk !== this.sideKey) {
+      this.sideKey = sk;
+      this.side.style.width = Math.round(sw) + 'px';
+      this.side.style.height = Math.round(sh) + 'px';
+      this.side.style.transformOrigin = photo ? '0 100%' : '50% 50%';
     }
 
     // ricarica
@@ -215,7 +230,7 @@ export class WeaponView {
     if (rp >= 0) {
       rearOff = rp < 0.88 ? out(seg(rp, 0, 0.12)) : 1 - out(seg(rp, 0.88, 1));
       sideOn = rp < 0.86 ? out(seg(rp, 0.08, 0.2)) : 1 - out(seg(rp, 0.82, 0.92));
-      this.animReload(rp);
+      if (photo) this.animReloadPhoto(rp); else this.animReload(rp);
     }
     sy += rearOff * size * 0.95;
     r += rearOff * 22 * Math.PI / 180;
@@ -224,10 +239,25 @@ export class WeaponView {
     const tx = sx - size / 2, ty = sy - size * 0.13;
     this.rear.style.transform = `translate(${tx.toFixed(1)}px,${ty.toFixed(1)}px) rotate(${(r * 180 / Math.PI).toFixed(2)}deg) scale(${s.toFixed(3)})`;
     this.rear.style.visibility = rearOff > 0.98 ? 'hidden' : '';
+    if (this.adsImg) {
+      const mix = Math.round(clamp((a - 0.3) / 0.4, 0, 1) * 20) / 20;
+      if (mix !== this.adsMix) {
+        this.adsMix = mix;
+        this.adsImg.setAttribute('opacity', mix);
+        this.hipImg.setAttribute('opacity', 1 - mix);
+      }
+    }
     if (this.mflash) this.mflash.style.opacity = now < this.flashUntil && !this.scoped ? 1 : 0;
 
-    const sw = size * 0.95, sh = sw * 360 / 520;
-    if (sideOn > 0.001) {
+    if (sideOn > 0.001 && photo) {
+      // la foto resta attaccata al bordo sinistro e in basso: entra ruotando dalla spalla
+      const J = this.jerk;
+      const wob = Math.sin(rp * Math.PI * 5) * 0.6;
+      const left = Math.min(0, W * 0.55 - (MAG.cx / vb[0]) * sw) + J.x * sw;
+      const top = H - sh * 0.97 + (1 - sideOn) * sh * 1.05 + J.y * sh;
+      this.side.style.transform = `translate(${left.toFixed(1)}px,${top.toFixed(1)}px) rotate(${(wob + (1 - sideOn) * 14 + J.r).toFixed(2)}deg)`;
+      this.side.style.visibility = '';
+    } else if (sideOn > 0.001) {
       const wob = Math.sin(rp * Math.PI * 6) * 1.2;
       const cx = W / 2 + size * 0.04, cy = H - 2 - sh * 0.5 + (1 - sideOn) * sh * 1.3;
       this.side.style.transform = `translate(${(cx - sw / 2).toFixed(1)}px,${(cy - sh / 2).toFixed(1)}px) rotate(${(-8 + wob - (1 - sideOn) * 25).toFixed(2)}deg)`;
@@ -274,6 +304,70 @@ export class WeaponView {
       P.slide.setAttribute('transform', `translate(${A.slide[0] * m} ${A.slide[1] * m})`);
       if (p > 0.68) ev(4, () => (this.w.pump ? sfx.pump(0) : this.w.bolt ? sfx.bolt(0) : sfx.rack()));
     }
+  }
+
+  // Ricarica con le foto: il caricatore scivola fuori e cade, la mano sinistra porta quello nuovo,
+  // lo infila, lo spinge dentro con un colpo e la pistola viene riarmata con uno scatto.
+  animReloadPhoto(p) {
+    const P = this.parts;
+    const L = MAG.len;
+    const ev = (n, fn) => { if (!(this.reloadEv & n)) { this.reloadEv |= n; fn(); } };
+    const J = { x: 0, y: 0, r: 0 };
+    // 1) caricatore vecchio: esce lungo l'impugnatura e poi cade
+    let my = 0, mx = 0, mr = 0, mo = 1;
+    if (p < 0.6) {
+      const a = seg(p, 0.18, 0.27), b = seg(p, 0.27, 0.44);
+      my = L * a * a + 620 * b * b;
+      mx = -50 * b;
+      mr = -28 * b;
+      if (p >= 0.44) mo = 0;
+      if (p > 0.18) ev(1, () => sfx.magOut());
+    } else {
+      // 3) quello nuovo, lasciato dalla mano, entra fino in fondo
+      const c = seg(p, 0.6, 0.64);
+      my = (L - 110) * (1 - c * c);
+      if (p > 0.6) ev(2, () => sfx.magIn());
+      // colpo sul fondo del caricatore: la pistola sobbalza
+      const k = Math.sin(Math.PI * seg(p, 0.62, 0.7));
+      J.y += k * 0.012;
+      J.r += k * 1.2;
+    }
+    if (P.mag) {
+      P.mag.setAttribute('transform', `translate(${mx.toFixed(1)} ${my.toFixed(1)}) rotate(${mr.toFixed(1)} ${MAG.cx} ${MAG.cy})`);
+      P.mag.style.opacity = mo;
+    }
+    // 2) mano sinistra col caricatore nuovo
+    if (P.handl) {
+      let hx = -170, hy = L + 520, hr = -16, ho = 1;
+      if (p < 0.34) ho = 0;
+      else if (p < 0.52) {
+        const q = out(seg(p, 0.34, 0.52));
+        hx = -170 * (1 - q); hy = L + 520 - 510 * q; hr = -16 * (1 - q);
+      } else if (p < 0.6) {
+        const q = ease(seg(p, 0.52, 0.6));
+        hx = 0; hy = L + 10 - 120 * q; hr = 0;
+      } else {
+        // la mano lascia il caricatore e va giù veloce
+        const q = seg(p, 0.6, 0.7);
+        hx = -60 * q; hy = L - 110 + 560 * q * q; hr = -10 * q;
+        ho = 1 - seg(p, 0.6, 0.64);
+      }
+      P.handl.setAttribute('transform', `translate(${hx.toFixed(1)} ${hy.toFixed(1)}) rotate(${hr.toFixed(1)} ${MAG.cx} 420)`);
+      P.handl.style.opacity = ho;
+    }
+    // pistola alzata e inclinata verso la mano, così si vede il caricatore che entra
+    const pose = ease(seg(p, 0.22, 0.36)) * (1 - ease(seg(p, 0.64, 0.76)));
+    J.y -= pose * 0.11;
+    J.r -= pose * 7;
+    // 4) riarmo: scatto all'indietro e in su
+    const r = seg(p, 0.7, 0.8);
+    if (r > 0) {
+      const k = Math.sin(Math.PI * r);
+      J.x -= k * 0.02;
+      J.r -= k * 5;
+      ev(4, () => sfx.rack());
+    }
+    this.jerk = J;
   }
 
   // effetti disegnati sulla tela sopra la camera

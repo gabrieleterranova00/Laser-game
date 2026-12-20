@@ -31,7 +31,7 @@ Tutte le regole sono nella schermata “Come si gioca”.
 - `js/net.js`: i telefoni si parlano tramite broker MQTT pubblici gratuiti (HiveMQ, EMQX, Mosquitto). Si collega a tutti insieme, così se uno non risponde si usano gli altri. Per provare in locale: `?broker=ws://localhost:8883`.
 - `js/detect.js` e `js/aruco-worker.js`: riconoscimento dei bersagli stampati (libreria js-aruco2, codici AprilTag 16h5) e dei colori. In modalità magliette, il modello MediaPipe (scaricato da jsDelivr) controlla che nel mirino ci sia davvero una persona.
 - `js/geo.js`: GPS e bussola per “Persone + posizione”: direzione della fotocamera, cifratura delle posizioni (ECDH + AES-GCM) e scelta del giocatore colpito, fatta dall’host.
-- `js/weapon.js` e `js/weapon-art.js`: l’arma in prima persona (disegni SVG con le mani), rinculo, fiammata, bossoli, traccianti e animazione di ricarica.
+- `js/weapon.js` e `js/weapon-art.js`: l’arma in prima persona, rinculo, fiammata, bossoli, traccianti e animazione di ricarica. La pistola usa le foto in `img/` (fianco, mira, vista laterale, caricatore e mano, sfondo tolto); le altre armi sono ancora disegni SVG.
 - `js/drones.js`: allenamento con i droni; usa il giroscopio per tenerli fermi nella stanza.
 - Nessun dato viene salvato su un server: la partita vive nei telefoni dei giocatori.
 

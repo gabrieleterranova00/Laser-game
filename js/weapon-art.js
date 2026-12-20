@@ -109,6 +109,43 @@ function pistolSide(k, pc) {
   </svg>`;
 }
 
+// ---------------------------------------------------------------- PISTOLA (foto)
+// Foto con sfondo tolto (cartella img/). La vista da dietro è messa nello stesso spazio 400x400
+// dei disegni: il puntino bianco del mirino anteriore (449.5, 5 nella foto) finisce su (200,52).
+// Due foto: a fianco (pistola-dietro) e in mira (pistola-mira, col mirino allineato nella tacca).
+const PR = { w: 900, h: 653, sx: 449.5, sy: 5, u: 0.72 };
+const PA = { w: 900, h: 570, sx: 449.5, sy: 4.5, u: 0.72 };
+const placed = (cls, src, P) => {
+  const x = 200 - P.sx * P.u, y = 52 - P.sy * P.u;
+  return `<image class="${cls}" href="${src}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${(P.w * P.u).toFixed(1)}" height="${(P.h * P.u).toFixed(1)}"/>`;
+};
+function pistolPhotoRear(k, pc) {
+  return `<svg viewBox="0 0 400 400" class="rear photo">${defs(k, pc)}
+  ${placed('hipimg', 'img/pistola-dietro.webp', PR)}
+  ${placed('adsimg', 'img/pistola-mira.webp', PA).replace('/>', ' opacity="0"/>')}
+  ${flash(k, 200, 47, 0.7)}
+  </svg>`;
+}
+
+// Vista di lato (900x594, coordinate della foto; il file ha il braccio allungato di 300 px a sinistra e in basso). Il caricatore e la mano sono davanti alla
+// pistola, ma ritagliati: dentro l'impugnatura (sopra il bordo del pozzetto) non si vedono,
+// così sembra che il caricatore entri ed esca davvero.
+// Caricatore: ruotato in verticale come l'impugnatura, con la base sul bordo del pozzetto (566,400).
+export const MAG = { len: 339, cx: 566, cy: 230 };
+const MAGT = 'translate(566 400) rotate(-13.4) scale(0.766) translate(-93.5 -461)';
+// la mano tiene lo stesso caricatore: stessa posizione, ricavata confrontando le due foto
+const HANDT = MAGT + ' translate(-218 0) scale(0.86)';
+function pistolPhotoSide(k) {
+  return `<svg viewBox="0 0 900 594" class="side photo">
+  <defs><clipPath id="${k}cl" clipPathUnits="userSpaceOnUse"><path clip-rule="evenodd" d="M-3000-3000H4000V4000H-3000Z M497 419 L634 384 L650 -600 L480 -600Z"/></clipPath></defs>
+  <image href="img/pistola-lato.webp" x="-300" width="1200" height="814"/>
+  <g clip-path="url(#${k}cl)">
+    <g class="mag"><g transform="${MAGT}"><image href="img/pistola-caricatore.webp" width="268" height="500"/></g></g>
+    <g class="handl"><g transform="${HANDT}"><image href="img/pistola-mano.webp" x="-300" width="872" height="960"/></g></g>
+  </g>
+  </svg>`;
+}
+
 // ---------------------------------------------------------------- MITRA
 function smgRear(k, pc) {
   return `<svg viewBox="0 0 400 400" class="rear">${defs(k, pc)}
@@ -269,7 +306,14 @@ function shotgunSide(k, pc) {
 }
 
 export const ART = {
-  impulso: { rear: pistolRear, side: pistolSide, muzzle: [200, 36], port: [252, 100], mag: [-0.17, 1], inMag: [-0.17, 1], slide: [-34, 0] },
+  impulso: {
+    rear: pistolPhotoRear, side: pistolPhotoSide, photo: true, sideVB: [900, 594],
+    muzzle: [200, 44], port: [221, 90],
+    // posizione a fianco / in mira per la foto
+    cfg: { hx: 0.16, hy: 0.6, hs: 0.78, as: 0.92, hr: -4 },
+  },
+  // la pistola disegnata resta come riserva
+  impulsoSvg: { rear: pistolRear, side: pistolSide, muzzle: [200, 36], port: [252, 100], mag: [-0.17, 1], inMag: [-0.17, 1], slide: [-34, 0] },
   raffica: { rear: smgRear, side: smgSide, muzzle: [200, 44], port: [272, 150], mag: [0.25, 1], inMag: [0.25, 1], slide: [-40, 0] },
   cecchino: { rear: sniperRear, side: sniperSide, muzzle: [200, 118], port: [256, 150], mag: [0, 1], inMag: [0, 1], slide: [-40, 0] },
   pompa: { rear: shotgunRear, side: shotgunSide, muzzle: [200, 46], port: [266, 150], mag: [0.3, 1], inMag: [0, 1], slide: [-60, 0], shells: true },
