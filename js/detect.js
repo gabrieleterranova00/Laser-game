@@ -10,7 +10,7 @@
 //  - "gps": basta colpire una persona; chi sia lo decide l'host con la posizione dei telefoni
 //    (chi non gioca non ha un telefono in partita in quella direzione, quindi non conta).
 
-import { SagomaEngine, mpLoad as mpLoadAt, rgbToLab, colorDist, chroma, median, sampleColor, bodyFrame, holdsPhone, PHONE_GRACE } from './sagoma.js?v=21';
+import { SagomaEngine, mpLoad as mpLoadAt, rgbToLab, colorDist, chroma, median, sampleColor, bodyFrame, holdsPhone, PHONE_GRACE } from './sagoma.js?v=22';
 
 export { rgbToLab, colorDist, chroma, bodyFrame, holdsPhone, PHONE_GRACE };
 
@@ -25,7 +25,9 @@ const POSE_MODEL = q.get('posemodel') || poseUrl(POSE_KIND);
 const FIRST = q.get('cpu') ? 'CPU' : 'GPU';
 // ?noworker=1: riconoscimento nel thread principale (per confronto)
 const NO_WORKER = q.has('noworker');
-const SG_OPTS = { base: MP_BASE, personModel: MP_MODEL, poseModel: POSE_MODEL, poseLite: q.get('posemodel') ? null : poseUrl('lite'), first: FIRST };
+// sagoma di riserva quando lo scheletro non si trova (?noseg=1 per provare senza)
+const SEG_MODEL = q.has('noseg') ? null : 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/1/selfie_segmenter.tflite';
+const SG_OPTS = { base: MP_BASE, personModel: MP_MODEL, poseModel: POSE_MODEL, poseLite: q.get('posemodel') ? null : poseUrl('lite'), segModel: SEG_MODEL, first: FIRST };
 const mpLoad = () => mpLoadAt(MP_BASE);
 
 export class Vision {
@@ -117,7 +119,7 @@ export class Vision {
       return;
     }
     try {
-      const w = new Worker(new URL('./sagoma-worker.js?v=21', import.meta.url), { type: 'module' });
+      const w = new Worker(new URL('./sagoma-worker.js?v=22', import.meta.url), { type: 'module' });
       w.onmessage = e => this.onSagoma(e.data);
       w.onerror = e => { console.warn('sagoma worker', e && e.message); this.sagomaHere(); };
       w.postMessage({ t: 'load', opts: SG_OPTS });
@@ -159,7 +161,7 @@ export class Vision {
     this.mlMs = this.mlMs * 0.8 + d.ms * 0.2;
     this.snap = d.snap || [];
     const r = this.sgShots.get(d.id);
-    if (r) { this.sgShots.delete(d.id); r(d.shot); }
+    if (r) { this.sgShots.delete(d.id); r(d); }
   }
 
   // manda un fotogramma al thread a parte (l'immagine passa senza copiarla)
@@ -187,6 +189,8 @@ export class Vision {
       return;
     }
     if (!this.sgW || this.sgPerson !== 'ready') return;
+    // mentre si calcola uno sparo niente fotogrammi in coda davanti: lo sparo ha la precedenza
+    if (this.sgShots.size) return;
     if (this.sgBusy && now - this.sgSent > 3000) this.sgBusy = false;
     if (this.sgBusy || now - this.sgSent < 66) return;
     this.sgBusy = true;
@@ -195,17 +199,33 @@ export class Vision {
   }
 
   // Sparo: la risposta arriva un attimo dopo (il calcolo si fa sull'immagine di questo istante).
-  shoot(px, py, tol = 1) {
+  // info (facoltativo) si riempie con il perché (diag), il tempo (ms) e, se info.xray, la griglia
+  // di dove entrano i colpi
+  shoot(px, py, tol = 1, info = {}) {
     if (this.mode !== 'sagoma') return Promise.resolve(this.hitAt(px, py, tol));
-    if (!this.cam.ready || this.loading || this.sgPerson !== 'ready') return Promise.resolve(null);
-    if (this.eng) return Promise.resolve(this.eng.shoot(this.cam.video, this.cam.geom(), px, py, tol, performance.now()));
+    const t0 = performance.now();
+    if (!this.cam.ready || this.loading || this.sgPerson !== 'ready') { info.diag = 'loading'; return Promise.resolve(null); }
+    if (this.eng) {
+      const shot = this.eng.shoot(this.cam.video, this.cam.geom(), px, py, tol, performance.now());
+      info.diag = this.eng.diag;
+      if (info.xray) info.grid = this.eng.xray(performance.now());
+      info.ms = performance.now() - t0;
+      return Promise.resolve(shot);
+    }
     return new Promise(res => {
       const id = ++this.reqId;
-      this.sgShots.set(id, res);
-      this.sgPost({ t: 'shoot', id, px, py, tol }).then(ok => {
-        if (!ok && this.sgShots.has(id)) { this.sgShots.delete(id); res(null); }
+      const done = d => {
+        info.ms = performance.now() - t0;
+        info.diag = d ? d.diag : 'timeout';
+        info.grid = d ? d.xray : null;
+        res(d ? d.shot : null);
+      };
+      this.sgShots.set(id, done);
+      this.sgPost({ t: 'shoot', id, px, py, tol, xray: !!info.xray }).then(ok => {
+        if (!ok && this.sgShots.has(id)) { this.sgShots.delete(id); info.diag = 'nocam'; res(null); }
       });
-      setTimeout(() => { if (this.sgShots.has(id)) { this.sgShots.delete(id); res(null); } }, 2000);
+      // su un telefono lento il calcolo può metterci un po': aspetto fino a 4 secondi
+      setTimeout(() => { if (this.sgShots.has(id)) { this.sgShots.delete(id); done(null); } }, 4000);
     });
   }
 

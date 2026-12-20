@@ -13,6 +13,7 @@ export const PLAYER_KEEP = 12000;
 // le persone che vedo adesso le ricontrollo da capo (non "ereditano" il telefono di chi c'era prima)
 const TURN_RESET = 20;
 const CROP = 256;
+const SEG_THR = +(typeof location !== 'undefined' && new URLSearchParams(location.search).get('segthr')) || 0.7;
 const SCAN_MS = 120; // ogni quanto cerco le persone
 const POSE_MS = 100; // ogni quanto aggiorno lo scheletro di ognuno
 
@@ -157,19 +158,19 @@ function onMask(P, x, y, r) {
 
 // La sagoma dal modello: 1 = corpo, 0 = sfondo. Con la scheda grafica certi telefoni non la
 // restituiscono (errore o tutta vuota): allora null.
-function readMask(mk) {
+function readMask(mk, thr = 0.5) {
   let data = null;
   try {
     const f = mk.getAsFloat32Array();
     data = new Uint8Array(f.length);
-    for (let i = 0; i < f.length; i++) data[i] = f[i] > 0.5 ? 1 : 0;
+    for (let i = 0; i < f.length; i++) data[i] = f[i] > thr ? 1 : 0;
   } catch (e) { data = null; }
   const count = d => { let n = 0; for (let i = 0; i < d.length; i += 7) n += d[i]; return n; };
   if (!data || count(data) < 8) {
     try {
       const u = mk.getAsUint8Array();
       data = new Uint8Array(u.length);
-      for (let i = 0; i < u.length; i++) data[i] = u[i] > 127 ? 1 : 0;
+      for (let i = 0; i < u.length; i++) data[i] = u[i] > thr * 255 ? 1 : 0;
     } catch (e) { data = null; }
   }
   if (!data || count(data) < 8) return null;
@@ -247,7 +248,7 @@ export function holdsPhone(lm, f = bodyFrame(lm)) {
 }
 
 // ---------------------------------------------------------------- motore
-// opts: { canvas(w, h), base, personModel, poseModel, poseLite, first: 'GPU' | 'CPU', module }
+// opts: { canvas(w, h), base, personModel, poseModel, poseLite, segModel, first: 'GPU' | 'CPU', module }
 export class SagomaEngine {
   constructor(opts) {
     this.o = opts;
@@ -261,6 +262,8 @@ export class SagomaEngine {
     this.personState = 'off';
     this.poseModel = null;
     this.poseState = 'off';
+    this.segModel = null;
+    this.segState = 'off';
     this.delegate = null;
     this.maskFails = 0;
     this.tracks = [];
@@ -285,7 +288,7 @@ export class SagomaEngine {
   }
 
   load() {
-    return Promise.all([this.loadPerson(), this.loadPose()]);
+    return Promise.all([this.loadPerson(), this.loadPose(), this.loadSeg()]);
   }
 
   reset() {
@@ -340,6 +343,27 @@ export class SagomaEngine {
     } catch (e) {
       console.warn('pose model', e);
       this.setState('poseState', 'failed');
+    }
+  }
+
+  // Segmentatore di persone (piccolo e veloce): la sagoma quando lo scheletro non si trova, per
+  // esempio da vicino con la testa fuori dall'inquadratura o mentre ci si muove veloce.
+  // Facoltativo: se non si carica resta tutto come prima.
+  async loadSeg() {
+    if (this.segState !== 'off' || !this.o.segModel) return;
+    this.segState = 'loading';
+    try {
+      const { mp, fs } = await mpLoad(this.o.base, this.o.module);
+      this.segModel = await mp.ImageSegmenter.createFromOptions(fs, {
+        baseOptions: { modelAssetPath: this.o.segModel, delegate: 'CPU' },
+        runningMode: 'IMAGE',
+        outputConfidenceMasks: true,
+        outputCategoryMask: false,
+      });
+      this.segState = 'ready';
+    } catch (e) {
+      console.warn('seg model', e);
+      this.segState = 'failed';
     }
   }
 
@@ -497,12 +521,24 @@ export class SagomaEngine {
   // lo stesso corpo trovato due volte (es. un riquadro solo sulla testa): tengo quello con lo scheletro
   dupOf(tr) {
     const b = tr.box, cx = b.x + b.w / 2, cy = b.y + b.h / 2;
-    return this.tracks.some(o => o !== tr && o.pose && cx > o.box.x && cx < o.box.x + o.box.w && cy > o.box.y && cy < o.box.y + o.box.h && o.box.w * o.box.h > b.w * b.h);
+    const inside = q => cx > q.x && cx < q.x + q.w && cy > q.y && cy < q.y + q.h && q.w * q.h > b.w * b.h;
+    return this.tracks.some(o => o !== tr && o.pose && (inside(o.box) || inside(o.pose.bb)));
+  }
+
+  // Quanta parte del riquadro b copre la sagoma sg (0..1)
+  segCover(sg, b) {
+    let on = 0, n = 0;
+    for (let i = 1; i < 10; i++) for (let j = 1; j < 10; j++) {
+      n++;
+      if (onMask(sg, b.x + b.w * i / 10, b.y + b.h * j / 10, 0)) on++;
+    }
+    return on / n;
   }
 
   // Scheletro e sagoma di una persona: ritaglio la sua zona alla risoluzione piena della fotocamera.
   poseTrack(tr, now) {
     tr.poseAt = now;
+    tr.seg = null;
     const b = tr.box;
     const boxRoi = { cx: b.x + b.w / 2, cy: b.y + b.h / 2, side: Math.max(b.w, b.h) * 1.22 };
     // guardo dove era il corpo un attimo fa (così lo seguo anche se si gira), altrimenti il riquadro
@@ -522,9 +558,24 @@ export class SagomaEngine {
       // un fotogramma storto capita (persona mezza coperta): tengo per un attimo l'ultima sagoma buona
       if (!tr.pose || now - tr.pose.at > 350) tr.pose = null;
       tr.noPose++;
+      // niente scheletro (da vicino, testa fuori, mosso): la sagoma la dà il segmentatore, ma solo
+      // per una persona trovata con sicurezza e non già coperta da un'altra con lo scheletro; e la
+      // sagoma deve riempire una buona parte del riquadro (un manifesto o un riflesso no)
+      if (tr.score >= 0.4 && !this.dupOf(tr)) {
+        const sg = this.segIn(boxRoi, now, tr);
+        if (sg && this.segCover(sg, b) >= 0.2) tr.seg = sg;
+      }
+      // sempre gli stessi vestiti di quando giocava?
+      if (tr.look && now - tr.phoneAt < PLAYER_KEEP && sameLook(tr.look, this.torsoColors(tr))) tr.lookAt = now;
       return;
     }
     tr.noPose = 0;
+    // scheletro sì ma sagoma no (la scheda grafica non l'ha data): la chiedo al segmentatore, nello
+    // stesso ritaglio, e la tengo se combacia con lo scheletro
+    if (!P.mask && this.segState === 'ready') {
+      const sg = this.segIn({ cx: P.x0 + P.side / 2, cy: P.y0 + P.side / 2, side: P.side }, now, tr);
+      if (sg && maskAgrees(sg, P.lm, P.fr)) P.mask = sg.mask;
+    }
     // stessa persona? Il busto non può raddoppiare o dimezzarsi da un controllo all'altro
     const prev = tr.pose && now - tr.pose.at < 700 ? tr.pose : null;
     if (prev) {
@@ -580,7 +631,9 @@ export class SagomaEngine {
   // Scheletro e sagoma nella zona quadrata roi (coordinate dello schermo), alla risoluzione piena.
   // Se nel ritaglio ci sono due persone, prendo quella con la testa più vicina a want.
   // Le altre persone già riconosciute le copro di nero, così il modello non confonde i vicini.
-  poseIn(roi, now, want, tr) {
+  // Ritaglio quadrato (roi) dell'immagine alla risoluzione piena della fotocamera, con le altre
+  // persone già trovate coperte di nero
+  drawCrop(roi, now, tr) {
     const g = this.g;
     const side = roi.side;
     const x0 = roi.cx - side / 2, y0 = roi.cy - side / 2;
@@ -600,6 +653,33 @@ export class SagomaEngine {
       if (q.x0 > x0 + side || q.x0 + q.side < x0 || q.y0 > y0 + side || q.y0 + q.side < y0) continue;
       c.drawImage(this.maskCanvas(q.mask), (q.x0 - x0) * s2, (q.y0 - y0) * s2, q.side * s2, q.side * s2);
     }
+    return { x0, y0, side };
+  }
+
+  // La sagoma dal segmentatore nel ritaglio roi: { mask, x0, y0, side, at } o null
+  segIn(roi, now, tr) {
+    if (this.segState !== 'ready') return null;
+    const { x0, y0, side } = this.drawCrop(roi, now, tr);
+    let res = null;
+    try {
+      res = this.segModel.segment(this.ccan);
+      const mk = res.confidenceMasks && res.confidenceMasks[0];
+      // soglia alta: con il mosso il segmentatore allarga un po' la sagoma sullo sfondo
+      const mask = mk ? readMask(mk, SEG_THR) : null;
+      if (!mask) return null;
+      let fill = 0, n = 0;
+      for (let i = 0; i < mask.data.length; i += 13) { fill += mask.data[i]; n++; }
+      if (fill > n * 0.92) return null;
+      return { mask, x0, y0, side, at: now };
+    } catch (e) {
+      return null;
+    } finally {
+      try { res && res.close && res.close(); } catch (e) {}
+    }
+  }
+
+  poseIn(roi, now, want, tr) {
+    const { x0, y0, side } = this.drawCrop(roi, now, tr);
     let res = null;
     try {
       res = this.poseModel.detect(this.ccan);
@@ -645,6 +725,13 @@ export class SagomaEngine {
   bodyHit(tr, px, py, tol) {
     const P = tr.pose;
     const b = tr.box;
+    // sagoma dal segmentatore (lo scheletro non c'era): conta il corpo che si vede, senza la testa
+    // (senza scheletro non so dov'è)
+    const Sg = tr.seg;
+    if (Sg && (!P || P.at < Sg.at)) {
+      if (px < b.x - b.w * 0.06 || px > b.x + b.w * 1.06 || py < b.y - b.h * 0.06 || py > b.y + b.h * 1.06) return null;
+      return onMask(Sg, px, py, Math.max(1.5, b.h * 0.006 * tol)) ? { head: false, seg: true } : null;
+    }
     if (!P) {
       // solo se il modello della sagoma non si è proprio caricato: centro del riquadro
       if (this.poseState !== 'failed') return null;
@@ -698,6 +785,7 @@ export class SagomaEngine {
   shoot(src, g, px, py, tol, now) {
     this.src = src;
     this.g = g;
+    this.diag = 'loading';
     if (this.personState !== 'ready' || this.loading) return null;
     // al momento dello sparo guardo di nuovo: le persone si muovono
     if (now - this.personsAt > 40) this.scanPersons(now);
@@ -706,13 +794,17 @@ export class SagomaEngine {
       .filter(tr => now - tr.seenAt < 260 && (ready || tr.score >= 0.35))
       .filter(tr => [tr.box, tr.pose && now - tr.pose.at < 450 ? tr.pose.bb : null].some(b => b && px > b.x - b.w * 0.12 && px < b.x + b.w * 1.12 && py > b.y - b.h * 0.05 && py < b.y + b.h * 1.03))
       .sort((a, b) => b.box.w * b.box.h - a.box.w * a.box.h);
+    // perché non è entrato (per la prova con la hitbox visibile)
+    this.diag = cands.length ? 'noshape' : 'noperson';
     for (const tr of cands) {
       if (ready && now - tr.poseAt > 40) this.poseTrack(tr, now);
       // appena comparso: guardo un'altra volta per decidere se ha il telefono in mano
       if (ready && tr.pose && tr.hist.length < 2) this.poseTrack(tr, now + 1);
-      if (!tr.pose && !this.solid(tr)) continue;
+      if (!tr.pose && !tr.seg && !this.solid(tr)) continue;
+      if (tr.pose || tr.seg) this.diag = 'outside';
       const h = this.bodyHit(tr, px, py, tol);
       if (!h) continue;
+      this.diag = 'hit';
       // se lo scheletro non si può calcolare (modello non caricato), non posso controllare il telefono
       const player = this.poseState === 'failed' || this.isPlayer(tr, now);
       return { pid: null, track: tr.id, head: h.head, player, r: (tr.box.h / g.H) * 0.4, labs: this.torsoColors(tr) };
@@ -727,6 +819,31 @@ export class SagomaEngine {
     return since < PHONE_GRACE || (since < PLAYER_KEEP && now - tr.lookAt < 1200);
   }
 
+  // Dove entrano i colpi adesso (solo per la prova con "Hitbox" acceso): griglia sullo schermo di
+  // gioco, 0 = niente, 1 corpo e 2 testa di chi non gioca, 3 corpo e 4 testa di un giocatore
+  xray(now, step = 6) {
+    const g = this.g;
+    if (!g) return null;
+    const cols = Math.ceil(g.W / step), rows = Math.ceil(g.H / step);
+    const data = new Uint8Array(cols * rows);
+    for (const tr of this.tracks) {
+      if (now - tr.seenAt > 400) continue;
+      const pl = this.poseState === 'failed' || this.isPlayer(tr, now);
+      const bs = [tr.box, tr.pose ? tr.pose.bb : null].filter(Boolean);
+      const x0 = Math.min(...bs.map(q => q.x - q.w * 0.12)), x1 = Math.max(...bs.map(q => q.x + q.w * 1.12));
+      const y0 = Math.min(...bs.map(q => q.y - q.h * 0.06)), y1 = Math.max(...bs.map(q => q.y + q.h * 1.06));
+      for (let r = Math.max(0, Math.floor(y0 / step)); r < Math.min(rows, Math.ceil(y1 / step)); r++) {
+        for (let c = Math.max(0, Math.floor(x0 / step)); c < Math.min(cols, Math.ceil(x1 / step)); c++) {
+          const i = r * cols + c;
+          if (data[i]) continue;
+          const h = this.bodyHit(tr, (c + 0.5) * step, (r + 0.5) * step, 1);
+          if (h) data[i] = (h.head ? 2 : 1) + (pl ? 2 : 0);
+        }
+      }
+    }
+    return { step, cols, rows, data };
+  }
+
   // Quello che serve fuori (disegno di prova, test): niente sagome, solo riquadri e scheletri
   snapshot(now) {
     return this.tracks.map(tr => ({
@@ -735,6 +852,7 @@ export class SagomaEngine {
       score: tr.score,
       player: this.isPlayer(tr, now),
       pose: tr.pose ? { lm: tr.pose.lm, fr: tr.pose.fr, bb: tr.pose.bb, age: now - tr.pose.at, mask: !!tr.pose.mask } : null,
+      seg: !!tr.seg,
     }));
   }
 }

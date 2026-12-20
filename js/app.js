@@ -1,17 +1,17 @@
-import { Net } from './net.js?v=21';
-import { Host, loadSavedHost, clearSavedHost } from './host.js?v=21';
-import { Camera } from './camera.js?v=21';
-import { Vision, chroma, colorDist } from './detect.js?v=21';
-import { Drones } from './drones.js?v=21';
-import { WeaponView } from './weapon.js?v=21';
-import { Geo, makeKeys, seal } from './geo.js?v=21';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=21';
-import { Defuser } from './defuser.js?v=21';
-import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=21';
+import { Net } from './net.js?v=22';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=22';
+import { Camera } from './camera.js?v=22';
+import { Vision, chroma, colorDist } from './detect.js?v=22';
+import { Drones } from './drones.js?v=22';
+import { WeaponView } from './weapon.js?v=22';
+import { Geo, makeKeys, seal } from './geo.js?v=22';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=22';
+import { Defuser } from './defuser.js?v=22';
+import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=22';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, teamMode,
   HEAD_MULT, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js?v=21';
+} from './data.js?v=22';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -503,6 +503,17 @@ function onState(s) {
   if (A.boardOpen) renderBoard();
 }
 
+// Prova con "Hitbox" acceso: perché il colpo non è entrato
+const XRAY_WHY = {
+  noperson: 'Nessuna persona trovata in quel punto',
+  noshape: 'Persona trovata ma sagoma non calcolata',
+  outside: 'Fuori dalla sagoma',
+  timeout: 'Calcolo troppo lento (più di 4 s)',
+  loading: 'Riconoscimento non ancora pronto',
+  nocam: 'Fotocamera non pronta',
+};
+const XRAY_COL = [null, [255, 77, 94], [255, 150, 60], [51, 225, 120], [255, 220, 64]];
+
 const NOHIT = {
   nobody: 'Non è un giocatore',
   nophone: 'Non ha il telefono in mano: non gioca',
@@ -857,6 +868,11 @@ async function enterCamera(mode) {
   A.aimHeld = null;
   A.hitPts = {};
   A.camEpoch = (A.camEpoch || 0) + 1;
+  A.xray = null;
+  A.xs = { n: 0, hit: 0, ms: 0 };
+  $('#btn-xray').hidden = mode !== 'practice';
+  $('#btn-xray').classList.toggle('on', !!A.xrayOn);
+  $('#btn-xray').setAttribute('aria-pressed', String(!!A.xrayOn));
   gameTip();
   A.dmgNums.forEach(d => d.el.remove());
   A.dmgNums.clear();
@@ -986,6 +1002,7 @@ function loop(t) {
   fctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   fctx.clearRect(0, 0, W, H);
   const now = performance.now();
+  drawXray(now);
   syncWeapon();
   const w = WEAPONS[curWeapon()];
   if (A.reloadUntil && now >= A.reloadUntil) {
@@ -1234,7 +1251,7 @@ function debugFps(t) {
   const vv = window.visualViewport;
   const v = cam.video;
   const del = vision.eng ? vision.eng.delegate : vision.sg.delegate;
-  dbgEl.textContent = `${Math.round(fps)} fps · riconoscimento ${Math.round(vision.mlMs)} ms, ${vision.mlFps.toFixed(1)}/s (${vision.sg.where || '-'}${del ? ' ' + del : ''}) · persone ${vision.tracks.length} (sagoma ${vision.tracks.filter(t => t.pose && t.pose.mask).length}/${vision.tracks.filter(t => t.pose).length}) · schermo ${lastSW}×${lastSH} zoom ${vv ? vv.scale.toFixed(2) : '?'} · video ${v.videoWidth}×${v.videoHeight} · rot ${A.rot}`;
+  dbgEl.textContent = `${Math.round(fps)} fps · riconoscimento ${Math.round(vision.mlMs)} ms, ${vision.mlFps.toFixed(1)}/s (${vision.sg.where || '-'}${del ? ' ' + del : ''}) · persone ${vision.tracks.length} (sagoma ${vision.tracks.filter(t => t.pose && t.pose.mask).length}/${vision.tracks.filter(t => t.pose).length}, riserva ${vision.tracks.filter(t => t.seg).length}) · schermo ${lastSW}×${lastSH} zoom ${vv ? vv.scale.toFixed(2) : '?'} · video ${v.videoWidth}×${v.videoHeight} · rot ${A.rot}`;
 }
 
 function hitAnim(cls, pt) {
@@ -1396,7 +1413,11 @@ function fire(tap, manual = false) {
     const tracers = gun.fire(now, { hit: false, tx: px, ty: py });
     autoReload();
     const shot = { px, py, pt, wk, now, tracers, camMode: A.camMode, epoch: A.camEpoch };
-    vision.shoot(px, py, tol).then(a => sagomaResult(a, shot), () => {});
+    const info = { xray: A.xrayOn && A.camMode === 'practice' };
+    vision.shoot(px, py, tol, info).then(a => {
+      if (info.xray) xrayShow(info, shot);
+      sagomaResult(a, shot);
+    }, () => {});
     return;
   }
   if (A.camMode === 'solo') {
@@ -1475,6 +1496,58 @@ function sagomaResult(aim, s) {
   send({ t: 'hit', target: t.id, w: s.wk, r: aim.r, head: !!aim.head });
   hitAnim(aim.head ? 'head' : 'hit', pt);
   hitHaptic(aim.head);
+}
+
+// Prova con "Hitbox": per un attimo si vede dove entravano i colpi in quell'istante (verde = giocatore,
+// rosso = non gioca, giallo/arancio = testa) e, se il colpo non è entrato, il perché
+function xrayShow(info, s) {
+  if (A.camMode !== s.camMode || A.camEpoch !== s.epoch) return;
+  const ms = Math.round(info.ms || 0);
+  A.xs.n++;
+  if (info.diag === 'hit') A.xs.hit++;
+  A.xs.ms = A.xs.n === 1 ? ms : Math.round(A.xs.ms * 0.7 + ms * 0.3);
+  let img = null;
+  const gr = info.grid;
+  if (gr && gr.cols && gr.rows) {
+    img = document.createElement('canvas');
+    img.width = gr.cols;
+    img.height = gr.rows;
+    const x = img.getContext('2d');
+    const d = x.createImageData(gr.cols, gr.rows);
+    for (let i = 0; i < gr.data.length; i++) {
+      const c = XRAY_COL[gr.data[i]];
+      if (!c) continue;
+      d.data[i * 4] = c[0]; d.data[i * 4 + 1] = c[1]; d.data[i * 4 + 2] = c[2]; d.data[i * 4 + 3] = 255;
+    }
+    x.putImageData(d, 0, 0);
+  }
+  A.xray = { img, step: gr ? gr.step : 6, at: performance.now(), x: s.px, y: s.py, hit: info.diag === 'hit' };
+  if (info.diag && info.diag !== 'hit') popMsg(`${XRAY_WHY[info.diag] || 'Mancato'} · ${ms} ms`, '#ffc940');
+}
+
+function drawXray(now) {
+  const X = A.xray;
+  if (!X || A.camMode !== 'practice' || !A.xrayOn) return;
+  const age = now - X.at;
+  if (age > 1800) { A.xray = null; return; }
+  const fade = age < 1200 ? 1 : 1 - (age - 1200) / 600;
+  ctx.save();
+  if (X.img) {
+    ctx.globalAlpha = 0.5 * fade;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(X.img, 0, 0, X.img.width * X.step, X.img.height * X.step);
+  }
+  ctx.globalAlpha = fade;
+  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = X.hit ? '#33e178' : '#fff';
+  ctx.beginPath();
+  ctx.arc(X.x, X.y, 9, 0, Math.PI * 2);
+  ctx.moveTo(X.x - 15, X.y); ctx.lineTo(X.x - 5, X.y);
+  ctx.moveTo(X.x + 5, X.y); ctx.lineTo(X.x + 15, X.y);
+  ctx.moveTo(X.x, X.y - 15); ctx.lineTo(X.x, X.y - 5);
+  ctx.moveTo(X.x, X.y + 5); ctx.lineTo(X.x, X.y + 15);
+  ctx.stroke();
+  ctx.restore();
 }
 
 // vibrazione forte quando colpisci qualcuno (una sola volta, anche se poi arriva la conferma dell'host)
@@ -1646,6 +1719,10 @@ function renderHud() {
     $('#lives').innerHTML = '';
     if (A.camMode === 'practice' && vision.mode === 'sagoma' && (vision.loading || vision.sgPose === 'failed')) {
       const ch = `<span class="chip">${vision.loading ? 'Carico il riconoscimento delle persone…' : 'Riconoscimento del corpo non disponibile: conta il riquadro della persona'}</span>`;
+      if (A._ch !== ch) { A._ch = ch; $('#chips').innerHTML = ch; }
+    } else if (A.camMode === 'practice' && A.xrayOn) {
+      const xs = A.xs || { n: 0 };
+      const ch = `<span class="chip xray">Hitbox<i style="background:#33e178"></i>giocatore<i style="background:#ff4d5e"></i>non gioca<i style="background:#ffdc40"></i>testa${xs.n ? ` · sul corpo ${xs.hit}/${xs.n} · ${xs.ms} ms` : ''}</span>`;
       if (A._ch !== ch) { A._ch = ch; $('#chips').innerHTML = ch; }
     } else if (A.camMode === 'practice' && s?.settings.mode === 'bomba') {
       // nella prova si vede in che stanza ti trova (per controllare le scansioni)
@@ -2246,6 +2323,14 @@ async function exitGameButton() {
 
 $('#btn-exit').addEventListener('click', exitGameButton);
 $('#btn-board').addEventListener('click', () => openBoard(!A.boardOpen));
+A.xrayOn = !!store.get('xray', false);
+$('#btn-xray').addEventListener('click', () => {
+  A.xrayOn = !A.xrayOn;
+  store.set('xray', A.xrayOn);
+  $('#btn-xray').classList.toggle('on', A.xrayOn);
+  $('#btn-xray').setAttribute('aria-pressed', String(A.xrayOn));
+  if (!A.xrayOn) A.xray = null;
+});
 // Mira: solo finché tieni premuto il tasto, come nel gioco vero
 const aimBtn = $('#btn-aim');
 aimBtn.addEventListener('pointerdown', e => {
@@ -2368,7 +2453,7 @@ window.addEventListener('beforeunload', () => {
 // ---------------------------------------------------------------- versione
 // Il telefono tiene in memoria la pagina per un po': se online c'è una versione più nuova, la
 // ricarico con un indirizzo diverso, così arriva quella giusta. Mai durante una partita.
-const APP_VERSION = 21;
+const APP_VERSION = 22;
 async function checkUpdate() {
   if (A.camMode || A.room) return;
   try {

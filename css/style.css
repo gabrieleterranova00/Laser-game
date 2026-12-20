@@ -260,6 +260,16 @@ html, body, button, a, input, label { touch-action: manipulation; }
 .timer:empty { display: none; }
 .timer.hurry { color: var(--gold); }
 .top-right { display: flex; gap: 6px; align-items: center; margin-left: auto; }
+/* nella prova: mostra dove entrano i colpi */
+.xray-btn {
+  height: 40px; padding: 0 14px; border-radius: 99px; border: 0; cursor: pointer;
+  font: 800 13px/1 var(--disp); letter-spacing: .05em; text-transform: uppercase; color: var(--ink);
+  background: rgba(10, 12, 18, .55); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+}
+.xray-btn.on { background: var(--mint); color: #06201a; }
+.xray-btn[hidden] { display: none; }
+.chip.xray { font-size: 13px; font-weight: 600; }
+.chip.xray i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin: 0 3px 0 6px; vertical-align: -1px; }
 .score { font: 700 18px var(--disp); background: rgba(10, 12, 18, .55); padding: 9px 12px; border-radius: 12px; white-space: nowrap; }
 .score:empty { display: none; }
 .chips { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
