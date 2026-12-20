@@ -1,0 +1,1399 @@
+import { Net } from './net.js';
+import { Host, loadSavedHost, clearSavedHost } from './host.js';
+import { Camera } from './camera.js';
+import { Vision, chroma, colorDist } from './detect.js';
+import { Drones } from './drones.js';
+import { sfx, buzz, unlockAudio } from './audio.js';
+import {
+  WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS,
+  esc, uid, roomCode, fmtTime,
+} from './data.js';
+
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('fotone:' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('fotone:' + k, JSON.stringify(v)); } catch (e) {} },
+};
+
+const A = {
+  pid: store.get('pid', null),
+  name: store.get('name', ''),
+  lo: store.get('lo', { w: 'impulso', g: ['scudo', 'cura'] }),
+  room: null,
+  net: null,
+  host: null,
+  isHost: false,
+  S: null,
+  offset: 0,
+  lastStateAt: 0,
+  view: 'home',
+  camMode: null,
+  firing: false,
+  lastShot: 0,
+  lastEmpty: 0,
+  heat: 0,
+  overUntil: 0,
+  frozenUntil: 0,
+  shots: 0,
+  shotsRound: -1,
+  localCd: {},
+  zoomOn: false,
+  boardOpen: false,
+  beamAt: 0,
+  lastJoinAsk: 0,
+  hb: null,
+  wl: null,
+  lastCount: null,
+  deadKey: '',
+  printSize: 1,
+};
+if (!A.pid) { A.pid = uid(); store.set('pid', A.pid); }
+if (!WEAPONS[A.lo.w]) A.lo.w = 'impulso';
+A.lo.g = (A.lo.g || []).filter(g => GADGETS[g]).slice(0, 2);
+window.__F = A;
+
+const cam = new Camera($('#cam'));
+const vision = new Vision(cam);
+const canvas = $('#overlay');
+const ctx = canvas.getContext('2d');
+let drones = null;
+
+// ---------------------------------------------------------------- utilità
+function show(v) {
+  const changed = A.view !== v;
+  A.view = v;
+  $$('.view').forEach(el => el.classList.toggle('on', el.id === 'v-' + v));
+  document.body.dataset.view = v;
+  if (changed && v !== 'game') window.scrollTo(0, 0);
+}
+
+let toastT = 0;
+function toast(msg, ms = 2400) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('on');
+  clearTimeout(toastT);
+  toastT = setTimeout(() => t.classList.remove('on'), ms);
+}
+
+function modal(title, bodyHtml, buttons) {
+  return new Promise(res => {
+    $('#modal-title').textContent = title;
+    $('#modal-body').innerHTML = bodyHtml;
+    const box = $('#modal-btns');
+    box.innerHTML = '';
+    buttons.forEach((b, i) => {
+      const el = document.createElement('button');
+      el.className = 'btn' + (b.primary ? ' primary' : '');
+      el.textContent = b.label;
+      el.onclick = () => { $('#modal').hidden = true; res(b.value ?? i); };
+      box.appendChild(el);
+    });
+    $('#modal').hidden = false;
+  });
+}
+
+function busy(text) {
+  $('#busy').hidden = !text;
+  if (text) $('#busy-text').textContent = text;
+}
+
+const waitFor = (fn, ms) => new Promise(res => {
+  const t0 = Date.now();
+  const iv = setInterval(() => {
+    if (fn()) { clearInterval(iv); res(true); }
+    else if (Date.now() - t0 > ms) { clearInterval(iv); res(false); }
+  }, 100);
+});
+
+const me = () => A.S?.players.find(p => p.id === A.pid);
+const P = id => A.S?.players.find(p => p.id === id);
+const hostNow = () => Date.now() + A.offset;
+const icon = id => `<svg><use href="#i-${id}"/></svg>`;
+const pts = n => `${n} ${n === 1 ? 'punto' : 'punti'}`;
+
+function pColor(p) {
+  if (!p) return '#888';
+  const st = A.S?.settings;
+  if (st?.mode === 'zombie' && p.zombie) return ZOMBIE_COLOR;
+  if (st?.mode === 'team') return TEAM_COLORS[p.team];
+  if (st?.det === 'color' && p.col) return p.col.hex;
+  return MARKER_COLORS[p.mk] || '#888';
+}
+
+function canHurt(a, b) {
+  if (!a || !b || a.id === b.id) return false;
+  const st = A.S.settings;
+  if (st.mode === 'team' && a.team === b.team && !st.ff) return false;
+  if (st.mode === 'zombie' && a.zombie === b.zombie) return false;
+  return true;
+}
+
+const isActive = p => p && p.inGame && !p.dead && !p.out;
+
+function rank(list) {
+  return [...list].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths || b.dmg - a.dmg);
+}
+
+function joinUrl(code) {
+  const u = new URL(location.href);
+  u.search = '';
+  u.hash = '';
+  const b = new URLSearchParams(location.search).get('broker');
+  u.searchParams.set('r', code);
+  if (b) u.searchParams.set('broker', b);
+  return u.toString();
+}
+
+function setUrlRoom(code) {
+  const u = new URL(location.href);
+  if (code) u.searchParams.set('r', code); else u.searchParams.delete('r');
+  history.replaceState(null, '', u.toString());
+}
+
+function askName(inputSel) {
+  const v = ($(inputSel)?.value || '').trim().slice(0, 16);
+  if (v) { A.name = v; store.set('name', v); return true; }
+  toast('Scrivi prima il tuo nome');
+  $(inputSel)?.focus();
+  return false;
+}
+
+// ---------------------------------------------------------------- stanza
+async function enterRoom(code, asHost, opts = {}) {
+  await leaveRoom(true);
+  A.room = code;
+  A.isHost = asHost;
+  document.body.classList.toggle('is-host', asHost);
+  setUrlRoom(code);
+  busy(asHost ? 'Creo la stanza…' : `Entro nella stanza ${code}…`);
+  A.net = new Net(code, A.pid, onNet);
+  A.net.onStatus = updateNetDot;
+  try {
+    await A.net.connect();
+  } catch (e) {
+    busy(false);
+    A.net.close();
+    A.net = null;
+    A.room = null;
+    setUrlRoom(null);
+    await modal('Niente connessione', '<p>Non riesco a collegarmi al server di gioco. Controlla che il telefono sia connesso a Internet e riprova.</p>', [{ label: 'Ok', primary: true }]);
+    show('home');
+    return false;
+  }
+  if (asHost) {
+    A.host = new Host({
+      room: code, pid: A.pid, name: A.name, saved: opts.saved,
+      publish: (sub, obj, retain) => A.net && A.net.pub(sub, obj, retain),
+      onState: s => onState(s),
+      onEvents: l => onEvents(l),
+    });
+    if (opts.saved) {
+      const mine = A.host.P(A.pid);
+      if (mine) mine.name = A.name || mine.name;
+    }
+  } else {
+    send({ t: 'join', name: A.name, spec: !!opts.spec });
+    A.lastJoinAsk = Date.now();
+    const ok = await waitFor(() => me(), 9000);
+    if (!ok) {
+      busy(false);
+      const found = !!A.S;
+      await leaveRoom(true);
+      await modal(found ? 'La stanza non risponde' : 'Stanza non trovata',
+        found ? '<p>La stanza esiste ma chi l’ha creata non risponde. Controlla che abbia la pagina aperta e la connessione attiva.</p>'
+          : `<p>Non trovo la stanza <b>${esc(code)}</b>. Controlla il codice e che chi l’ha creata abbia ancora la pagina aperta.</p>`,
+        [{ label: 'Ok', primary: true }]);
+      show('join');
+      return false;
+    }
+  }
+  busy(false);
+  clearInterval(A.hb);
+  A.hb = setInterval(heartbeat, 2000);
+  if (A.S?.phase === 'lobby') show('lobby');
+  return true;
+}
+
+function heartbeat() {
+  if (!A.room) return;
+  const round = A.S?.round;
+  send({ t: 'hb', shots: A.shotsRound === round ? A.shots : 0, round });
+  if (!A.isHost && A.S && !me() && Date.now() - A.lastJoinAsk > 3000) {
+    A.lastJoinAsk = Date.now();
+    send({ t: 'join', name: A.name });
+  }
+  updateNetDot();
+}
+
+async function leaveRoom(silent) {
+  clearInterval(A.hb);
+  if (A.camMode) exitCamera();
+  if (A.net) {
+    if (!A.isHost) send({ t: 'leave' });
+    if (A.isHost) { A.net.pub('e', { t: 'ev', list: [{ t: 'closed' }] }); A.net.clearRetained('s'); }
+    const n = A.net;
+    setTimeout(() => n.close(), 300);
+  }
+  if (A.host) { A.host.stop(); clearSavedHost(); }
+  A.net = null;
+  A.host = null;
+  A.isHost = false;
+  A.S = null;
+  A.room = null;
+  A.qrFor = null;
+  document.body.classList.remove('is-host');
+  setUrlRoom(null);
+  if (!silent) show('home');
+}
+
+function send(m) {
+  m.pid = A.pid;
+  if (A.isHost && A.host) A.host.handle(m);
+  else if (A.net) A.net.pub('c', m);
+}
+
+function onNet(sub, m) {
+  if (sub === 's') {
+    if (A.isHost || m.room !== A.room) return;
+    if (A.S && m.created === A.S.created && m.v <= A.S.v) return;
+    if (Date.now() - m.hostNow > 6 * 3600 * 1000) return;
+    onState(m);
+  } else if (sub === 'e') {
+    if (A.isHost || !Array.isArray(m.list)) return;
+    onEvents(m.list);
+  } else if (sub === 'c') {
+    if (A.isHost && A.host) A.host.handle(m);
+  }
+}
+
+function updateNetDot() {
+  const d = $('#net-dot');
+  if (!d) return;
+  const ok = A.net && A.net.connected;
+  const stale = !A.isHost && A.S && Date.now() - A.lastStateAt > 10000;
+  d.className = 'net-dot ' + (!ok ? 'bad' : stale ? '' : 'ok');
+  d.title = !ok ? 'Connessione persa' : stale ? 'L’host non risponde' : 'Connesso';
+}
+
+// ---------------------------------------------------------------- stato
+function onState(s) {
+  const prev = A.S;
+  A.S = s;
+  A.lastStateAt = Date.now();
+  A.offset = A.isHost ? 0 : s.hostNow - Date.now();
+  vision.setPlayers(s.players, A.pid);
+  const ph = s.phase;
+
+  if (ph === 'lobby') {
+    if (A.camMode === 'game') exitCamera();
+    if (!A.camMode && A.view !== 'print') show('lobby');
+    renderLobby();
+  } else if (ph === 'countdown' || ph === 'play') {
+    if (A.camMode !== 'game') enterGame();
+  } else if (ph === 'end') {
+    const key = s.round + ':' + s.endedAt;
+    if (A.endKey !== key) {
+      A.endKey = key;
+      finishGame(!!prev && prev.phase === 'play');
+    } else if (A.view === 'end') renderEnd(false);
+  }
+  if (A.boardOpen) renderBoard();
+}
+
+function onEvents(list) {
+  const m = me();
+  for (const e of list) {
+    const by = P(e.by), to = P(e.to);
+    switch (e.t) {
+      case 'hit':
+        if (e.to === A.pid) hurt(e.dmg, by);
+        if (e.by === A.pid) {
+          sfx.hitConfirm();
+          buzz(25);
+          popMsg(`-${e.dmg}`, pColor(to));
+          hitAnim('hit');
+        }
+        break;
+      case 'blocked':
+        if (e.by === A.pid) popMsg('Ha lo scudo!', '#9cc8ff');
+        if (e.to === A.pid) sfx.blocked();
+        break;
+      case 'kill':
+        addFeed(`<b style="color:${pColor(by)}">${esc(by?.name)}</b>${icon('teschio')}<b style="color:${pColor(to)}">${esc(to?.name)}</b>${e.out ? ' <span class="muted">fuori</span>' : ''}`, e.by === A.pid || e.to === A.pid);
+        if (e.by === A.pid) { sfx.kill(); hitAnim('kill'); popMsg(`Eliminato ${to?.name || ''}!`, '#fff'); buzz([40, 40, 80]); }
+        if (e.to === A.pid) { sfx.die(); buzz([200, 100, 300]); }
+        break;
+      case 'infect':
+        addFeed(`<b style="color:${ZOMBIE_COLOR}">${esc(to?.name)}</b> è diventato zombie`, e.to === A.pid);
+        if (e.to === A.pid) { A.infected = true; setTimeout(() => sfx.infect(), 500); }
+        break;
+      case 'gad':
+        if (e.g === 'flash') {
+          addFeed(`<b>${esc(by?.name)}</b> ha usato Accecante`, e.by === A.pid);
+          if (A.camMode === 'game' && m && m.inGame && e.by !== A.pid && canHurt(by, m)) doFlash();
+        }
+        if (e.by === A.pid && e.g === 'scudo') sfx.shield();
+        break;
+      case 'drop':
+        if (A.camMode === 'game') { sfx.drop(); buzz([30, 30, 30]); }
+        break;
+      case 'dropTaken':
+        addFeed(`<b>${esc(by?.name)}</b> ha preso la cassa: ${esc(DROPS[e.kind] || '')}`, e.by === A.pid);
+        if (e.by === A.pid) { sfx.gadget(); popMsg(DROPS[e.kind] || 'Preso!', '#ffc940'); }
+        break;
+      case 'respawn':
+        if (e.who === A.pid) { A.infected = false; sfx.beep(true); popMsg(me()?.zombie ? 'Ora sei uno zombie!' : 'Di nuovo in gioco!', me()?.zombie ? ZOMBIE_COLOR : '#33e1c1'); }
+        break;
+      case 'go':
+        if (A.camMode === 'game') sfx.beep(true);
+        break;
+      case 'closed':
+        if (!A.isHost && A.room) {
+          leaveRoom(true).then(() => { show('home'); modal('Stanza chiusa', '<p>Chi aveva creato la partita ha chiuso la stanza.</p>', [{ label: 'Ok', primary: true }]); });
+        }
+        break;
+      case 'unknown':
+        if (e.who === A.pid && !A.isHost) { A.lastJoinAsk = Date.now(); send({ t: 'join', name: A.name }); }
+        break;
+    }
+  }
+}
+
+// ---------------------------------------------------------------- sala d'attesa
+function renderLobby() {
+  const s = A.S;
+  if (!s) return;
+  const m = me();
+  const st = s.settings;
+  $('#room-code').textContent = s.room;
+  if (A.qrFor !== s.room) {
+    A.qrFor = s.room;
+    try {
+      const qr = qrcode(0, 'M');
+      qr.addData(joinUrl(s.room));
+      qr.make();
+      $('#qr').innerHTML = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
+    } catch (e) { $('#qr').textContent = ''; }
+  }
+  updateNetDot();
+
+  const playing = s.players.filter(p => !p.spec);
+  $('#pl-count').textContent = `${playing.length}/${MAX_PLAYERS}`;
+  $('#players').innerHTML = s.players.map(p => {
+    const isMe = p.id === A.pid;
+    const isHostP = p.id === s.hostPid;
+    let badge;
+    if (p.spec) badge = `<span class="badge empty">${icon('board')}</span>`;
+    else if (st.det === 'color') badge = p.col ? `<span class="badge swatch" style="--c:${esc(p.col.hex)}"></span>` : `<span class="badge empty">?</span>`;
+    else badge = `<span class="badge" style="--c:${MARKER_COLORS[p.mk]}">${p.mk + 1}</span>`;
+    const tags = [isMe ? 'tu' : '', isHostP ? 'host' : '', p.spec ? 'arbitro' : WEAPONS[p.lo.w]?.name].filter(Boolean).join(' · ');
+    const team = st.mode === 'team' && !p.spec ? `<span class="pill t${p.team}">${TEAM_NAMES[p.team]}</span>` : '';
+    const ready = p.spec ? '' : isHostP ? '' : p.ready ? '<span class="pill ok">Pronto</span>' : '<span class="pill">In attesa</span>';
+    const off = !p.on ? '<span class="pill warn">Offline</span>' : '';
+    const kick = A.isHost && !isMe ? `<button class="icon-btn kick" data-act="kick" data-who="${esc(p.id)}" aria-label="Togli ${esc(p.name)}">${icon('x')}</button>` : '';
+    return `<li class="pl${isMe ? ' me' : ''}${p.on ? '' : ' off'}">${badge}<span class="nm">${esc(p.name)}<small>${esc(tags)}</small></span>${team}${off || ready}${kick}</li>`;
+  }).join('');
+
+  renderMySetup();
+  if (A.isHost) renderHostSettings();
+
+  // pulsante principale
+  const btn = $('#btn-main');
+  const others = playing.filter(p => p.id !== s.hostPid && p.on);
+  const readyN = others.filter(p => p.ready).length;
+  if (A.isHost) {
+    btn.textContent = 'Avvia la partita';
+    btn.disabled = !playing.some(p => p.on);
+    btn.classList.add('primary');
+    $('#lobby-status').textContent = playing.length < 2
+      ? 'Aspetta che entrino gli altri (puoi anche provare da solo).'
+      : `${playing.length} giocatori · ${readyN} su ${others.length} pronti`;
+  } else if (m && m.spec) {
+    btn.textContent = 'Aspettiamo l’inizio…';
+    btn.disabled = true;
+    $('#lobby-status').textContent = 'Sei l’arbitro: durante la partita vedrai la classifica in diretta.';
+  } else {
+    btn.disabled = !m;
+    btn.textContent = m && m.ready ? 'Pronto! (tocca per annullare)' : 'Sono pronto';
+    btn.classList.toggle('primary', !(m && m.ready));
+    const h = P(s.hostPid);
+    $('#lobby-status').textContent = `Quando tutti sono pronti, ${h ? h.name : 'l’host'} avvia la partita.`;
+  }
+}
+
+function renderMySetup() {
+  const s = A.S;
+  const m = me();
+  const box = $('#my-setup');
+  if (!m) { box.innerHTML = '<p class="muted">Mi sto collegando…</p>'; return; }
+  const st = s.settings;
+  if (m.spec) {
+    box.innerHTML = `<h3>Fai l’arbitro</h3><p class="muted">Non giochi: vedrai la classifica, la vita di tutti e chi elimina chi.</p>
+      ${A.isHost ? '' : '<button class="btn" data-act="spec" data-val="0">Voglio giocare anch’io</button>'}`;
+    return;
+  }
+  let h = '<h3>Il tuo equipaggiamento</h3>';
+  if (st.mode === 'team') {
+    h += `<h4>Squadra</h4><div class="seg teams">${TEAM_NAMES.map((n, i) => `<button data-act="team" data-team="${i}" class="${m.team === i ? 'on' : ''}">${n}</button>`).join('')}</div>`;
+  }
+  if (st.det === 'marker') {
+    const taken = new Set(s.players.filter(p => p.id !== m.id).map(p => p.mk));
+    h += `<h4>Il tuo bersaglio</h4><div class="nums">${MARKER_COLORS.map((c, i) => `<button style="--c:${c}" data-act="mk" data-mk="${i}" class="${m.mk === i ? 'on' : ''}" ${taken.has(i) ? 'disabled' : ''} aria-label="Bersaglio ${i + 1}">${i + 1}</button>`).join('')}</div>
+      <p class="hint">Attacca sul petto e sulla schiena il foglio con il numero ${m.mk + 1}. <button class="btn sm" data-act="print">${icon('print')}Stampa i bersagli</button></p>`;
+  } else {
+    const col = m.col;
+    let warn = '';
+    if (col) {
+      if (chroma(col.lab) < 14) warn = 'Questo colore è poco acceso (bianco, nero o grigio): rischi colpi sbagliati. Meglio una maglia colorata.';
+      const close = s.players.filter(p => p.id !== m.id && p.col && colorDist(p.col.lab, col.lab) < 20);
+      if (close.length) warn = `Il tuo colore è troppo simile a quello di ${close.map(p => p.name).join(', ')}. Uno dei due dovrebbe cambiare maglia.`;
+    }
+    h += `<h4>La tua maglietta</h4><div class="colorline"><span class="swatch-big${col ? '' : ' empty'}" style="--c:${col ? esc(col.hex) : '#333'}"></span>
+      <button class="btn${col ? '' : ' primary'}" data-act="calib">${col ? 'Registra di nuovo' : 'Registra la maglietta'}</button></div>
+      ${warn ? `<p class="warnbox">${esc(warn)}</p>` : `<p class="hint">Ognuno deve avere un colore diverso e ben acceso.</p>`}`;
+  }
+  h += `<h4>Arma</h4><div class="picks">${Object.entries(WEAPONS).map(([k, w]) => `
+    <button class="pick${A.lo.w === k ? ' on' : ''}" data-act="weapon" data-w="${k}">
+      <b>${w.name}</b><span>${w.desc}</span>
+      <span class="stats-mini">Danno<i style="--w:${Math.round((w.dmg / 55) * 100)}%"></i>Velocità<i style="--w:${Math.round(Math.sqrt(125 / w.rate) * 100)}%"></i></span>
+    </button>`).join('')}</div>`;
+  h += `<h4>Gadget: scegline 2</h4><div class="gad-picks">${Object.entries(GADGETS).map(([k, g]) => `
+    <button class="gad-pick${A.lo.g.includes(k) ? ' on' : ''}" data-act="gadget" data-g="${k}">${icon(k)}<span><b>${g.name}</b><span>${g.desc}</span></span></button>`).join('')}</div>`;
+  h += `<h4>Prima di iniziare</h4><button class="btn" data-act="practice">${icon('zoom')}Prova la mira</button>`;
+  if (!A.isHost) h += ` <button class="btn" data-act="spec" data-val="1">Faccio l’arbitro</button>`;
+  box.innerHTML = h;
+}
+
+function seg(key, opts, cur, disabled = []) {
+  return `<div class="seg">${opts.map(([v, l]) => `<button data-set="${key}" data-val="${v}" class="${String(cur) === String(v) ? 'on' : ''}" ${disabled.includes(v) ? 'disabled' : ''}>${l}</button>`).join('')}</div>`;
+}
+
+function renderHostSettings() {
+  const st = A.S.settings;
+  const z = st.mode === 'zombie';
+  let h = '<h3>Impostazioni della partita</h3>';
+  h += `<h4>Modalità</h4>${seg('mode', Object.entries(MODES).map(([k, m]) => [k, m.name]), st.mode)}<p class="mode-desc">${MODES[st.mode].desc}</p>`;
+  h += `<h4>Come vi riconoscete</h4>${seg('det', [['marker', 'Bersagli stampati'], ['color', 'Magliette colorate']], st.det)}
+    <p class="mode-desc">${st.det === 'marker' ? 'Il più preciso: ognuno porta un foglio con il suo numero.' : 'Niente da stampare: ognuno indossa un colore diverso e lo registra. Funziona meglio con luce buona e colori accesi.'}</p>`;
+  if (!z) h += `<h4>Vite</h4>${seg('lives', [[1, '1'], [3, '3'], [5, '5'], [0, 'Infinite']], st.lives)}`;
+  h += `<h4>Durata</h4>${seg('time', [[180, '3 min'], [300, '5 min'], [600, '10 min'], [0, 'Senza limite']], st.time, z ? [0] : [])}`;
+  h += `<h4>Rientro dopo l’eliminazione</h4>${seg('resp', [[5, '5 s'], [8, '8 s'], [15, '15 s'], [30, '30 s']], st.resp)}`;
+  if (!z) h += `<h4>Punti per vincere</h4>${seg('target', [[0, 'Nessun limite'], [5, '5'], [10, '10'], [20, '20']], st.target)}`;
+  const tg = (key, label, sub, on) => `<label class="toggle-row"><span>${label}<small>${sub}</small></span><input type="checkbox" class="sw" data-tog="${key}" ${on ? 'checked' : ''}></label>`;
+  h += '<h4>Extra</h4>';
+  if (st.mode === 'team') h += tg('ff', 'Fuoco amico', 'Si possono colpire i compagni', st.ff);
+  h += tg('drops', 'Casse di rifornimento', 'Ogni tanto arriva un bonus: lo prende chi tocca per primo', st.drops);
+  h += tg('hostPlays', 'Gioco anch’io', 'Se lo spegni, questo telefono fa da arbitro e mostra la classifica', st.hostPlays);
+  if (z && st.time === 0) h += '<p class="warnbox">In modalità zombie serve un limite di tempo.</p>';
+  $('#host-settings').innerHTML = h;
+}
+
+function setSetting(key, val) {
+  const n = {};
+  n[key] = val;
+  if (key === 'mode' && val === 'zombie' && A.S.settings.time === 0) n.time = 300;
+  send({ t: 'settings', settings: n });
+}
+
+function saveLoadout() {
+  store.set('lo', A.lo);
+  send({ t: 'set', lo: A.lo });
+}
+
+async function mainButton() {
+  const s = A.S;
+  if (!s) return;
+  const m = me();
+  if (A.isHost) {
+    const ps = s.players.filter(p => !p.spec && p.on);
+    const notReady = ps.filter(p => p.id !== s.hostPid && !p.ready);
+    const noColor = s.settings.det === 'color' ? ps.filter(p => !p.col) : [];
+    if (noColor.length) {
+      const r = await modal('Magliette da registrare', `<p>${esc(noColor.map(p => p.name).join(', '))} non ha ancora registrato la maglietta: nessuno potrà colpirlo.</p>`, [{ label: 'Aspetto', value: 0 }, { label: 'Avvia lo stesso', primary: true, value: 1 }]);
+      if (!r) return;
+    } else if (notReady.length) {
+      const r = await modal('Non tutti sono pronti', `<p>${esc(notReady.map(p => p.name).join(', '))} non ha ancora detto di essere pronto.</p>`, [{ label: 'Aspetto', value: 0 }, { label: 'Avvia lo stesso', primary: true, value: 1 }]);
+      if (!r) return;
+    }
+    unlockAudio();
+    send({ t: 'start' });
+  } else if (m && !m.spec) {
+    unlockAudio();
+    send({ t: 'set', ready: !m.ready, lo: A.lo });
+    if (!m.ready) cam.start();
+  }
+}
+
+// ---------------------------------------------------------------- fotocamera e partita
+function curWeapon() {
+  if (A.camMode === 'game') return me()?.lo.w || 'impulso';
+  return A.lo.w;
+}
+function curGadgets() {
+  if (A.camMode === 'game') return me()?.lo.g || [];
+  return A.lo.g;
+}
+
+async function enterCamera(mode) {
+  A.camMode = mode;
+  show('game');
+  const g = $('#v-game');
+  g.className = 'view on mode-' + mode;
+  A.firing = false;
+  A.heat = 0;
+  A.overUntil = 0;
+  A.frozenUntil = 0;
+  A.localCd = {};
+  A.zoomOn = false;
+  A.boardOpen = false;
+  A.deadKey = '';
+  A.lastCount = null;
+  A.infected = false;
+  A._lv = A._ch = A._drop = A._sc = null;
+  $('#btn-zoom').classList.remove('on');
+  cam.setZoom(1);
+  $('#board').classList.remove('on');
+  $('#dead').classList.remove('on');
+  $('#countdown').classList.remove('on');
+  $('#calib').classList.toggle('on', mode === 'calib');
+  g.classList.toggle('calibrating', mode === 'calib');
+  $('#feed').innerHTML = '';
+  $('#chips').innerHTML = '';
+  $('#drop').classList.remove('on');
+  $('#btn-board').style.display = mode === 'game' ? '' : 'none';
+  g.classList.toggle('has-zoom', !!WEAPONS[curWeapon()].zoom && mode !== 'calib');
+  renderGads();
+  wake(true);
+  startLoop();
+  const spectator = mode === 'game' && !isActiveParticipant();
+  if (spectator) {
+    g.classList.add('spectate');
+    openBoard(true);
+    return;
+  }
+  const ok = await cam.start();
+  g.classList.toggle('no-cam', !ok);
+  if (!ok && mode !== 'solo') {
+    $('#dead').innerHTML = `<div class="box"><h2>Fotocamera</h2><p>${esc(cam.error || 'Fotocamera non disponibile.')}</p></div>`;
+    $('#dead').classList.add('on');
+  }
+  if (mode === 'game') vision.setMode(A.S.settings.det);
+  if (mode === 'practice') vision.setMode(A.S?.settings.det || 'marker');
+}
+
+function isActiveParticipant() {
+  const m = me();
+  return !!(m && m.inGame);
+}
+
+function exitCamera() {
+  A.camMode = null;
+  A.firing = false;
+  stopLoop();
+  cam.setZoom(1);
+  cam.stop();
+  if (drones) { drones.stop(); drones = null; }
+  wake(false);
+  $('#v-game').className = 'view';
+}
+
+function enterGame() {
+  A.shots = 0;
+  A.shotsRound = A.S.round;
+  enterCamera('game');
+}
+
+function finishGame(fromPlay) {
+  const wasGame = A.camMode === 'game';
+  if (wasGame && fromPlay !== false) {
+    $('#countdown').innerHTML = '<span style="font-size:18vmin">Fine!</span>';
+    $('#countdown').classList.add('on');
+    setTimeout(() => {
+      if (A.S?.phase !== 'end') return;
+      exitCamera();
+      show('end');
+      renderEnd(true);
+    }, 1600);
+  } else {
+    if (A.camMode) exitCamera();
+    show('end');
+    renderEnd(false);
+  }
+  heartbeat();
+}
+
+let rafId = 0;
+let lastT = 0;
+function startLoop() {
+  cancelAnimationFrame(rafId);
+  lastT = performance.now();
+  rafId = requestAnimationFrame(loop);
+}
+function stopLoop() {
+  cancelAnimationFrame(rafId);
+  rafId = 0;
+}
+
+function loop(t) {
+  if (!A.camMode) return;
+  rafId = requestAnimationFrame(loop);
+  const dt = Math.min(0.05, (t - lastT) / 1000);
+  lastT = t;
+  const W = canvas.clientWidth, H = canvas.clientHeight;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  const now = performance.now();
+  const w = WEAPONS[curWeapon()];
+
+  if (now - A.lastShot > 260) A.heat = Math.max(0, A.heat - 38 * dt);
+  if (A.overUntil && now > A.overUntil) { A.overUntil = 0; A.heat = 45; }
+
+  let aim = null;
+  if (A.camMode === 'solo') {
+    if (drones) drones.frame(dt, ctx, W, H);
+  } else if (A.camMode !== 'calib' && cam.ready && !$('#v-game').classList.contains('spectate')) {
+    aim = vision.step(w.tol);
+    drawDetections(aim, W, H);
+  }
+  if (A.firing && w.auto) fire();
+  drawBeam(now, W, H);
+  updateReticle(aim);
+  renderHud();
+}
+
+function drawDetections(aim) {
+  const g = cam.geom();
+  if (vision.mode === 'marker') {
+    for (const mk of vision.marks) {
+      const p = A.S?.players.find(pl => pl.mk === mk.mk && (A.camMode !== 'game' || pl.inGame));
+      const pts = mk.pts.map(q => cam.toScreen(q.x, q.y, g));
+      const col = p ? pColor(p) : '#ffffff';
+      const isAim = aim && aim.mk === mk.mk;
+      ctx.beginPath();
+      pts.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
+      ctx.closePath();
+      ctx.lineWidth = isAim ? 5 : 3;
+      ctx.strokeStyle = col;
+      ctx.stroke();
+      const top = pts.reduce((a, b) => (b.y < a.y ? b : a));
+      const cx = pts.reduce((n, q) => n + q.x, 0) / 4;
+      const label = p ? p.name : `N° ${mk.mk + 1}`;
+      ctx.font = '700 16px "Chakra Petch", system-ui, sans-serif';
+      const tw = ctx.measureText(label).width;
+      ctx.fillStyle = 'rgba(10,12,18,.7)';
+      ctx.fillRect(cx - tw / 2 - 8, top.y - 32, tw + 16, 24);
+      ctx.fillStyle = col;
+      ctx.textAlign = 'center';
+      ctx.fillText(label, cx, top.y - 14);
+      if (p && A.camMode === 'game' && p.inGame) {
+        const bw = Math.max(40, tw + 16);
+        ctx.fillStyle = 'rgba(255,255,255,.2)';
+        ctx.fillRect(cx - bw / 2, top.y - 6, bw, 4);
+        ctx.fillStyle = col;
+        ctx.fillRect(cx - bw / 2, top.y - 6, bw * Math.max(0, p.hp / p.max), 4);
+      }
+    }
+  } else {
+    for (const b of vision.persons) {
+      const a = cam.toScreen(b.x, b.y, g), c = cam.toScreen(b.x + b.w, b.y + b.h, g);
+      const isAim = aim && aim.box === b;
+      ctx.lineWidth = isAim ? 4 : 1.5;
+      ctx.strokeStyle = isAim ? pColor(P(aim.pid)) : 'rgba(255,255,255,.45)';
+      const L = Math.min(30, (c.x - a.x) / 4);
+      ctx.beginPath();
+      for (const [x, y, dx, dy] of [[a.x, a.y, 1, 1], [c.x, a.y, -1, 1], [a.x, c.y, 1, -1], [c.x, c.y, -1, -1]]) {
+        ctx.moveTo(x + dx * L, y);
+        ctx.lineTo(x, y);
+        ctx.lineTo(x, y + dy * L);
+      }
+      ctx.stroke();
+    }
+  }
+}
+
+function drawBeam(now, W, H) {
+  const k = (now - A.beamAt) / 140;
+  if (k < 0 || k > 1) return;
+  const fx = W / 2, fy = H - 70;
+  const grd = ctx.createLinearGradient(fx, fy, W / 2, H / 2);
+  grd.addColorStop(0, 'rgba(255,59,92,0)');
+  grd.addColorStop(1, `rgba(255,140,160,${1 - k})`);
+  ctx.strokeStyle = grd;
+  ctx.lineWidth = 6 * (1 - k) + 1;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(fx, fy);
+  ctx.lineTo(W / 2, H / 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(W / 2, H / 2, 14 + k * 26, 0, Math.PI * 2);
+  ctx.strokeStyle = `rgba(255,120,140,${(1 - k) * 0.8})`;
+  ctx.lineWidth = 3;
+  ctx.stroke();
+}
+
+function updateReticle(aim) {
+  const r = $('#reticle');
+  const t = aim && aim.pid ? P(aim.pid) : null;
+  let lock = false, friend = false, name = '';
+  if (A.camMode === 'solo' || A.camMode === 'calib') {
+    name = '';
+  } else if (t) {
+    if (A.camMode === 'game') {
+      const m = me();
+      if (canHurt(m, t)) lock = isActive(t); else friend = true;
+      name = t.name + (friend ? ' · alleato' : !isActive(t) ? ' · eliminato' : '');
+    } else { lock = true; name = t.name; }
+  } else if (aim && aim.mk != null) {
+    name = `Bersaglio n° ${aim.mk + 1}`;
+  }
+  r.classList.toggle('lock', lock);
+  r.classList.toggle('friend', friend);
+  const an = $('#aim-name');
+  if (an.textContent !== name) an.textContent = name;
+  an.style.color = t ? pColor(t) : '';
+}
+
+function hitAnim(cls) {
+  const r = $('#reticle');
+  r.classList.remove('hit', 'kill');
+  void r.offsetWidth;
+  r.classList.add(cls);
+}
+
+let popT = 0;
+function popMsg(text, color) {
+  const p = $('#pop');
+  p.textContent = text;
+  p.style.color = color || '#fff';
+  p.classList.remove('on');
+  void p.offsetWidth;
+  p.classList.add('on');
+  clearTimeout(popT);
+  popT = setTimeout(() => p.classList.remove('on'), 1150);
+}
+
+function addFeed(html, mine) {
+  const f = $('#feed');
+  const d = document.createElement('div');
+  d.innerHTML = html;
+  if (mine) d.className = 'me';
+  f.prepend(d);
+  while (f.children.length > 4) f.lastChild.remove();
+  setTimeout(() => d.remove(), 6000);
+}
+
+function hurt(dmg, by) {
+  const v = $('#vignette');
+  v.classList.add('on');
+  setTimeout(() => v.classList.remove('on'), 120);
+  sfx.hurt();
+  buzz(120);
+  popMsg(`-${dmg}${by ? ' da ' + by.name : ''}`, '#ff6b81');
+}
+
+function doFlash() {
+  const f = $('#flash');
+  f.classList.remove('on');
+  void f.offsetWidth;
+  f.classList.add('on');
+  sfx.flash();
+  buzz(300);
+  setTimeout(() => f.classList.remove('on'), 2700);
+}
+
+function canShoot() {
+  if (A.camMode === 'practice') return cam.ready;
+  if (A.camMode === 'solo') return !!(drones && drones.running);
+  if (A.camMode !== 'game') return false;
+  return A.S?.phase === 'play' && isActive(me());
+}
+
+function fire(tap) {
+  if (!canShoot()) return;
+  const now = performance.now();
+  const wk = curWeapon();
+  const w = WEAPONS[wk];
+  if (now - A.lastShot < w.rate) return;
+  if (A.overUntil) {
+    if (now - A.lastEmpty > 350) { A.lastEmpty = now; sfx.empty(); }
+    return;
+  }
+  A.lastShot = now;
+  A.shots++;
+  if (!(A.frozenUntil > Date.now())) {
+    A.heat += w.heat;
+    if (A.heat >= 100) {
+      A.heat = 100;
+      A.overUntil = now + 2200;
+      sfx.overheat();
+      buzz([30, 40, 30]);
+      popMsg('Surriscaldata!', '#ffc940');
+    }
+  }
+  A.beamAt = now;
+  sfx.shot(wk);
+  buzz(12);
+
+  if (A.camMode === 'solo') {
+    if (drones.fire(w.tol, tap)) { hitAnim('hit'); sfx.hitConfirm(); }
+    return;
+  }
+  const aim = vision.aim;
+  const t = aim && aim.pid ? P(aim.pid) : null;
+  if (!t) return;
+  if (A.camMode === 'practice') {
+    hitAnim('hit');
+    sfx.hitConfirm();
+    popMsg(`Colpito: ${t.name}`, pColor(t));
+    return;
+  }
+  if (!isActive(t)) return;
+  if (!canHurt(me(), t)) { popMsg('È un alleato!', '#33e1c1'); return; }
+  send({ t: 'hit', target: t.id, w: wk, r: aim.r });
+  hitAnim('hit');
+}
+
+function renderGads() {
+  const gs = curGadgets();
+  const show = A.camMode === 'game' || A.camMode === 'solo';
+  $('#gads').innerHTML = show ? gs.map((g, i) => `<button class="gad" data-gad="${i}" aria-label="${GADGETS[g].name}"><div class="cd"></div>${icon(g)}<span class="t"></span></button>`).join('') : '';
+}
+
+function useGadget(i) {
+  const gk = curGadgets()[i];
+  if (!gk) return;
+  const now = Date.now();
+  if ((A.localCd[gk] || 0) > now) return;
+  if (A.camMode === 'game' && !(A.S?.phase === 'play' && isActive(me()))) return;
+  if (A.camMode === 'solo' && !(drones && drones.running)) return;
+  A.localCd[gk] = now + GADGETS[gk].cd * 1000;
+  if (gk === 'gelo') { A.frozenUntil = now + 6000; A.heat = 0; A.overUntil = 0; }
+  sfx.gadget();
+  buzz(40);
+  if (A.camMode === 'solo') { drones.gadget(gk); popMsg(GADGETS[gk].name, '#33e1c1'); return; }
+  send({ t: 'gad', g: gk });
+  if (gk !== 'scudo') popMsg(GADGETS[gk].name, '#33e1c1');
+}
+
+function renderHud() {
+  const s = A.S;
+  const g = $('#v-game');
+  const now = Date.now();
+  const hn = hostNow();
+  const wk = curWeapon();
+
+  // calore
+  const heat = $('#heat');
+  heat.firstElementChild.style.width = A.heat + '%';
+  heat.classList.toggle('hot', !!A.overUntil);
+  heat.classList.toggle('frozen', A.frozenUntil > now);
+  $('#fire').classList.toggle('cold', !!A.overUntil || !canShoot());
+
+  // gadget
+  const gs = curGadgets();
+  $$('#gads .gad').forEach((b, i) => {
+    const gk = gs[i];
+    const left = Math.max(0, (A.localCd[gk] || 0) - now);
+    const cd = GADGETS[gk].cd * 1000;
+    b.classList.toggle('wait', left > 0);
+    b.querySelector('.cd').style.transform = `scaleY(${left / cd})`;
+    const txt = left > 0 ? String(Math.ceil(left / 1000)) : '';
+    const t = b.querySelector('.t');
+    if (t.textContent !== txt) t.textContent = txt;
+  });
+
+  if (A.camMode === 'solo') return;
+  if (A.camMode !== 'game' || !s) {
+    $('#timer').textContent = '';
+    $('#score').textContent = A.camMode === 'practice' ? 'Prova' : '';
+    $('#hp-fill').style.width = '100%';
+    $('#hp-num').textContent = '100';
+    $('#lives').innerHTML = '';
+    return;
+  }
+  const m = me();
+  const st = s.settings;
+
+  // tempo
+  let tt = '';
+  if (s.phase === 'countdown') tt = st.time ? fmtTime(st.time * 1000) : '';
+  else if (s.endsAt) tt = fmtTime(s.endsAt - hn);
+  const tm = $('#timer');
+  if (tm.textContent !== tt) tm.textContent = tt;
+  tm.classList.toggle('hurry', !!s.endsAt && s.endsAt - hn < 30000);
+
+  // conto alla rovescia
+  const cd = $('#countdown');
+  if (s.phase === 'countdown') {
+    const n = Math.ceil((s.startAt - hn) / 1000);
+    if (n !== A.lastCount) {
+      A.lastCount = n;
+      if (n > 0 && n <= 5) {
+        cd.innerHTML = `<span>${n}</span>`;
+        cd.classList.add('on');
+        sfx.beep(false);
+      }
+    }
+  } else if (A.lastCount !== null && s.phase === 'play') {
+    A.lastCount = null;
+    cd.innerHTML = '<span style="font-size:20vmin">Via!</span>';
+    setTimeout(() => { if (A.S?.phase === 'play') cd.classList.remove('on'); }, 700);
+  }
+
+  // punteggio
+  const ps = s.players.filter(p => p.inGame);
+  let sc = '';
+  if (st.mode === 'team') {
+    const k = [0, 1].map(t => ps.filter(p => p.team === t).reduce((n, p) => n + p.kills, 0));
+    sc = `<span style="color:${TEAM_COLORS[0]}">${k[0]}</span> – <span style="color:${TEAM_COLORS[1]}">${k[1]}</span>`;
+  } else if (st.mode === 'zombie') {
+    sc = `Umani ${ps.filter(p => !p.zombie).length}`;
+  } else if (m && m.inGame) sc = pts(m.kills);
+  if (A._sc !== sc) { A._sc = sc; $('#score').innerHTML = sc; }
+
+  if (!m || !m.inGame) return;
+
+  // vita
+  const hpf = $('#hp-fill');
+  hpf.style.width = Math.max(0, (m.hp / m.max) * 100) + '%';
+  hpf.classList.toggle('low', m.hp / m.max <= 0.3);
+  hpf.classList.toggle('shield', m.shieldUntil > hn);
+  const hpn = String(Math.max(0, m.hp));
+  if ($('#hp-num').textContent !== hpn) $('#hp-num').textContent = hpn;
+  const lv = st.mode === 'zombie' ? (m.zombie ? '<span class="inf">zombie</span>' : '') : st.lives === 0 ? '<span class="inf">∞</span>' : Array.from({ length: Math.min(m.lives, 10) }, () => icon('vita')).join('');
+  if (A._lv !== lv) { A._lv = lv; $('#lives').innerHTML = lv; }
+
+  // stati
+  const chips = [];
+  if (st.mode === 'team') chips.push(`<span class="chip team${m.team}">${TEAM_NAMES[m.team]}</span>`);
+  if (st.mode === 'zombie') chips.push(m.zombie ? `<span class="chip zombie">${icon('teschio')}Zombie</span>` : '<span class="chip">Umano</span>');
+  if (m.shieldUntil > hn) chips.push(`<span class="chip scudo">${icon('scudo')}${Math.ceil((m.shieldUntil - hn) / 1000)}</span>`);
+  if (m.odUntil > hn) chips.push(`<span class="chip potenza">${icon('potenza')}×2 ${Math.ceil((m.odUntil - hn) / 1000)}</span>`);
+  if (A.frozenUntil > now) chips.push(`<span class="chip gelo">${icon('gelo')}${Math.ceil((A.frozenUntil - now) / 1000)}</span>`);
+  if (!A.isHost && Date.now() - A.lastStateAt > 8000) chips.push('<span class="chip" style="color:#ff6b81">L’host non risponde</span>');
+  const ch = chips.join('');
+  if (A._ch !== ch) { A._ch = ch; $('#chips').innerHTML = ch; }
+  g.classList.toggle('zombie', st.mode === 'zombie' && m.zombie && !m.dead);
+
+  // cassa
+  const drop = $('#drop');
+  const showDrop = s.phase === 'play' && s.drop && isActive(m) && s.drop.until > hn;
+  if (showDrop) {
+    const key = s.drop.id + Math.ceil((s.drop.until - hn) / 1000);
+    if (A._drop !== key) {
+      A._drop = key;
+      drop.innerHTML = `<button data-act="claim">${icon('cassa')}<span>Cassa: ${esc(DROPS[s.drop.kind])}<small>Toccala per prima! ${Math.ceil((s.drop.until - hn) / 1000)} s</small></span></button>`;
+    }
+    drop.classList.add('on');
+  } else if (drop.classList.contains('on')) { drop.classList.remove('on'); A._drop = ''; }
+
+  // eliminato
+  const dead = $('#dead');
+  const isDead = s.phase === 'play' && (m.dead || m.out);
+  g.classList.toggle('dead', isDead);
+  if (isDead) {
+    const killer = P(m.killer);
+    let key, html;
+    if (m.out) {
+      key = 'out';
+      html = `<div class="box"><h2>Sei fuori!</h2><p>${killer ? `Ti ha eliminato <b style="color:${pColor(killer)}">${esc(killer.name)}</b>. ` : ''}Hai finito le vite: guarda come va a finire.</p><button class="btn" data-act="board">${icon('board')}Classifica</button></div>`;
+    } else {
+      const n = Math.max(0, Math.ceil((m.respAt - hn) / 1000));
+      key = 'd' + n + m.killer;
+      html = `<div class="box"><h2>${A.infected ? 'Sei diventato zombie!' : 'Eliminato!'}</h2>
+        <p>${killer ? `Da <b style="color:${pColor(killer)}">${esc(killer.name)}</b>` : ''}</p><div class="n">${n}</div><p>Torna alla tua base e aspetta.</p></div>`;
+    }
+    if (A.deadKey !== key) { A.deadKey = key; dead.innerHTML = html; }
+    dead.classList.add('on');
+  } else if (A.deadKey) {
+    A.deadKey = '';
+    dead.classList.remove('on');
+  }
+}
+
+function openBoard(on) {
+  A.boardOpen = on;
+  $('#board').classList.toggle('on', on);
+  if (on) renderBoard();
+}
+
+function renderBoard() {
+  const s = A.S;
+  if (!s) return;
+  const st = s.settings;
+  const ps = rank(s.players.filter(p => p.inGame));
+  const spectator = $('#v-game').classList.contains('spectate');
+  const hn = hostNow();
+  let h = `<div class="board-inner"><div class="board-head"><h2>Classifica</h2><span class="bt">${s.endsAt ? fmtTime(s.endsAt - hn) : ''}</span>
+    ${spectator ? `<button class="icon-btn glass" data-act="exit" aria-label="Esci">${icon('x')}</button>` : `<button class="icon-btn glass" data-act="board-close" aria-label="Chiudi">${icon('x')}</button>`}</div>`;
+  if (s.phase === 'countdown') h += `<p class="muted">La partita inizia tra ${Math.max(0, Math.ceil((s.startAt - hn) / 1000))} secondi…</p>`;
+  if (st.mode === 'team') {
+    const k = [0, 1].map(t => ps.filter(p => p.team === t).reduce((n, p) => n + p.kills, 0));
+    h += `<div class="team-tot"><div class="t0">${TEAM_NAMES[0]}<b>${k[0]}</b></div><div class="t1">${TEAM_NAMES[1]}<b>${k[1]}</b></div></div>`;
+  } else if (st.mode === 'zombie') {
+    h += `<div class="team-tot"><div class="h">Umani<b>${ps.filter(p => !p.zombie).length}</b></div><div class="z">Zombie<b>${ps.filter(p => p.zombie).length}</b></div></div>`;
+  }
+  h += '<div class="brow hd"><span>#</span><span>Giocatore</span><span style="text-align:center">Punti</span><span style="text-align:center">Morti</span><span>Vita</span></div>';
+  h += ps.map((p, i) => {
+    const status = p.out ? '<span class="muted">fuori</span>' : p.dead ? `<span class="muted">rientra ${Math.max(0, Math.ceil((p.respAt - hn) / 1000))}s</span>` : `<div class="minihp"><i style="width:${Math.max(0, (p.hp / p.max) * 100)}%;background:${pColor(p)}"></i></div>`;
+    return `<div class="brow${p.dead || p.out ? ' dead' : ''}${p.id === A.pid ? ' me' : ''}"><span class="pos">${i + 1}</span><span class="nm"><i style="--c:${pColor(p)}"></i>${esc(p.name)}${p.on ? '' : ' <span class="muted">(offline)</span>'}</span><span class="k">${p.kills}</span><span class="k">${p.deaths}</span><span>${status}</span></div>`;
+  }).join('');
+  if (A.isHost && (s.phase === 'play' || s.phase === 'countdown')) h += `<p style="margin-top:16px"><button class="btn" data-act="stop-game">Termina la partita adesso</button></p>`;
+  h += '</div>';
+  $('#board').innerHTML = h;
+}
+setInterval(() => { if (A.boardOpen && A.camMode === 'game') renderBoard(); }, 500);
+
+// ---------------------------------------------------------------- risultati
+function winnerText(s) {
+  const w = s.winner || { type: 'draw' };
+  if (w.type === 'player') { const p = P(w.id); return { t: `Vince ${p ? p.name : '?'}!`, c: pColor(p) }; }
+  if (w.type === 'team') return { t: `Vincono i ${TEAM_NAMES[w.team]}!`, c: TEAM_COLORS[w.team] };
+  if (w.type === 'humans') return { t: 'Gli umani resistono!', c: '#ffffff' };
+  if (w.type === 'zombies') return { t: 'Vincono gli zombie!', c: ZOMBIE_COLOR };
+  return { t: 'Pareggio!', c: '#ffffff' };
+}
+
+function iWon(s) {
+  const m = me();
+  const w = s.winner;
+  if (!m || !m.inGame || !w) return null;
+  if (w.type === 'player') return w.id === m.id;
+  if (w.type === 'team') return m.team === w.team;
+  if (w.type === 'humans') return !m.zombie;
+  if (w.type === 'zombies') return m.zombie;
+  return null;
+}
+
+function renderEnd(fresh) {
+  const s = A.S;
+  if (!s) return;
+  const ps = rank(s.players.filter(p => p.inGame));
+  const wt = winnerText(s);
+  const won = iWon(s);
+  if (fresh) { if (won) sfx.win(); else if (won === false) sfx.lose(); }
+  const m = me();
+  const myPos = m ? ps.findIndex(p => p.id === m.id) + 1 : 0;
+  $('#end-head').innerHTML = `<p class="sub">${esc(MODES[s.settings.mode].name)} · partita finita</p><h1 style="color:${wt.c}">${esc(wt.t)}</h1>
+    ${m && m.inGame ? `<p class="me-res">${won ? 'Hai vinto!' : won === false ? 'Sarà per la prossima!' : ''} ${s.settings.mode === 'ffa' && myPos ? `Posizione: ${myPos}°` : ''}</p>` : ''}`;
+  const top = [ps[1], ps[0], ps[2]];
+  $('#podium').innerHTML = s.settings.mode === 'team'
+    ? [0, 1].map(t => { const k = ps.filter(p => p.team === t).reduce((n, p) => n + p.kills, 0); return `<div class="pod"><span class="who" style="color:${TEAM_COLORS[t]}">${TEAM_NAMES[t]}</span><div class="blk" style="height:${s.winner?.team === t ? 130 : 90}px;background:${TEAM_COLORS[t]}">${k}</div><span class="k">eliminazioni</span></div>`; }).join('')
+    : top.map((p, i) => p ? `<div class="pod p${[2, 1, 3][i]}"><span class="who">${esc(p.name)}</span><div class="blk">${[2, 1, 3][i]}</div><span class="k">${pts(p.kills)}</span></div>` : '<div></div>').join('');
+  $('#podium').style.gridTemplateColumns = s.settings.mode === 'team' ? 'repeat(2,minmax(0,1fr))' : '';
+  $('#stats').innerHTML = `<thead><tr><th>Giocatore</th><th>Punti</th><th>Morti</th><th>Precisione</th><th>Danni</th></tr></thead><tbody>${ps.map(p => `
+    <tr class="${p.id === A.pid ? 'me' : ''}"><td><span style="color:${pColor(p)}">■</span> ${esc(p.name)}</td><td>${p.kills}</td><td>${p.deaths}</td><td>${p.shots ? Math.round((p.hits / Math.max(p.shots, p.hits)) * 100) + '%' : '–'}</td><td>${p.dmg}</td></tr>`).join('')}</tbody>`;
+  const aw = [];
+  const acc = ps.filter(p => p.shots >= 5).sort((a, b) => b.hits / b.shots - a.hits / a.shots)[0];
+  if (acc && acc.hits) aw.push(['Mira d’acciaio', acc.name, `${Math.round((acc.hits / Math.max(acc.shots, acc.hits)) * 100)}% dei colpi a segno`]);
+  const dm = [...ps].sort((a, b) => b.dmg - a.dmg)[0];
+  if (dm && dm.dmg) aw.push(['Distruttore', dm.name, `${dm.dmg} danni inflitti`]);
+  if (ps.length >= 2) { const sv = [...ps].sort((a, b) => a.deaths - b.deaths || b.kills - a.kills)[0]; aw.push(['Inafferrabile', sv.name, sv.deaths === 0 ? 'mai eliminato' : `eliminato solo ${sv.deaths} ${sv.deaths === 1 ? 'volta' : 'volte'}`]); }
+  const tr = [...ps].sort((a, b) => b.shots - a.shots)[0];
+  if (tr && tr.shots >= 10) aw.push(['Grilletto facile', tr.name, `${tr.shots} colpi sparati`]);
+  $('#awards').innerHTML = aw.map(([t, n, d]) => `<div class="award"><b>${esc(t)}</b><span>${esc(n)}</span><small>${esc(d)}</small></div>`).join('');
+  $('#end-btns').innerHTML = A.isHost
+    ? '<button class="btn primary big" data-act="rematch">Rivincita: torna alla sala</button><button class="btn big" data-act="leave">Chiudi la stanza</button>'
+    : '<p class="muted" style="text-align:center">Quando l’host sceglie la rivincita, tornerai nella sala d’attesa.</p><button class="btn big" data-act="leave">Esci dalla stanza</button>';
+}
+
+// ---------------------------------------------------------------- allenamento con i droni
+async function startSolo() {
+  unlockAudio();
+  const d = new Drones({
+    cam,
+    onHud: h => {
+      $('#hp-fill').style.width = h.hp + '%';
+      $('#hp-fill').classList.toggle('low', h.hp <= 30);
+      $('#hp-fill').classList.toggle('shield', drones && drones.shieldUntil > performance.now());
+      $('#hp-num').textContent = String(h.hp);
+      const sc = `${h.score}`;
+      if ($('#score').textContent !== sc) $('#score').textContent = sc;
+      const tt = `Ondata ${h.wave}`;
+      if ($('#timer').textContent !== tt) $('#timer').textContent = tt;
+      if (A._lv !== '') { A._lv = ''; $('#lives').innerHTML = ''; }
+      const hint = h.gyro ? '' : '<span class="chip">Tocca i droni per colpirli</span>';
+      if (A._ch !== hint) { A._ch = hint; $('#chips').innerHTML = hint; }
+    },
+    onHurt: () => {
+      const v = $('#vignette');
+      v.classList.add('on');
+      setTimeout(() => v.classList.remove('on'), 120);
+    },
+    onEnd: async res => {
+      const best = Math.max(store.get('best', 0), res.score);
+      const isRec = res.score >= best && res.score > 0;
+      store.set('best', best);
+      sfx.lose();
+      const r = await modal(isRec ? 'Nuovo record!' : 'Ti hanno abbattuto',
+        `<p>Sei arrivato all’ondata <b>${res.wave}</b> e hai distrutto <b>${res.kills}</b> droni.</p><p style="font:700 34px var(--disp)">${res.score} punti</p><p class="muted">Record: ${best}</p>`,
+        [{ label: 'Menu', value: 0 }, { label: 'Riprova', primary: true, value: 1 }]);
+      exitCamera();
+      if (r) startSolo(); else show('home');
+    },
+  });
+  await d.askPermission();
+  drones = d;
+  A._ch = null;
+  await enterCamera('solo');
+  await d.start();
+}
+
+// ---------------------------------------------------------------- calibrazione colore
+async function doCalib() {
+  if (!cam.ready) { toast('La fotocamera non è attiva'); return; }
+  $('#calib-text').textContent = 'Fermo un attimo…';
+  const res = await vision.calibrate();
+  send({ t: 'set', col: res });
+  sfx.hitConfirm();
+  exitCamera();
+  show('lobby');
+  renderLobby();
+  toast('Colore registrato');
+  $('#calib-text').textContent = 'Inquadra la tua maglietta da vicino, riempiendo il cerchio. Va bene anche se un cugino ti inquadra.';
+}
+
+// ---------------------------------------------------------------- stampa bersagli
+// Bersaglio senza bordo bianco extra: il riquadro nero riempie il foglio (si vede da più lontano)
+function markerSVG(id) {
+  const code = AR.DICTIONARIES[FOTONE_DICT].codeList[id].toString(2).padStart(16, '0');
+  let cells = '';
+  for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) if (code[y * 4 + x] === '1') cells += `<rect x="${x + 1}" y="${y + 1}" width="1" height="1"/>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-0.25 -0.25 6.5 6.5" shape-rendering="crispEdges"><rect x="-0.25" y="-0.25" width="6.5" height="6.5" fill="#fff"/><rect width="6" height="6" fill="#000"/><g fill="#fff">${cells}</g></svg>`;
+}
+
+function renderPrint() {
+  let list;
+  const s = A.S;
+  if (s && s.settings.det === 'marker' && s.players.some(p => !p.spec)) {
+    list = s.players.filter(p => !p.spec).sort((a, b) => a.mk - b.mk).map(p => ({ mk: p.mk, name: p.name }));
+  } else {
+    list = Array.from({ length: 8 }, (_, i) => ({ mk: i, name: '' }));
+  }
+  const two = $('#print-two').checked;
+  const half = A.printSize === 2;
+  const sheets = [];
+  for (const it of list) {
+    for (let c = 0; c < (two ? 2 : 1); c++) {
+      sheets.push(`<div class="sheet${half ? ' half' : ''}" style="--c:${MARKER_COLORS[it.mk]}">
+        <div class="top"><span class="num">${it.mk + 1}</span><span class="who">${esc(it.name || 'Giocatore ' + (it.mk + 1))}</span><span>${two ? (c ? 'schiena' : 'petto') : ''}</span></div>
+        <div class="mk">${markerSVG(it.mk)}</div>
+        <div class="foot">Fotone · tieni il foglio piatto e il riquadro nero ben visibile</div></div>`);
+    }
+  }
+  $('#sheets').innerHTML = sheets.join('');
+}
+
+function openPrint() {
+  A.printFrom = A.view;
+  show('print');
+  renderPrint();
+}
+
+// ---------------------------------------------------------------- schermo sempre acceso
+async function wake(on) {
+  try {
+    if (on && 'wakeLock' in navigator && !A.wl) {
+      A.wl = await navigator.wakeLock.request('screen');
+      A.wl.addEventListener('release', () => { A.wl = null; });
+    } else if (!on && A.wl) {
+      await A.wl.release();
+      A.wl = null;
+    }
+  } catch (e) {}
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && A.camMode) wake(true);
+});
+
+// ---------------------------------------------------------------- eventi
+document.addEventListener('pointerdown', () => unlockAudio(), { capture: true, passive: true });
+
+document.addEventListener('click', async e => {
+  const t = e.target.closest('[data-act],[data-set],[data-gad]');
+  if (!t) return;
+  if (t.dataset.set) {
+    let v = t.dataset.val;
+    if (/^\d+$/.test(v)) v = Number(v);
+    setSetting(t.dataset.set, v);
+    return;
+  }
+  if (t.dataset.gad) return;
+  const act = t.dataset.act;
+  switch (act) {
+    case 'home': show('home'); break;
+    case 'help': show('help'); break;
+    case 'go-join':
+      if (!askName('#in-name')) return;
+      $('#in-name2').value = A.name;
+      show('join');
+      setTimeout(() => $('#in-code').focus(), 50);
+      break;
+    case 'create':
+      if (!askName('#in-name')) return;
+      unlockAudio();
+      if (await enterRoom(roomCode(), true)) show('lobby');
+      break;
+    case 'join': {
+      if (!askName('#in-name2')) return;
+      const code = $('#in-code').value.trim().toUpperCase();
+      if (!/^[A-Z]{4}$/.test(code)) { toast('Il codice è di 4 lettere'); return; }
+      unlockAudio();
+      await enterRoom(code, false, { spec: $('#in-spec').checked });
+      break;
+    }
+    case 'solo': startSolo(); break;
+    case 'print': openPrint(); break;
+    case 'print-back': show(A.printFrom === 'lobby' && A.S ? 'lobby' : 'home'); if (A.S?.phase === 'lobby') renderLobby(); break;
+    case 'do-print': window.print(); break;
+    case 'share': {
+      const url = joinUrl(A.room);
+      if (navigator.share) {
+        try { await navigator.share({ title: 'Fotone', text: `Vieni a giocare a laser tag! Codice stanza: ${A.room}`, url }); } catch (err) {}
+      } else {
+        try { await navigator.clipboard.writeText(url); toast('Link copiato'); } catch (err) { toast(url, 5000); }
+      }
+      break;
+    }
+    case 'copy':
+      try { await navigator.clipboard.writeText(joinUrl(A.room)); toast('Link copiato'); } catch (err) { toast(joinUrl(A.room), 5000); }
+      break;
+    case 'leave': {
+      const r = await modal(A.isHost ? 'Chiudere la stanza?' : 'Uscire dalla stanza?', A.isHost ? '<p>Tutti gli altri verranno scollegati.</p>' : '<p>Potrai rientrare con lo stesso codice.</p>', [{ label: 'Annulla', value: 0 }, { label: A.isHost ? 'Chiudi' : 'Esci', primary: true, value: 1 }]);
+      if (r) await leaveRoom();
+      break;
+    }
+    case 'main': mainButton(); break;
+    case 'kick': send({ t: 'kick', who: t.dataset.who }); break;
+    case 'team': send({ t: 'set', team: Number(t.dataset.team) }); break;
+    case 'mk': send({ t: 'set', mk: Number(t.dataset.mk) }); break;
+    case 'spec': send({ t: 'set', spec: t.dataset.val === '1', ready: false }); break;
+    case 'weapon': A.lo.w = t.dataset.w; saveLoadout(); renderMySetup(); break;
+    case 'gadget': {
+      const g = t.dataset.g;
+      if (A.lo.g.includes(g)) A.lo.g = A.lo.g.filter(x => x !== g);
+      else { A.lo.g.push(g); if (A.lo.g.length > 2) A.lo.g.shift(); }
+      saveLoadout();
+      renderMySetup();
+      break;
+    }
+    case 'practice': enterCamera('practice'); break;
+    case 'calib': enterCamera('calib'); break;
+    case 'calib-go': doCalib(); break;
+    case 'calib-cancel': exitCamera(); show('lobby'); renderLobby(); break;
+    case 'claim': if (A.S?.drop) send({ t: 'claim', id: A.S.drop.id }); break;
+    case 'board': openBoard(true); break;
+    case 'board-close': openBoard(false); break;
+    case 'stop-game': {
+      const r = await modal('Terminare la partita?', '<p>Vince chi è in testa in questo momento.</p>', [{ label: 'Annulla', value: 0 }, { label: 'Termina', primary: true, value: 1 }]);
+      if (r) send({ t: 'stopGame' });
+      break;
+    }
+    case 'exit': exitGameButton(); break;
+    case 'rematch': send({ t: 'lobby' }); break;
+  }
+});
+
+async function exitGameButton() {
+  if (A.camMode === 'practice' || A.camMode === 'calib') { exitCamera(); show('lobby'); renderLobby(); return; }
+  if (A.camMode === 'solo') { exitCamera(); show('home'); return; }
+  if (A.isHost) {
+    const r = await modal('Terminare la partita?', '<p>Sei l’host: se esci, la partita finisce per tutti. Vince chi è in testa adesso.</p>', [{ label: 'Annulla', value: 0 }, { label: 'Termina', primary: true, value: 1 }]);
+    if (r) send({ t: 'stopGame' });
+  } else {
+    const r = await modal('Uscire dalla partita?', '<p>Gli altri continueranno a giocare senza di te.</p>', [{ label: 'Resto', value: 0 }, { label: 'Esco', primary: true, value: 1 }]);
+    if (r) await leaveRoom();
+  }
+}
+
+$('#btn-exit').addEventListener('click', exitGameButton);
+$('#btn-board').addEventListener('click', () => openBoard(!A.boardOpen));
+$('#btn-zoom').addEventListener('click', () => {
+  const w = WEAPONS[curWeapon()];
+  A.zoomOn = !A.zoomOn;
+  cam.setZoom(A.zoomOn ? w.zoom || 2 : 1);
+  $('#btn-zoom').classList.toggle('on', A.zoomOn);
+});
+
+$('#gads').addEventListener('pointerdown', e => {
+  const b = e.target.closest('[data-gad]');
+  if (b) { e.preventDefault(); useGadget(Number(b.dataset.gad)); }
+});
+
+const fireBtn = $('#fire');
+fireBtn.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  fireBtn.setPointerCapture?.(e.pointerId);
+  A.firing = true;
+  fireBtn.classList.add('down');
+  fire();
+});
+const stopFire = () => { A.firing = false; fireBtn.classList.remove('down'); };
+['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev => fireBtn.addEventListener(ev, stopFire));
+
+// toccare lo schermo spara (senza giroscopio, nell'allenamento colpisce il punto toccato)
+canvas.addEventListener('pointerdown', e => {
+  if (A.camMode === 'solo' && drones && !drones.gyro) {
+    const r = canvas.getBoundingClientRect();
+    fire({ x: e.clientX - r.left, y: e.clientY - r.top });
+  } else if (A.camMode === 'game' || A.camMode === 'practice' || A.camMode === 'solo') {
+    fire();
+  }
+});
+
+$('#print-size').addEventListener('click', e => {
+  const b = e.target.closest('[data-size]');
+  if (!b) return;
+  A.printSize = Number(b.dataset.size);
+  $$('#print-size button').forEach(x => x.classList.toggle('on', x === b));
+  renderPrint();
+});
+$('#print-two').addEventListener('change', renderPrint);
+
+$('#host-settings').addEventListener('change', e => {
+  const t = e.target.closest('[data-tog]');
+  if (t) setSetting(t.dataset.tog, t.checked);
+});
+
+$('#in-code').addEventListener('input', e => {
+  e.target.value = e.target.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
+});
+$('#in-code').addEventListener('keydown', e => { if (e.key === 'Enter') $('[data-act="join"]').click(); });
+['#in-name', '#in-name2'].forEach(s => $(s).addEventListener('change', e => {
+  const v = e.target.value.trim().slice(0, 16);
+  if (v) { A.name = v; store.set('name', v); }
+}));
+
+window.addEventListener('beforeunload', () => {
+  if (A.net && !A.isHost) send({ t: 'leave' });
+});
+
+// ---------------------------------------------------------------- avvio
+(async function init() {
+  $('#in-name').value = A.name;
+  $('#in-name2').value = A.name;
+  const code = (new URLSearchParams(location.search).get('r') || '').toUpperCase();
+  if (/^[A-Z]{4}$/.test(code)) {
+    const saved = loadSavedHost();
+    if (saved && saved.room === code && saved.pid === A.pid) {
+      if (await enterRoom(code, true, { saved: saved.state })) {
+        if (A.S?.phase === 'lobby') show('lobby');
+      }
+      return;
+    }
+    $('#in-code').value = code;
+    show('join');
+    if (A.name) await enterRoom(code, false);
+    return;
+  }
+  show('home');
+})();

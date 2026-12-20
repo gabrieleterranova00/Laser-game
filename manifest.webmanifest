@@ -1,0 +1,17 @@
+{
+  "name": "Fotone · laser tag tra cugini",
+  "short_name": "Fotone",
+  "description": "Laser tag in realtà aumentata: il telefono è la pistola, la casa è l'arena.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "portrait",
+  "background_color": "#101319",
+  "theme_color": "#101319",
+  "lang": "it",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" },
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

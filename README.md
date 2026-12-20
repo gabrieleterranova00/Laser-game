@@ -1,0 +1,34 @@
+# Fotone · laser tag tra cugini
+
+Laser tag in realtà aumentata che gira nel browser del telefono: la fotocamera è il mirino, il telefono è la pistola, la casa (o il giardino) è l’arena. Da 2 a 8 giocatori, su iPhone e Android, senza app, senza account, senza pubblicità.
+
+## Metterlo online
+
+La fotocamera funziona solo da un indirizzo `https://`, quindi la cartella va pubblicata su un hosting statico. Il più semplice è GitHub Pages:
+
+1. Crea un repository su GitHub e carica tutti i file di questa cartella.
+2. Vai in **Settings → Pages**, scegli **Deploy from a branch**, ramo `main`, cartella `/ (root)`.
+3. Dopo un minuto il gioco è su `https://<tuo-utente>.github.io/<nome-repo>/`.
+
+Sul telefono puoi poi fare “Aggiungi a Home” per aprirlo come un’app.
+
+## Come si gioca
+
+1. Uno crea la partita, gli altri entrano con il codice di 4 lettere o il QR.
+2. Scegliete come riconoscervi:
+   - **Bersagli stampati** (consigliato): ognuno attacca il foglio col suo numero su petto e schiena. Si stampano da “Stampa i bersagli”.
+   - **Magliette colorate**: niente da stampare, ognuno indossa un colore diverso e lo registra nella sala d’attesa.
+3. Ognuno sceglie un’arma (Impulso, Raffica, Cecchino, Pompa) e due gadget (Scudo, Medikit, Sovraccarico, Accecante, Gelo).
+4. Modalità: Tutti contro tutti, A squadre, Zombie. In più l’allenamento da soli contro i droni.
+
+Tutte le regole sono nella schermata “Come si gioca”.
+
+## Come funziona dentro
+
+- `js/host.js`: l’arbitro. Gira sul telefono di chi crea la stanza, controlla i colpi e manda lo stato a tutti.
+- `js/net.js`: i telefoni si parlano tramite broker MQTT pubblici gratuiti (HiveMQ, EMQX, Mosquitto). Si collega a tutti insieme, così se uno non risponde si usano gli altri. Per provare in locale: `?broker=ws://localhost:8883`.
+- `js/detect.js` e `js/aruco-worker.js`: riconoscimento dei bersagli stampati (libreria js-aruco2, codici AprilTag 16h5) e dei colori. In modalità magliette, il modello MediaPipe (scaricato da jsDelivr) controlla che nel mirino ci sia davvero una persona.
+- `js/drones.js`: allenamento con i droni; usa il giroscopio per tenerli fermi nella stanza.
+- Nessun dato viene salvato su un server: la partita vive nei telefoni dei giocatori.
+
+Librerie incluse in `vendor/`: mqtt.js (MIT), js-aruco2 (MIT), qrcode-generator (MIT).

@@ -1,0 +1,484 @@
+// L'arbitro della partita. Gira sul telefono di chi ha creato la stanza:
+// riceve i colpi dichiarati dai giocatori, controlla che siano validi,
+// aggiorna vita e punti e manda lo stato a tutti.
+
+import { WEAPONS, GADGETS, DEFAULT_SETTINGS, MAX_PLAYERS, weaponDamage } from './data.js';
+
+const ZOMBIE_MAX = 70;
+const HUMAN_MAX = 100;
+const SAVE_KEY = 'fotone:host';
+
+const clampInt = (v, lo, hi, def) => {
+  v = Math.round(Number(v));
+  return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : def;
+};
+const rand = (a, b) => a + Math.random() * (b - a);
+
+export class Host {
+  constructor({ room, pid, name, publish, onState, onEvents, saved }) {
+    this.room = room;
+    this.pid = pid;
+    this.publish = publish;
+    this.onState = onState;
+    this.onEvents = onEvents;
+    this.events = [];
+    this.dirty = false;
+    this.lastPub = 0;
+    this.nextDropAt = 0;
+    if (saved && saved.room === room) {
+      this.state = saved;
+    } else {
+      this.state = {
+        v: 0,
+        room,
+        created: Date.now(),
+        hostPid: pid,
+        phase: 'lobby',
+        settings: { ...DEFAULT_SETTINGS },
+        players: [],
+        startAt: 0,
+        endsAt: 0,
+        winner: null,
+        drop: null,
+        round: 0,
+      };
+      this.addPlayer(pid, name, false);
+    }
+    this.timer = setInterval(() => this.tick(), 200);
+    this.flush(true);
+  }
+
+  stop() {
+    clearInterval(this.timer);
+  }
+
+  P(id) {
+    return this.state.players.find(p => p.id === id);
+  }
+
+  participants() {
+    return this.state.players.filter(p => p.inGame);
+  }
+
+  active(p) {
+    return p && p.inGame && !p.dead && !p.out;
+  }
+
+  addPlayer(id, name, spec) {
+    const s = this.state;
+    const used = new Set(s.players.map(p => p.mk));
+    let mk = 0;
+    while (used.has(mk)) mk++;
+    const t0 = s.players.filter(p => p.team === 0).length;
+    const t1 = s.players.filter(p => p.team === 1).length;
+    const p = {
+      id,
+      name: String(name || 'Giocatore').slice(0, 16),
+      mk,
+      team: t0 <= t1 ? 0 : 1,
+      col: null,
+      lo: { w: 'impulso', g: ['scudo', 'cura'] },
+      ready: false,
+      on: true,
+      seen: Date.now(),
+      spec: !!spec,
+      inGame: false,
+      hp: HUMAN_MAX,
+      max: HUMAN_MAX,
+      lives: 0,
+      dead: false,
+      out: false,
+      respAt: 0,
+      kills: 0,
+      deaths: 0,
+      dmg: 0,
+      hits: 0,
+      shots: 0,
+      shieldUntil: 0,
+      odUntil: 0,
+      zombie: false,
+      gcd: {},
+      killer: null,
+    };
+    s.players.push(p);
+    return p;
+  }
+
+  emit(ev) {
+    ev.at = Date.now();
+    this.events.push(ev);
+    this.dirty = true;
+  }
+
+  mark() {
+    this.dirty = true;
+  }
+
+  flush(force) {
+    const now = Date.now();
+    if (!force && !this.dirty && now - this.lastPub < 3000) return;
+    if (!force && now - this.lastPub < 90 && !this.events.length) return;
+    this.dirty = false;
+    this.lastPub = now;
+    const s = this.state;
+    s.v++;
+    s.hostNow = now;
+    if (this.events.length) {
+      const list = this.events;
+      this.events = [];
+      this.publish('e', { t: 'ev', list, v: s.v });
+      this.onEvents(list);
+    }
+    this.publish('s', s, true);
+    this.onState(s);
+    try {
+      localStorage.setItem(SAVE_KEY, JSON.stringify({ room: this.room, pid: this.pid, state: s, savedAt: now }));
+    } catch (e) {}
+  }
+
+  // ---- messaggi in arrivo ----
+  handle(m) {
+    const s = this.state;
+    const now = Date.now();
+    const pid = m.pid;
+    if (!pid) return;
+    let p = this.P(pid);
+    if (p) { p.seen = now; if (!p.on) { p.on = true; this.mark(); } }
+
+    switch (m.t) {
+      case 'join': {
+        if (!p) {
+          const playing = s.players.filter(q => !q.spec).length;
+          const spec = !!m.spec || s.phase !== 'lobby' || playing >= MAX_PLAYERS;
+          p = this.addPlayer(pid, m.name, spec);
+          this.emit({ t: 'join', who: pid });
+        } else if (m.name) {
+          p.name = String(m.name).slice(0, 16);
+        }
+        p.on = true;
+        this.flush(true);
+        break;
+      }
+      case 'hb': {
+        if (!p) { this.publish('e', { t: 'ev', list: [{ t: 'unknown', who: pid, at: now }] }); return; }
+        if (Number.isFinite(m.shots) && m.round === s.round && m.shots > p.shots && s.phase !== 'lobby') { p.shots = Math.min(m.shots, 9999); this.mark(); }
+        break;
+      }
+      case 'set': {
+        if (!p || s.phase !== 'lobby') return;
+        if (typeof m.name === 'string' && m.name.trim()) p.name = m.name.trim().slice(0, 16);
+        if (m.team === 0 || m.team === 1) p.team = m.team;
+        if (Number.isInteger(m.mk) && m.mk >= 0 && m.mk < MAX_PLAYERS && !s.players.some(q => q !== p && q.mk === m.mk)) p.mk = m.mk;
+        if (m.lo && WEAPONS[m.lo.w] && Array.isArray(m.lo.g)) {
+          const g = m.lo.g.filter(k => GADGETS[k]).slice(0, 2);
+          p.lo = { w: m.lo.w, g };
+        }
+        if (typeof m.ready === 'boolean') p.ready = m.ready;
+        if (m.col === null) p.col = null;
+        else if (m.col && Array.isArray(m.col.lab) && m.col.lab.length === 3 && m.col.lab.every(Number.isFinite)) {
+          p.col = { lab: m.col.lab.map(x => Math.round(x * 10) / 10), hex: String(m.col.hex || '#888').slice(0, 7) };
+        }
+        if (typeof m.spec === 'boolean' && pid !== this.pid) {
+          if (!m.spec && s.players.filter(q => !q.spec).length >= MAX_PLAYERS) return;
+          p.spec = m.spec;
+        }
+        this.mark();
+        break;
+      }
+      case 'leave': {
+        if (!p) return;
+        if (s.phase === 'lobby' && pid !== this.pid) s.players = s.players.filter(q => q !== p);
+        else p.on = false;
+        this.mark();
+        break;
+      }
+      case 'hit': this.onHit(p, this.P(m.target), m); break;
+      case 'gad': this.onGadget(p, m.g); break;
+      case 'claim': this.onClaim(p, m.id); break;
+      // comandi del solo host (arrivano in locale)
+      case 'settings': if (pid === this.pid) this.setSettings(m.settings); break;
+      case 'start': if (pid === this.pid) this.start(); break;
+      case 'lobby': if (pid === this.pid) this.toLobby(); break;
+      case 'stopGame': if (pid === this.pid && s.phase !== 'lobby') this.end(this.timeWinner(), true); break;
+      case 'kick': if (pid === this.pid && m.who !== this.pid) { s.players = s.players.filter(q => q.id !== m.who); this.mark(); } break;
+    }
+    this.flush();
+  }
+
+  setSettings(n) {
+    const s = this.state;
+    if (s.phase !== 'lobby' || !n) return;
+    const o = s.settings;
+    if (['ffa', 'team', 'zombie'].includes(n.mode)) o.mode = n.mode;
+    if (['marker', 'color'].includes(n.det)) o.det = n.det;
+    if (n.lives !== undefined) o.lives = clampInt(n.lives, 0, 20, 3);
+    if (n.time !== undefined) o.time = clampInt(n.time, 0, 3600, 300);
+    if (n.resp !== undefined) o.resp = clampInt(n.resp, 3, 60, 8);
+    if (n.target !== undefined) o.target = clampInt(n.target, 0, 100, 0);
+    if (typeof n.ff === 'boolean') o.ff = n.ff;
+    if (typeof n.drops === 'boolean') o.drops = n.drops;
+    if (typeof n.hostPlays === 'boolean') {
+      o.hostPlays = n.hostPlays;
+      const me = this.P(this.pid);
+      if (me) me.spec = !n.hostPlays;
+    }
+    this.mark();
+  }
+
+  start() {
+    const s = this.state;
+    if (s.phase !== 'lobby') return;
+    const now = Date.now();
+    const st = s.settings;
+    const ps = s.players.filter(p => !p.spec && p.on);
+    if (!ps.length) return;
+    s.round++;
+    // squadre bilanciate se una è vuota
+    if (st.mode === 'team' && ps.length >= 2 && (ps.every(p => p.team === 0) || ps.every(p => p.team === 1))) {
+      ps.forEach((p, i) => { p.team = i % 2; });
+    }
+    for (const p of s.players) {
+      p.inGame = ps.includes(p);
+      Object.assign(p, {
+        hp: HUMAN_MAX, max: HUMAN_MAX, lives: st.lives, dead: false, out: false, respAt: 0,
+        kills: 0, deaths: 0, dmg: 0, hits: 0, shots: 0, shieldUntil: 0, odUntil: 0, zombie: false, gcd: {}, killer: null, lastHit: 0,
+      });
+    }
+    if (st.mode === 'zombie') {
+      const n = ps.length >= 6 ? 2 : 1;
+      const pool = [...ps];
+      for (let i = 0; i < n && pool.length > 1; i++) {
+        const z = pool.splice(Math.floor(Math.random() * pool.length), 1)[0];
+        z.zombie = true; z.max = ZOMBIE_MAX; z.hp = ZOMBIE_MAX;
+      }
+    }
+    s.phase = 'countdown';
+    s.startAt = now + 5000;
+    s.endsAt = 0;
+    s.winner = null;
+    s.drop = null;
+    this.emit({ t: 'countdown' });
+    this.flush(true);
+  }
+
+  toLobby() {
+    const s = this.state;
+    s.phase = 'lobby';
+    s.winner = null;
+    s.drop = null;
+    for (const p of s.players) {
+      p.ready = false;
+      p.inGame = false;
+      p.dead = false;
+      p.out = false;
+      p.zombie = false;
+      p.hp = HUMAN_MAX;
+      p.max = HUMAN_MAX;
+    }
+    if (s.settings.hostPlays === false) { const me = this.P(this.pid); if (me) me.spec = true; }
+    this.emit({ t: 'lobby' });
+    this.flush(true);
+  }
+
+  canHurt(a, b) {
+    const st = this.state.settings;
+    if (a === b) return false;
+    if (st.mode === 'team' && a.team === b.team && !st.ff) return false;
+    if (st.mode === 'zombie' && a.zombie === b.zombie) return false;
+    return true;
+  }
+
+  onHit(a, b, m) {
+    const s = this.state;
+    const now = Date.now();
+    if (s.phase !== 'play' || !this.active(a) || !this.active(b)) return;
+    if (!this.canHurt(a, b)) return;
+    const w = WEAPONS[a.lo.w] || WEAPONS.impulso;
+    if (now - (a.lastHit || 0) < w.rate * 0.6) return;
+    a.lastHit = now;
+    if (b.shieldUntil > now) {
+      this.emit({ t: 'blocked', by: a.id, to: b.id });
+      return;
+    }
+    const r = Number.isFinite(m.r) ? m.r : 0.1;
+    let dmg = weaponDamage(a.lo.w, r);
+    if (a.odUntil > now) dmg *= 2;
+    if (s.settings.mode === 'zombie' && a.zombie) dmg = Math.round(dmg * 1.25);
+    dmg = Math.min(dmg, b.hp);
+    b.hp -= dmg;
+    a.dmg += dmg;
+    a.hits++;
+    this.emit({ t: 'hit', by: a.id, to: b.id, dmg, hp: b.hp });
+    if (b.hp <= 0) this.kill(a, b);
+  }
+
+  kill(a, b) {
+    const s = this.state;
+    const st = s.settings;
+    const now = Date.now();
+    b.deaths++;
+    a.kills++;
+    b.dead = true;
+    b.killer = a.id;
+    b.shieldUntil = 0;
+    b.odUntil = 0;
+    if (st.mode === 'zombie') {
+      if (!b.zombie) {
+        b.zombie = true;
+        b.max = ZOMBIE_MAX;
+        this.emit({ t: 'infect', by: a.id, to: b.id });
+      }
+      b.respAt = now + st.resp * 1000;
+    } else {
+      if (st.lives > 0) {
+        b.lives--;
+        if (b.lives <= 0) b.out = true;
+      }
+      if (!b.out) b.respAt = now + st.resp * 1000;
+    }
+    this.emit({ t: 'kill', by: a.id, to: b.id, out: b.out });
+  }
+
+  onGadget(a, gk) {
+    const s = this.state;
+    const now = Date.now();
+    const g = GADGETS[gk];
+    if (s.phase !== 'play' || !g || !this.active(a) || !a.lo.g.includes(gk)) return;
+    if (a.gcd[gk] && now < a.gcd[gk]) return;
+    a.gcd[gk] = now + g.cd * 1000 - 800;
+    if (gk === 'scudo') a.shieldUntil = now + 5000;
+    if (gk === 'cura') a.hp = Math.min(a.max, a.hp + 50);
+    if (gk === 'potenza') a.odUntil = now + 8000;
+    this.emit({ t: 'gad', by: a.id, g: gk });
+  }
+
+  onClaim(a, id) {
+    const s = this.state;
+    const now = Date.now();
+    if (s.phase !== 'play' || !s.drop || s.drop.id !== id || !this.active(a)) return;
+    const k = s.drop.kind;
+    if (k === 'cura') a.hp = a.max;
+    if (k === 'scudo') a.shieldUntil = now + 8000;
+    if (k === 'potenza') a.odUntil = now + 10000;
+    if (k === 'vita') a.lives++;
+    this.emit({ t: 'dropTaken', by: a.id, kind: k });
+    s.drop = null;
+    this.nextDropAt = now + rand(45000, 90000);
+  }
+
+  // ---- orologio ----
+  tick() {
+    const s = this.state;
+    const now = Date.now();
+    for (const p of s.players) {
+      if (p.id !== this.pid && p.on && now - p.seen > 9000) { p.on = false; this.mark(); }
+    }
+    if (s.phase === 'countdown' && now >= s.startAt) {
+      s.phase = 'play';
+      s.endsAt = s.settings.time > 0 ? now + s.settings.time * 1000 : 0;
+      this.nextDropAt = now + rand(35000, 60000);
+      this.emit({ t: 'go' });
+    }
+    if (s.phase === 'play') {
+      for (const p of s.players) {
+        if (p.inGame && p.dead && !p.out && now >= p.respAt) {
+          p.dead = false;
+          p.hp = p.max;
+          p.shieldUntil = now + 2500;
+          this.emit({ t: 'respawn', who: p.id });
+        }
+      }
+      if (s.settings.drops) {
+        if (s.drop && now > s.drop.until) {
+          s.drop = null;
+          this.nextDropAt = now + rand(40000, 80000);
+          this.emit({ t: 'dropGone' });
+        } else if (!s.drop && now >= this.nextDropAt && this.nextDropAt) {
+          const kinds = ['cura', 'scudo', 'potenza'];
+          if (s.settings.lives > 0 && s.settings.mode !== 'zombie') kinds.push('vita');
+          s.drop = { id: Math.random().toString(36).slice(2, 8), kind: kinds[Math.floor(Math.random() * kinds.length)], until: now + 12000 };
+          this.emit({ t: 'drop', kind: s.drop.kind });
+        }
+      }
+      this.checkWin(now);
+    }
+    this.flush();
+  }
+
+  rank(list) {
+    return [...list].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths || b.dmg - a.dmg);
+  }
+
+  timeWinner() {
+    const s = this.state;
+    const ps = this.participants();
+    const st = s.settings;
+    if (st.mode === 'team') {
+      const k = [0, 1].map(t => ps.filter(p => p.team === t).reduce((n, p) => n + p.kills, 0));
+      if (k[0] === k[1]) return { type: 'draw' };
+      return { type: 'team', team: k[0] > k[1] ? 0 : 1 };
+    }
+    if (st.mode === 'zombie') {
+      return ps.some(p => !p.zombie) ? { type: 'humans' } : { type: 'zombies' };
+    }
+    const r = this.rank(ps.filter(p => !p.out).length ? ps.filter(p => !p.out) : ps);
+    if (!r.length) return { type: 'draw' };
+    if (r[1] && r[0].kills === r[1].kills && r[0].deaths === r[1].deaths && r[0].dmg === r[1].dmg) return { type: 'draw' };
+    return { type: 'player', id: r[0].id };
+  }
+
+  checkWin(now) {
+    const s = this.state;
+    const st = s.settings;
+    const ps = this.participants();
+    const multi = ps.length >= 2;
+    if (st.mode === 'ffa') {
+      if (multi && st.lives > 0) {
+        const alive = ps.filter(p => !p.out);
+        if (alive.length <= 1) return this.end(alive[0] ? { type: 'player', id: alive[0].id } : { type: 'draw' });
+      }
+      if (st.target > 0) {
+        const w = ps.find(p => p.kills >= st.target);
+        if (w) return this.end({ type: 'player', id: w.id });
+      }
+    } else if (st.mode === 'team') {
+      const has = [0, 1].map(t => ps.some(p => p.team === t));
+      if (has[0] && has[1]) {
+        if (st.lives > 0) {
+          const alive = [0, 1].filter(t => ps.some(p => p.team === t && !p.out));
+          if (alive.length === 1) return this.end({ type: 'team', team: alive[0] });
+          if (alive.length === 0) return this.end({ type: 'draw' });
+        }
+        if (st.target > 0) {
+          const k = [0, 1].map(t => ps.filter(p => p.team === t).reduce((n, p) => n + p.kills, 0));
+          if (k[0] >= st.target || k[1] >= st.target) return this.end({ type: 'team', team: k[0] >= st.target ? 0 : 1 });
+        }
+      }
+    } else if (st.mode === 'zombie') {
+      if (multi && !ps.some(p => !p.zombie)) return this.end({ type: 'zombies' });
+    }
+    if (s.endsAt && now >= s.endsAt) this.end(this.timeWinner());
+  }
+
+  end(winner, stopped) {
+    const s = this.state;
+    s.phase = 'end';
+    s.winner = winner;
+    s.drop = null;
+    s.endedAt = Date.now();
+    this.emit({ t: 'end', stopped: !!stopped });
+    this.flush(true);
+  }
+}
+
+export function loadSavedHost() {
+  try {
+    const d = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
+    if (d && Date.now() - d.savedAt < 3 * 3600 * 1000) return d;
+  } catch (e) {}
+  return null;
+}
+
+export function clearSavedHost() {
+  try { localStorage.removeItem(SAVE_KEY); } catch (e) {}
+}

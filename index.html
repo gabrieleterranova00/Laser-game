@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Fotone · laser tag tra cugini</title>
+<meta name="description" content="Laser tag in realtà aumentata nel browser: il telefono è la pistola, la casa è l'arena. Da 2 a 8 giocatori, gratis, senza app.">
+<meta name="theme-color" content="#101319">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Fotone">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Chakra+Petch:wght@500;600;700&display=swap">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body data-view="home">
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-scudo" viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3z" fill="currentColor"/></symbol>
+    <symbol id="i-cura" viewBox="0 0 24 24"><path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6z" fill="currentColor"/></symbol>
+    <symbol id="i-potenza" viewBox="0 0 24 24"><path d="M13 2 4 14h6l-1 8 9-12h-6z" fill="currentColor"/></symbol>
+    <symbol id="i-flash" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5" fill="currentColor"/><g stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 1.5v3M12 19.5v3M1.5 12h3M19.5 12h3M4.6 4.6l2.1 2.1M17.3 17.3l2.1 2.1M4.6 19.4l2.1-2.1M17.3 6.7l2.1-2.1"/></g></symbol>
+    <symbol id="i-gelo" viewBox="0 0 24 24"><g stroke="currentColor" stroke-width="2.2" stroke-linecap="round" fill="none"><path d="M12 2v20M3.3 7l17.4 10M3.3 17 20.7 7M9 3.5l3 2.5 3-2.5M9 20.5l3-2.5 3 2.5"/></g></symbol>
+    <symbol id="i-vita" viewBox="0 0 24 24"><path d="M12 21s-7.5-4.6-9.5-9.3C1 8 3.4 4.5 7 4.5c2.1 0 3.6 1.2 5 3 1.4-1.8 2.9-3 5-3 3.6 0 6 3.5 4.5 7.2C19.5 16.4 12 21 12 21z" fill="currentColor"/></symbol>
+    <symbol id="i-cassa" viewBox="0 0 24 24"><path d="M3 7l9-4 9 4v10l-9 4-9-4z" fill="currentColor" opacity=".35"/><path d="M3 7l9 4 9-4M12 11v10M3 7v10l9 4 9-4V7l-9-4z" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linejoin="round"/></symbol>
+    <symbol id="i-teschio" viewBox="0 0 24 24"><path d="M12 2C7 2 3.5 5.6 3.5 10.2c0 2.6 1.2 4.6 3 5.9V20h3v-2h1v2h3v-2h1v2h3v-3.9c1.8-1.3 3-3.3 3-5.9C20.5 5.6 17 2 12 2zM8.5 13a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm7 0a2 2 0 1 1 0-4 2 2 0 0 1 0 4z" fill="currentColor"/></symbol>
+    <symbol id="i-zoom" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5" stroke="currentColor" stroke-width="2.4" fill="none"/><path d="M15.5 15.5 21 21M10.5 7.5v6M7.5 10.5h6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/></symbol>
+    <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 3v12M7 8l5-5 5 5M5 13v6h14v-6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2" stroke="currentColor" stroke-width="2.2" fill="none"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3" stroke="currentColor" stroke-width="2.2" fill="none"/></symbol>
+    <symbol id="i-print" viewBox="0 0 24 24"><path d="M7 9V3h10v6M7 17H4v-7h16v7h-3M7 14h10v7H7z" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" fill="none"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/></symbol>
+    <symbol id="i-board" viewBox="0 0 24 24"><path d="M4 20V10h4v10zM10 20V4h4v16zM16 20v-7h4v7z" fill="currentColor"/></symbol>
+    <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></symbol>
+    <symbol id="i-drone" viewBox="0 0 24 24"><circle cx="12" cy="13" r="4.5" fill="currentColor"/><path d="M8 11 3.5 8M16 11l4.5-3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><ellipse cx="3.5" cy="7" rx="3" ry="1" fill="currentColor"/><ellipse cx="20.5" cy="7" rx="3" ry="1" fill="currentColor"/></symbol>
+  </defs>
+</svg>
+
+<!-- ============ MENU ============ -->
+<section class="view on" id="v-home">
+  <div class="home">
+    <div class="hero">
+      <svg class="hero-art" viewBox="0 0 400 250" role="img" aria-label="Due giocatori si sfidano con raggi laser in salotto">
+        <defs>
+          <linearGradient id="g-sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1b2030"/><stop offset="1" stop-color="#101319"/></linearGradient>
+          <linearGradient id="g-beam" x1="0" x2="1"><stop offset="0" stop-color="#ff3b5c" stop-opacity="0"/><stop offset=".25" stop-color="#ff3b5c"/><stop offset="1" stop-color="#ffd0d8"/></linearGradient>
+          <radialGradient id="g-glow"><stop offset="0" stop-color="#ff3b5c" stop-opacity=".8"/><stop offset="1" stop-color="#ff3b5c" stop-opacity="0"/></radialGradient>
+          <radialGradient id="g-glow2"><stop offset="0" stop-color="#33e1c1" stop-opacity=".6"/><stop offset="1" stop-color="#33e1c1" stop-opacity="0"/></radialGradient>
+        </defs>
+        <rect width="400" height="250" fill="url(#g-sky)"/>
+        <g stroke="#33e1c1" stroke-opacity=".22" stroke-width="1">
+          <path d="M0 170H400M0 190H400M0 215H400M0 245H400"/>
+          <path d="M200 150 0 250M200 150 80 250M200 150 160 250M200 150 240 250M200 150 320 250M200 150 400 250"/>
+        </g>
+        <rect x="150" y="60" width="100" height="70" rx="4" fill="#232a3b" stroke="#2f3850"/>
+        <rect x="158" y="68" width="84" height="54" rx="2" fill="#151a26"/>
+        <path d="M168 112l18-20 14 12 10-8 22 16z" fill="#2a3350"/>
+        <circle cx="222" cy="82" r="6" fill="#ffc940" opacity=".7"/>
+        <rect x="292" y="122" width="70" height="40" rx="8" fill="#2a2333"/>
+        <rect x="286" y="140" width="82" height="26" rx="8" fill="#3a2f45"/>
+        <circle cx="300" cy="148" r="40" fill="url(#g-glow2)" opacity=".5"/>
+        <!-- giocatore a sinistra -->
+        <g>
+          <ellipse cx="88" cy="232" rx="34" ry="6" fill="#000" opacity=".35"/>
+          <path d="M70 230v-34l-4-30c0-12 10-20 22-20s22 8 22 20l-4 30v34h-11v-30h-14v30z" fill="#33e1c1"/>
+          <circle cx="88" cy="128" r="15" fill="#f2c6a0"/>
+          <path d="M73 124c0-10 7-16 15-16s15 5 15 13c-5-3-10-4-16-4-5 0-10 2-14 7z" fill="#3b2a22"/>
+          <path d="M104 160l26-8" stroke="#33e1c1" stroke-width="9" stroke-linecap="round"/>
+          <rect x="124" y="142" width="10" height="18" rx="2" fill="#11151d" transform="rotate(-16 129 151)"/>
+          <rect x="82" y="168" width="14" height="14" fill="#fff"/><rect x="85" y="171" width="8" height="8" fill="#111"/>
+        </g>
+        <!-- raggio -->
+        <circle cx="270" cy="150" r="26" fill="url(#g-glow)"/>
+        <path d="M136 148 268 150" stroke="url(#g-beam)" stroke-width="5" stroke-linecap="round"/>
+        <path d="M136 148 268 150" stroke="#fff" stroke-opacity=".8" stroke-width="1.5" stroke-linecap="round"/>
+        <g fill="#ffd0d8"><circle cx="262" cy="140" r="2"/><circle cx="276" cy="160" r="1.6"/><circle cx="280" cy="143" r="1.4"/><circle cx="258" cy="162" r="1.2"/></g>
+        <!-- giocatore a destra -->
+        <g>
+          <ellipse cx="300" cy="236" rx="32" ry="6" fill="#000" opacity=".35"/>
+          <path d="M283 234v-34l-5-28c0-12 10-20 22-20s22 8 22 20l-5 28v34h-11v-30h-12v30z" fill="#ffc940"/>
+          <circle cx="300" cy="134" r="15" fill="#c98e62"/>
+          <path d="M285 131c0-10 7-16 15-16s15 6 15 14c-3-5-9-7-15-7s-11 3-15 9z" fill="#1d1612"/>
+          <path d="M282 166l-22 6" stroke="#ffc940" stroke-width="9" stroke-linecap="round"/>
+          <rect x="288" y="160" width="24" height="24" fill="#fff"/>
+          <g fill="#111"><rect x="291" y="163" width="18" height="18"/></g>
+          <g fill="#fff"><rect x="294" y="166" width="3" height="3"/><rect x="300" y="166" width="6" height="3"/><rect x="297" y="172" width="3" height="6"/><rect x="303" y="175" width="3" height="3"/></g>
+          <path d="M290 126l-6-6M312 126l6-6" stroke="#fff" stroke-width="2" stroke-linecap="round" opacity=".7"/>
+        </g>
+      </svg>
+      <div class="brand">
+        <h1 class="logo">F<span class="photon" aria-hidden="true"></span>TONE</h1>
+        <p class="tag">Laser tag in realtà aumentata. Il telefono è la tua pistola, la casa è l’arena.</p>
+      </div>
+    </div>
+
+    <div class="home-body">
+      <label class="field">
+        <span>Il tuo nome</span>
+        <input id="in-name" maxlength="16" autocomplete="nickname" placeholder="Come ti chiamano i cugini?">
+      </label>
+      <button class="btn primary big" data-act="create">Crea una partita</button>
+      <button class="btn big" data-act="go-join">Entra con un codice</button>
+      <button class="btn big ghost-accent" data-act="solo"><svg><use href="#i-drone"/></svg>Allenati contro i droni</button>
+      <div class="row2">
+        <button class="btn" data-act="print"><svg><use href="#i-print"/></svg>Stampa i bersagli</button>
+        <button class="btn" data-act="help">Come si gioca</button>
+      </div>
+      <p class="fine">Gratis, senza pubblicità e senza account. Da 2 a 8 giocatori, su iPhone e Android.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ ENTRA ============ -->
+<section class="view" id="v-join">
+  <div class="page narrow">
+    <header class="bar"><button class="icon-btn" data-act="home" aria-label="Indietro"><svg><use href="#i-back"/></svg></button><h2>Entra in una stanza</h2></header>
+    <p class="lead">Chiedi il codice di 4 lettere a chi ha creato la partita, oppure inquadra il suo codice QR con la fotocamera del telefono.</p>
+    <label class="field">
+      <span>Codice della stanza</span>
+      <input id="in-code" class="code-in" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD">
+    </label>
+    <label class="field">
+      <span>Il tuo nome</span>
+      <input id="in-name2" maxlength="16" autocomplete="nickname" placeholder="Il tuo nome">
+    </label>
+    <label class="check"><input type="checkbox" id="in-spec"> <span>Guardo soltanto (faccio l’arbitro, non gioco)</span></label>
+    <button class="btn primary big" data-act="join">Entra</button>
+  </div>
+</section>
+
+<!-- ============ SALA D'ATTESA ============ -->
+<section class="view" id="v-lobby">
+  <div class="page">
+    <header class="bar">
+      <button class="icon-btn" data-act="leave" aria-label="Esci dalla stanza"><svg><use href="#i-back"/></svg></button>
+      <h2>Sala d’attesa</h2>
+      <span class="net-dot" id="net-dot" title="Connessione"></span>
+    </header>
+
+    <div class="room">
+      <div class="room-code">
+        <span class="lbl">Codice stanza</span>
+        <strong id="room-code">----</strong>
+        <div class="room-btns">
+          <button class="btn sm" data-act="share"><svg><use href="#i-share"/></svg>Invita</button>
+          <button class="btn sm" data-act="copy"><svg><use href="#i-copy"/></svg>Copia link</button>
+        </div>
+      </div>
+      <div class="qr" id="qr" aria-label="Codice QR per entrare"></div>
+    </div>
+
+    <div class="card">
+      <h3>Giocatori <span id="pl-count" class="muted"></span></h3>
+      <ul class="players" id="players"></ul>
+    </div>
+
+    <div class="card" id="my-setup"></div>
+
+    <div class="card host-only" id="host-settings"></div>
+
+    <div class="lobby-foot">
+      <p id="lobby-status" class="muted"></p>
+      <button class="btn primary big" id="btn-main" data-act="main"></button>
+    </div>
+  </div>
+</section>
+
+<!-- ============ PARTITA ============ -->
+<section class="view" id="v-game">
+  <video id="cam" playsinline muted autoplay></video>
+  <div id="nocam" class="nocam"></div>
+  <canvas id="overlay"></canvas>
+  <div id="vignette"></div>
+  <div id="hud">
+    <div class="hud-top">
+      <div class="hp-wrap">
+        <div class="hp-bar"><i id="hp-fill"></i></div>
+        <div class="hp-line"><b id="hp-num">100</b><span id="lives"></span></div>
+      </div>
+      <div class="timer" id="timer"></div>
+      <div class="top-right">
+        <span class="score" id="score"></span>
+        <button class="icon-btn glass" id="btn-board" aria-label="Classifica"><svg><use href="#i-board"/></svg></button>
+        <button class="icon-btn glass" id="btn-exit" aria-label="Esci"><svg><use href="#i-x"/></svg></button>
+      </div>
+    </div>
+    <div id="chips" class="chips"></div>
+    <div id="feed" class="feed"></div>
+
+    <div class="reticle" id="reticle">
+      <svg viewBox="0 0 100 100">
+        <circle cx="50" cy="50" r="30" class="ring"/>
+        <path d="M50 8v18M50 74v18M8 50h18M74 50h18" class="ticks"/>
+        <circle cx="50" cy="50" r="2.6" class="dot"/>
+        <path d="M36 36l-6-6M64 36l6-6M36 64l-6 6M64 64l6 6" class="hitx"/>
+      </svg>
+      <div class="heat" id="heat"><i></i></div>
+    </div>
+    <div class="aim-name" id="aim-name"></div>
+    <div class="pop" id="pop"></div>
+
+    <div class="drop" id="drop"></div>
+
+    <div class="hud-bottom">
+      <div class="gads" id="gads"></div>
+      <button class="fire" id="fire" aria-label="Spara"><span>FUOCO</span></button>
+      <div class="side">
+        <button class="icon-btn glass round" id="btn-zoom" aria-label="Zoom"><svg><use href="#i-zoom"/></svg></button>
+      </div>
+    </div>
+  </div>
+
+  <div class="calib" id="calib">
+    <div class="calib-ring"></div>
+    <div class="calib-box">
+      <p id="calib-text">Inquadra la tua maglietta da vicino, riempiendo il cerchio. Va bene anche se un cugino ti inquadra.</p>
+      <div class="calib-btns">
+        <button class="btn" data-act="calib-cancel">Annulla</button>
+        <button class="btn primary" data-act="calib-go">Registra il colore</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="flash"></div>
+  <div class="overlay-msg" id="dead"></div>
+  <div class="overlay-msg big-num" id="countdown"></div>
+  <div class="board" id="board"></div>
+</section>
+
+<!-- ============ RISULTATI ============ -->
+<section class="view" id="v-end">
+  <div class="page">
+    <div class="end-head" id="end-head"></div>
+    <div class="podium" id="podium"></div>
+    <div class="card"><h3>Statistiche</h3><div class="scroll"><table class="stats" id="stats"></table></div></div>
+    <div class="awards" id="awards"></div>
+    <div class="end-btns" id="end-btns"></div>
+  </div>
+</section>
+
+<!-- ============ STAMPA ============ -->
+<section class="view" id="v-print">
+  <div class="page print-ui">
+    <header class="bar"><button class="icon-btn" data-act="print-back" aria-label="Indietro"><svg><use href="#i-back"/></svg></button><h2>Bersagli da stampare</h2></header>
+    <p class="lead">Ogni giocatore ha un numero. Stampa il suo bersaglio due volte e attaccalo con lo scotch sul petto e sulla schiena (o mettilo in una busta di plastica trasparente, senza riflessi). Il riquadro nero deve restare piatto e ben visibile.</p>
+    <div class="seg" id="print-size">
+      <button data-size="1" class="on">Grande: 1 per foglio</button>
+      <button data-size="2">Medio: 2 per foglio</button>
+    </div>
+    <label class="check"><input type="checkbox" id="print-two" checked> <span>Due copie per giocatore (petto e schiena)</span></label>
+    <button class="btn primary big" data-act="do-print"><svg><use href="#i-print"/></svg>Stampa</button>
+    <p class="muted small">Dal telefono: usa “Condividi → Stampa”, oppure apri questa pagina dal computer. Funziona anche con una stampante in bianco e nero.</p>
+  </div>
+  <div class="sheets" id="sheets"></div>
+</section>
+
+<!-- ============ REGOLE ============ -->
+<section class="view" id="v-help">
+  <div class="page narrow help">
+    <header class="bar"><button class="icon-btn" data-act="home" aria-label="Indietro"><svg><use href="#i-back"/></svg></button><h2>Come si gioca</h2></header>
+    <ol class="steps">
+      <li><b>Uno crea la partita</b> e gli altri entrano con il codice di 4 lettere o inquadrando il QR. Serve Internet su ogni telefono (Wi-Fi di casa o dati).</li>
+      <li><b>Scegliete come riconoscervi.</b> Con i <em>bersagli stampati</em> ognuno porta il foglio col suo numero su petto e schiena: è il modo più preciso. Con le <em>magliette colorate</em> non serve stampare: ognuno indossa un colore diverso e lo registra prima di iniziare.</li>
+      <li><b>Scegli l’arma e due gadget.</b> Impulso è equilibrato, Raffica spara a ripetizione, Cecchino ha lo zoom, Pompa è fortissima da vicino.</li>
+      <li><b>Prova la mira</b> nella sala d’attesa: quando inquadri un cugino il mirino diventa rosso e compare il suo nome.</li>
+      <li><b>Spara</b> con il grosso pulsante (o toccando lo schermo). Se spari troppo l’arma si surriscalda e devi aspettare.</li>
+      <li><b>Quando vieni eliminato</b> lo schermo diventa grigio: torna alla tua “base” (decidetela prima) e aspetta il conto alla rovescia.</li>
+    </ol>
+    <h3>Modalità</h3>
+    <ul class="modes-list">
+      <li><b>Tutti contro tutti</b>: ognuno per sé, con vite limitate o a tempo.</li>
+      <li><b>A squadre</b>: Rossi contro Blu, con o senza fuoco amico.</li>
+      <li><b>Zombie</b>: uno parte zombie, chi viene eliminato si trasforma. Gli umani vincono se resistono fino alla fine.</li>
+      <li><b>Allenamento</b>: da solo contro i droni. Girati per trovarli prima che ti colpiscano.</li>
+    </ul>
+    <h3>Gadget e rifornimenti</h3>
+    <ul class="modes-list">
+      <li><b>Scudo</b>: 5 secondi invulnerabile. <b>Medikit</b>: +50 vita. <b>Sovraccarico</b>: danni doppi. <b>Accecante</b>: lo schermo dei nemici diventa bianco. <b>Gelo</b>: spari senza surriscaldarti.</li>
+      <li>Ogni tanto arriva una <b>cassa di rifornimenti</b>: il primo che la tocca sullo schermo se la prende.</li>
+    </ul>
+    <h3>Regole per giocare tranquilli</h3>
+    <ul class="modes-list">
+      <li>Si cammina, non si corre: guardate dove mettete i piedi.</li>
+      <li>Niente bersagli coperti con le mani o le braccia.</li>
+      <li>Un telefono che fa da arbitro (per esempio un tablet sul tavolo) può mostrare la classifica in diretta: entra con “Guardo soltanto”.</li>
+    </ul>
+    <button class="btn primary big" data-act="home">Ho capito</button>
+  </div>
+</section>
+
+<div class="modal" id="modal" hidden>
+  <div class="modal-box">
+    <h3 id="modal-title"></h3>
+    <div id="modal-body"></div>
+    <div class="modal-btns" id="modal-btns"></div>
+  </div>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="busy" id="busy" hidden><div class="spin"></div><p id="busy-text">Connessione…</p></div>
+
+<script src="vendor/mqtt.min.js"></script>
+<script src="vendor/qrcode.js"></script>
+<script src="vendor/cv.js"></script>
+<script src="vendor/aruco.js"></script>
+<script src="js/markers.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
