@@ -11,11 +11,32 @@ export class Camera {
   }
 
   get ready() {
-    return !!this.stream && this.video.videoWidth > 0;
+    const t = this.stream && this.stream.getVideoTracks()[0];
+    return !!t && t.readyState === 'live' && this.video.videoWidth > 0;
   }
 
   async start() {
     if (this.ready) return true;
+    if (this.starting) return this.starting;
+    this.starting = this._start().finally(() => { this.starting = null; });
+    return this.starting;
+  }
+
+  // Dopo un'altra app, una chiamata o lo schermo spento iOS può fermare la fotocamera o mettere in
+  // pausa il video: al ritorno la riaccendo (senza richiedere il permesso se era stato negato).
+  async resume() {
+    if (this.denied) return false;
+    const live = this.stream && this.stream.getVideoTracks().some(t => t.readyState === 'live');
+    if (!live) {
+      if (this.stream) this.stop();
+      return this.start();
+    }
+    const v = this.video;
+    if (v.paused) { try { await v.play(); } catch (e) {} }
+    return this.ready;
+  }
+
+  async _start() {
     this.error = null;
     if (!navigator.mediaDevices?.getUserMedia) {
       this.error = 'Questo browser non permette di usare la fotocamera. Apri il gioco con Safari (iPhone) o Chrome (Android).';
@@ -28,6 +49,7 @@ export class Camera {
         video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } },
       });
     } catch (e) {
+      this.denied = !!(e && e.name === 'NotAllowedError');
       this.error = e && e.name === 'NotAllowedError'
         ? 'Hai negato il permesso della fotocamera. Riattivalo dalle impostazioni del browser e ricarica la pagina.'
         : 'Non riesco ad aprire la fotocamera (' + (e && e.name || 'errore') + ').';
@@ -39,7 +61,8 @@ export class Camera {
     v.srcObject = this.stream;
     try { await v.play(); } catch (e) {}
     for (let i = 0; i < 50 && !v.videoWidth; i++) await new Promise(r => setTimeout(r, 100));
-    this.stream.getVideoTracks()[0]?.addEventListener('ended', () => { this.stream = null; });
+    const st = this.stream;
+    st.getVideoTracks()[0]?.addEventListener('ended', () => { if (this.stream === st) this.stream = null; });
     return this.ready;
   }
 

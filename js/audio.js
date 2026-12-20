@@ -5,6 +5,11 @@ let master = null;
 let muted = false;
 
 const IOS = typeof navigator !== 'undefined' && (/iPhone|iPod|iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+// app Fotone per iPhone (cartella ios/): vibrazioni vere chieste al telefono
+const NATIVE = typeof window !== 'undefined' ? window.webkit?.messageHandlers?.fotone || null : null;
+function native(p) {
+  try { NATIVE.postMessage({ p }); } catch (e) {}
+}
 
 // iPhone col silenzioso: di solito Safari zittisce i suoni della pagina. Dicendo a Safari che è
 // "riproduzione" (come un video) i suoni si sentono anche col tasto del silenzioso.
@@ -151,7 +156,7 @@ export const sfx = {
 // interruttore nascosto: il tocco vero lo fa scattare e l'iPhone dà il suo "tic" (al rilascio).
 let tapHaptics = false;
 export function hapticSurface(host) {
-  if (!IOS || !host) return null;
+  if (!IOS || NATIVE || !host) return null;
   const i = document.createElement('input');
   i.type = 'checkbox';
   i.setAttribute('switch', '');
@@ -209,17 +214,44 @@ const HAPTIC = {
   die: [[200, 100, 300], 3, 140],
 };
 
+// nell'app per iPhone: [ritardo ms, colpo "light"|"medium"|"heavy"|"rigid", forza 0…1]
+const NATIVE_HAPTIC = {
+  shot: [[0, 'light', 0.9]],
+  shotHeavy: [[0, 'medium', 1]],
+  hit: [[0, 'heavy', 1], [70, 'medium', 0.8]],
+  head: [[0, 'rigid', 1], [60, 'heavy', 1], [120, 'rigid', 1]],
+  kill: [[0, 'heavy', 1], [90, 'heavy', 1], [180, 'heavy', 1], [300, 'rigid', 1]],
+  hurt: [[0, 'heavy', 1], [90, 'heavy', 0.7]],
+  die: [[0, 'heavy', 1], [140, 'heavy', 1], [280, 'heavy', 1], [420, 'heavy', 0.7]],
+};
+// una vibrazione Android (ms acceso, ms spento, ...) tradotta in colpi per l'app
+function pulsesOf(pattern) {
+  const a = Array.isArray(pattern) ? pattern : [pattern];
+  const out = [];
+  let t = 0;
+  a.forEach((ms, i) => {
+    if (i % 2 === 0 && ms > 0) {
+      const style = ms <= 20 ? 'light' : ms <= 60 ? 'medium' : 'heavy';
+      for (let k = 0; k * 70 < ms && out.length < 10; k++) out.push([t + k * 70, style, 1]);
+    }
+    t += ms;
+  });
+  return out;
+}
+
 // byTap: lo sparo viene da un tocco su FUOCO o sullo schermo. Su iPhone il tic lo dà già il
 // tocco vero (vedi sopra): non ne aggiungo un altro.
 export function haptic(kind, byTap = false) {
   const h = HAPTIC[kind];
   if (!h) return;
+  if (NATIVE) { native(NATIVE_HAPTIC[kind]); return; }
   if (canVibrate) { try { navigator.vibrate(h[0]); } catch (e) {} return; }
   if (byTap && tapHaptics) return;
   ticks(h[1], h[2] || 80);
 }
 
 export function buzz(pattern, byTap = false) {
+  if (NATIVE) { native(pulsesOf(pattern)); return; }
   if (canVibrate) { try { navigator.vibrate(pattern); } catch (e) {} return; }
   if (byTap && tapHaptics) return;
   // iPhone: un tic, due se la vibrazione era lunga

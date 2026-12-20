@@ -1,6 +1,6 @@
 # Fotone · laser tag tra cugini
 
-Sparatutto in realtà aumentata che gira nel browser del telefono: la fotocamera è il mirino, il telefono (tenuto in orizzontale) è la pistola, la casa (o il giardino) è l’arena. Da 2 a 8 giocatori, su iPhone e Android, senza app, senza account, senza pubblicità.
+Sparatutto in realtà aumentata che gira nel browser del telefono: la fotocamera è il mirino, il telefono (tenuto in orizzontale) è la pistola, la casa (o il giardino) è l’arena. Da 2 a 8 giocatori, su iPhone e Android, senza account, senza pubblicità. Va dal browser; su iPhone c’è anche un’app facoltativa per lo schermo intero automatico.
 
 ## Metterlo online
 
@@ -18,7 +18,22 @@ Sul telefono puoi poi fare “Aggiungi a Home” per aprirlo come un’app.
 2. Apri Fotone dall’icona: niente barra dell’indirizzo e niente tasti.
 3. Togli il **blocco rotazione** dal Centro di Controllo: col telefono davvero in orizzontale iOS nasconde anche ora e batteria.
 
-Su iPhone in Safari la home mostra il pulsante **Schermo intero** con questi passi; la prima volta la guida si apre da sola. Su Android il gioco va a tutto schermo da solo al primo tocco in partita.
+Su iPhone in Safari la home mostra il pulsante **Schermo intero** con questi passi; la prima volta la guida si apre da sola. Su Android il gioco va a tutto schermo e in orizzontale da solo al primo tocco.
+
+## App per iPhone: schermo intero automatico
+
+Safari su iPhone non lascia andare a tutto schermo una pagina web. L’app **Fotone** (cartella `ios/`) è una cornice intorno al gioco e lo apre già a tutto schermo: niente barre, niente ora e batteria, niente trattino Home, sempre in orizzontale anche col blocco rotazione. In più ha vibrazioni vere, suoni anche col silenzioso e lo schermo resta acceso. Il gioco dentro l’app è quello del sito e si aggiorna da solo: il Mac serve solo per installarla.
+
+Serve un Mac con **Xcode** (gratis dall’App Store) e il cavo dell’iPhone:
+
+1. Scarica il gioco da [questo zip](https://github.com/gabrieleterranova00/Laser-game/archive/refs/heads/main.zip), aprilo e nella cartella `ios` fai doppio clic su **Fotone.xcodeproj**.
+2. In Xcode: menu **Xcode → Settings… → Accounts → +** e accedi col tuo Apple ID (va bene quello normale, gratis).
+3. A sinistra clicca **Fotone** (la prima riga, icona blu), poi la scheda **Signing & Capabilities** e in **Team** scegli il tuo nome (*Personal Team*). Se compare un errore sul *Bundle Identifier*, aggiungi qualcosa in fondo (es. `io.github.gabrieleterranova00.fotone.gabriele`).
+4. Collega l’iPhone col cavo, sbloccalo e tocca **Autorizza**. In alto in Xcode scegli il tuo iPhone come destinazione.
+5. Sull’iPhone: **Impostazioni → Privacy e sicurezza → Modalità sviluppatore** → attiva e riavvia (la voce compare dopo averlo collegato a Xcode).
+6. In Xcode premi **▶** (Run). La prima volta l’iPhone dice che lo sviluppatore non è attendibile: **Impostazioni → Generali → VPN e gestione dispositivi** → il tuo Apple ID → **Autorizza**. Poi apri Fotone e consenti la fotocamera.
+
+Con l’Apple ID gratis l’app dura **7 giorni**: poi ricollega l’iPhone e premi di nuovo ▶ (nomi e impostazioni restano). Per i cugini con iPhone: si collega il loro telefono al Mac e si ripetono i passi 4–6. Chi non può usa la versione dalla schermata Home qui sopra. Nell’app si entra nelle partite con **Entra con un codice** (il QR apre Safari).
 
 ## Come si gioca
 
@@ -40,10 +55,13 @@ Tutte le regole sono nella schermata “Come si gioca”.
 - `js/weapon.js` e `js/weapon-art.js`: l’arma in prima persona, rinculo, fiammata, bossoli, traccianti e animazione di ricarica. La pistola usa le foto in `img/` (fianco, mira, vista laterale, caricatore e mano, sfondo tolto); le altre armi sono ancora disegni SVG.
 - `js/drones.js`: allenamento con i droni; usa il giroscopio per tenerli fermi nella stanza.
 - `js/rooms.js` e `js/defuser.js`: modalità Assalto. Ogni stanza scansionata diventa una trentina di impronte (vettori del modello MobileNet di MediaPipe, non foto), salvate sul telefono dell’host e mandate agli altri all’inizio; in partita ogni telefono confronta quello che inquadra con le impronte per capire in che stanza è. Il disinnescatore è disegnato sopra la fotocamera e, col giroscopio, resta fermo in un punto della stanza.
+- `js/camera.js`: la fotocamera. Se iOS la ferma a metà partita (schermo spento, chiamata, un'altra app) si riaccende da sola appena torni, senza uscire dalla partita.
+- L'host può togliere un giocatore dalla sala (con conferma): il suo telefono non rientra più da solo, ma lui può rientrare inserendo di nuovo il codice.
+- `ios/`: l'app per iPhone (Xcode, SwiftUI + WKWebView). Apre il sito a tutto schermo e in orizzontale e gli passa le vibrazioni (`window.webkit.messageHandlers.fotone`, colpi leggeri/medi/forti del motore di vibrazione). Il gioco la riconosce e non mostra le guide per Safari.
 - Nessun dato viene salvato su un server: la partita vive nei telefoni dei giocatori.
 
 Librerie incluse in `vendor/`: mqtt.js (MIT), js-aruco2 (MIT), qrcode-generator (MIT).
 
-Vibrazione: su Android con `navigator.vibrate`. Su iPhone con un interruttore nascosto (`<input switch>`), che fa un piccolo “tic” quando cambia. Da iOS 26.5 il tic arriva solo se l'interruttore lo fa scattare un dito vero: sopra FUOCO, RICARICA e lo schermo c'è un'etichetta trasparente collegata all'interruttore, quindi ogni tocco con un dito solo dà un tic (al rilascio). Con due dita (MIRA + FUOCO) o quando colpisci qualcuno e vieni colpito, il tic “dal codice” funziona solo fino a iOS 26.4; serve “Feedback aptico di sistema” attivo nelle impostazioni dell'iPhone.
+Vibrazione: su Android con `navigator.vibrate`. Nell'app per iPhone vibrazioni vere (sparo leggero, colpo forte, colpo in testa e eliminazione più lunghi). Su iPhone in Safari con un interruttore nascosto (`<input switch>`), che fa un piccolo “tic” quando cambia. Da iOS 26.5 il tic arriva solo se l'interruttore lo fa scattare un dito vero: sopra FUOCO, RICARICA e lo schermo c'è un'etichetta trasparente collegata all'interruttore, quindi ogni tocco con un dito solo dà un tic (al rilascio). Con due dita (MIRA + FUOCO) o quando colpisci qualcuno e vieni colpito, il tic “dal codice” funziona solo fino a iOS 26.4; serve “Feedback aptico di sistema” attivo nelle impostazioni dell'iPhone.
 
 Suoni col silenzioso: su iPhone il gioco imposta `navigator.audioSession.type = 'playback'` (iOS 17 o più), così Safari non zittisce i suoni col tasto del silenzioso (la musica di altre app si ferma, come con un video). Sui modelli più vecchi tiene in riproduzione un `<audio>` muto, che ha lo stesso effetto. I file JavaScript e il CSS si caricano con `?v=N` così dopo un aggiornamento il telefono non mescola file vecchi e nuovi. A ogni modifica si aumentano insieme `?v=N`, `APP_VERSION` in `js/app.js` e `version.json`: all'apertura (fuori dalla partita) il gioco legge `version.json` e, se online c'è una versione più nuova di quella in memoria, ricarica la pagina da solo. Il numero si vede in fondo alla schermata iniziale.

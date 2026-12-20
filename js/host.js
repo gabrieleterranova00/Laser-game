@@ -2,8 +2,8 @@
 // riceve i colpi dichiarati dai giocatori, controlla che siano validi,
 // aggiorna vita e punti e manda lo stato a tutti.
 
-import { WEAPONS, GADGETS, DEFAULT_SETTINGS, MAX_PLAYERS, weaponDamage, BOMB, teamMode, HEAD_MULT } from './data.js?v=23';
-import { makeKeys, open, matchShot } from './geo.js?v=23';
+import { WEAPONS, GADGETS, DEFAULT_SETTINGS, MAX_PLAYERS, weaponDamage, BOMB, teamMode, HEAD_MULT } from './data.js?v=24';
+import { makeKeys, open, matchShot } from './geo.js?v=24';
 
 const ZOMBIE_MAX = 70;
 const HUMAN_MAX = 100;
@@ -25,6 +25,8 @@ export class Host {
     this.onState = onState;
     this.onEvents = onEvents;
     this.events = [];
+    // tolti dall'host: non rientrano da soli (solo se rientrano loro col codice)
+    this.kicked = new Set();
     this.dirty = false;
     this.lastPub = 0;
     this.nextDropAt = 0;
@@ -154,6 +156,10 @@ export class Host {
 
     switch (m.t) {
       case 'join': {
+        if (!p && this.kicked.has(pid)) {
+          if (!m.manual) { this.publish('e', { t: 'ev', list: [{ t: 'kicked', who: pid, at: now }] }); return; }
+          this.kicked.delete(pid);
+        }
         if (!p) {
           const playing = s.players.filter(q => !q.spec).length;
           const spec = !!m.spec || s.phase !== 'lobby' || playing >= MAX_PLAYERS;
@@ -167,7 +173,7 @@ export class Host {
         break;
       }
       case 'hb': {
-        if (!p) { this.publish('e', { t: 'ev', list: [{ t: 'unknown', who: pid, at: now }] }); return; }
+        if (!p) { this.publish('e', { t: 'ev', list: [{ t: this.kicked.has(pid) ? 'kicked' : 'unknown', who: pid, at: now }] }); return; }
         if (Number.isFinite(m.shots) && m.round === s.round && m.shots > p.shots && s.phase !== 'lobby') { p.shots = Math.min(m.shots, 9999); this.mark(); }
         break;
       }
@@ -222,7 +228,14 @@ export class Host {
       case 'start': if (pid === this.pid) this.start(); break;
       case 'lobby': if (pid === this.pid) this.toLobby(); break;
       case 'stopGame': if (pid === this.pid && s.phase !== 'lobby') this.end(this.timeWinner(), true); break;
-      case 'kick': if (pid === this.pid && m.who !== this.pid) { s.players = s.players.filter(q => q.id !== m.who); this.mark(); } break;
+      case 'kick':
+        if (pid === this.pid && m.who !== this.pid && this.P(m.who)) {
+          this.kicked.add(m.who);
+          s.players = s.players.filter(q => q.id !== m.who);
+          this.emit({ t: 'kicked', who: m.who });
+          this.mark();
+        }
+        break;
     }
     this.flush();
   }
@@ -563,9 +576,12 @@ export class Host {
     const ps = this.participants();
     const st = s.settings;
     if (st.mode === 'team') {
-      const k = [0, 1].map(t => ps.filter(p => p.team === t).reduce((n, p) => n + p.kills, 0));
-      if (k[0] === k[1]) return { type: 'draw' };
-      return { type: 'team', team: k[0] > k[1] ? 0 : 1 };
+      // più eliminazioni; a pari, meno morti; poi più danni fatti (come in tutti contro tutti)
+      const sum = (t, k) => ps.filter(p => p.team === t).reduce((n, p) => n + (p[k] || 0), 0);
+      const sc = [0, 1].map(t => [sum(t, 'kills'), -sum(t, 'deaths'), sum(t, 'dmg')]);
+      const i = sc[0].findIndex((v, j) => v !== sc[1][j]);
+      if (i < 0) return { type: 'draw' };
+      return { type: 'team', team: sc[0][i] > sc[1][i] ? 0 : 1 };
     }
     if (st.mode === 'zombie') {
       return ps.some(p => !p.zombie) ? { type: 'humans' } : { type: 'zombies' };

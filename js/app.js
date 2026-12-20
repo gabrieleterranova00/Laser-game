@@ -1,17 +1,17 @@
-import { Net } from './net.js?v=23';
-import { Host, loadSavedHost, clearSavedHost } from './host.js?v=23';
-import { Camera } from './camera.js?v=23';
-import { Vision, chroma, colorDist } from './detect.js?v=23';
-import { Drones } from './drones.js?v=23';
-import { WeaponView } from './weapon.js?v=23';
-import { Geo, makeKeys, seal } from './geo.js?v=23';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=23';
-import { Defuser } from './defuser.js?v=23';
-import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=23';
+import { Net } from './net.js?v=24';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=24';
+import { Camera } from './camera.js?v=24';
+import { Vision, chroma, colorDist } from './detect.js?v=24';
+import { Drones } from './drones.js?v=24';
+import { WeaponView } from './weapon.js?v=24';
+import { Geo, makeKeys, seal } from './geo.js?v=24';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=24';
+import { Defuser } from './defuser.js?v=24';
+import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=24';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, teamMode,
   HEAD_MULT, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js?v=23';
+} from './data.js?v=24';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -219,7 +219,7 @@ async function enterRoom(code, asHost, opts = {}) {
     }
     syncRooms();
   } else {
-    send({ t: 'join', name: A.name, spec: !!opts.spec });
+    send({ t: 'join', name: A.name, spec: !!opts.spec, manual: true });
     A.lastJoinAsk = Date.now();
     const ok = await waitFor(() => me(), 9000);
     if (!ok) {
@@ -617,6 +617,11 @@ function onEvents(list) {
       case 'unknown':
         if (e.who === A.pid && !A.isHost) { A.lastJoinAsk = Date.now(); send({ t: 'join', name: A.name }); }
         break;
+      case 'kicked':
+        if (e.who === A.pid && !A.isHost && A.room) {
+          leaveRoom(true).then(() => { show('home'); modal('Sei fuori dalla stanza', '<p>Chi ha creato la partita ti ha tolto dalla stanza. Se è stato un errore, rientra con il codice.</p>', [{ label: 'Ok', primary: true }]); });
+        }
+        break;
     }
   }
 }
@@ -830,11 +835,11 @@ async function mainButton() {
       if (!r) return;
     } else if (noColor.length) {
       const r = await modal(s.settings.det === 'sagoma' ? 'Vestiti da registrare' : 'Magliette da registrare', s.settings.det === 'sagoma'
-        ? `<p>${esc(noColor.map(p => p.name).join(', '))} non ha ancora registrato i vestiti. Siete in tanti: senza il colore della maglia, quando c’è più di un avversario in giro il gioco non sa chi hai colpito.</p>`
-        : `<p>${esc(noColor.map(p => p.name).join(', '))} non ha ancora registrato la maglietta: nessuno potrà colpirlo.</p>`, [{ label: 'Aspetto', value: 0 }, { label: 'Avvia lo stesso', primary: true, value: 1 }]);
+        ? `<p>${esc(nameList(noColor))} ${noColor.length > 1 ? 'non hanno' : 'non ha'} ancora registrato i vestiti. Siete in tanti: senza il colore della maglia, quando c’è più di un avversario in giro il gioco non sa chi hai colpito.</p>`
+        : `<p>${esc(nameList(noColor))} ${noColor.length > 1 ? 'non hanno' : 'non ha'} ancora registrato la maglietta: nessuno potrà ${noColor.length > 1 ? 'colpirli' : 'colpirlo'}.</p>`, [{ label: 'Aspetto', value: 0 }, { label: 'Avvia lo stesso', primary: true, value: 1 }]);
       if (!r) return;
     } else if (notReady.length) {
-      const r = await modal('Non tutti sono pronti', `<p>${esc(notReady.map(p => p.name).join(', '))} non ha ancora detto di essere pronto.</p>`, [{ label: 'Aspetto', value: 0 }, { label: 'Avvia lo stesso', primary: true, value: 1 }]);
+      const r = await modal('Non tutti sono pronti', `<p>${esc(nameList(notReady))} ${notReady.length > 1 ? 'non hanno ancora detto di essere pronti' : 'non ha ancora detto di essere pronto'}.</p>`, [{ label: 'Aspetto', value: 0 }, { label: 'Avvia lo stesso', primary: true, value: 1 }]);
       if (!r) return;
     }
     unlockAudio();
@@ -869,6 +874,7 @@ async function enterCamera(mode) {
   A.aimHeld = null;
   A.hitPts = {};
   A.camEpoch = (A.camEpoch || 0) + 1;
+  A.camOk = false;
   A.xray = null;
   A.xs = { n: 0, hit: 0, ms: 0 };
   $('#btn-xray').hidden = mode !== 'practice';
@@ -923,6 +929,12 @@ async function enterCamera(mode) {
   if (mode === 'practice') vision.setMode(A.S?.settings.det || 'sagoma');
 }
 
+// "Gabri", "Gabri e Sofia", "Gabri, Sofia e Luca"
+function nameList(list) {
+  const n = list.map(p => p.name);
+  return n.length > 1 ? n.slice(0, -1).join(', ') + ' e ' + n[n.length - 1] : n.join('');
+}
+
 function isActiveParticipant() {
   const m = me();
   return !!(m && m.inGame);
@@ -937,7 +949,6 @@ function exitCamera() {
   A.firing = false;
   setAds(false);
   stopLoop();
-  leaveLandscape();
   cam.stop();
   if (drones) { drones.stop(); drones = null; }
   wake(false);
@@ -1014,6 +1025,8 @@ function loop(t) {
     if (A.aimHeld != null) setAds(true);
   }
 
+  if (cam.ready) A.camOk = true;
+  else if (A.camOk && !cam.starting && now - camTry > 3000 && document.visibilityState === 'visible') camBack();
   if (A.camMode === 'solo') {
     if (drones) drones.frame(dt, ctx, W, H);
   } else if (A.camMode === 'scan') {
@@ -1185,17 +1198,22 @@ function startReload(byTap = false) {
   buzz(15, byTap);
 }
 
-// telefono in orizzontale e a tutto schermo (dove il browser lo permette, es. Android)
+// Telefono in orizzontale e a tutto schermo, da solo, al primo tocco (dove il browser lo permette:
+// Android, iPad). Il browser lo concede solo durante un tocco vero: lo chiedo a ogni tocco finché
+// non è fatto (anche dopo che si è usciti con il gesto Indietro).
+let fsBusy = false;
 async function goLandscape() {
-  try {
-    const d = document.documentElement;
-    if (!document.fullscreenElement && d.requestFullscreen) await d.requestFullscreen({ navigationUI: 'hide' });
-  } catch (e) {}
+  // iPhone: Safari non lo permette (vedi sotto), inutile chiederlo a ogni tocco
+  if (fsBusy || IS_NATIVE || /iPhone|iPod/.test(navigator.userAgent)) return;
+  const d = document.documentElement;
+  const req = d.requestFullscreen || d.webkitRequestFullscreen;
+  const full = !!(document.fullscreenElement || document.webkitFullscreenElement);
+  if (full && /^landscape/.test(screen.orientation?.type || '')) return;
+  if (!req && !screen.orientation?.lock) return;
+  fsBusy = true;
+  try { if (!full && req) await req.call(d, { navigationUI: 'hide' }); } catch (e) {}
   try { await screen.orientation?.lock?.('landscape'); } catch (e) {}
-}
-function leaveLandscape() {
-  try { screen.orientation?.unlock?.(); } catch (e) {}
-  try { if (document.fullscreenElement) document.exitFullscreen(); } catch (e) {}
+  fsBusy = false;
 }
 
 // iPhone: in una scheda di Safari una pagina web non può nascondere le barre di Safari né quella
@@ -1203,7 +1221,9 @@ function leaveLandscape() {
 // dell'indirizzo; e se il telefono è davvero in orizzontale (blocco rotazione tolto), iOS
 // nasconde anche ora e batteria.
 const IS_IOS = /iPhone|iPod|iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-const IS_APP = navigator.standalone === true || matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches;
+// IS_NATIVE: dentro l'app Fotone per iPhone (cartella ios/), già a schermo intero e in orizzontale
+const IS_NATIVE = !!window.webkit?.messageHandlers?.fotone || /FotoneApp/.test(navigator.userAgent);
+const IS_APP = IS_NATIVE || navigator.standalone === true || matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches;
 function onceEvery(key, ms) {
   try {
     const t = +localStorage.getItem(key) || 0;
@@ -2236,8 +2256,18 @@ async function wake(on) {
   } catch (e) {}
 }
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && A.camMode) wake(true);
+  if (document.visibilityState === 'visible' && A.camMode) { wake(true); camBack(); }
 });
+// la fotocamera si è fermata (altra app, chiamata, schermo spento): la riaccendo appena si torna
+let camTry = 0;
+async function camBack() {
+  const ep = A.camEpoch;
+  if (!A.camMode || $('#v-game').classList.contains('spectate') || cam.denied) return;
+  camTry = performance.now();
+  const ok = await cam.resume();
+  if (A.camEpoch !== ep || !A.camMode) return;
+  $('#v-game').classList.toggle('no-cam', !ok);
+}
 
 // ---------------------------------------------------------------- eventi
 // dita appoggiate sullo schermo adesso: il "tic" del tocco vero su iPhone c'è solo con un dito
@@ -2247,9 +2277,9 @@ const oneFinger = () => touchesDown.size <= 1;
 document.addEventListener('pointerdown', e => {
   touchesDown.add(e.pointerId);
   unlockAudio();
-  // su Android: tutto schermo e orizzontale quando entri in gioco
-  if (A.view === 'game' || e.target.closest?.('[data-act="main"],[data-act="solo"],[data-act="practice"]')) goLandscape();
 }, { capture: true, passive: true });
+// col dito il browser dà il permesso per lo schermo intero al rilascio, non alla pressione
+document.addEventListener('pointerup', e => { if (e.pointerType !== 'mouse') goLandscape(); }, { capture: true, passive: true });
 
 document.addEventListener('click', async e => {
   const t = e.target.closest('[data-act],[data-set],[data-gad]');
@@ -2307,7 +2337,13 @@ document.addEventListener('click', async e => {
       break;
     }
     case 'main': askMotion(); mainButton(); break;
-    case 'kick': send({ t: 'kick', who: t.dataset.who }); break;
+    case 'kick': {
+      const who = P(t.dataset.who);
+      if (!who) break;
+      const ok = await modal(`Togliere ${who.name}?`, `<p>${esc(who.name)} esce dalla stanza. Potrà rientrare solo inserendo di nuovo il codice.</p>`, [{ label: 'Annulla', value: 0 }, { label: 'Togli', primary: true, value: 1 }]);
+      if (ok) send({ t: 'kick', who: who.id });
+      break;
+    }
     case 'team': send({ t: 'set', team: Number(t.dataset.team) }); break;
     case 'mk': send({ t: 'set', mk: Number(t.dataset.mk) }); break;
     case 'spec': send({ t: 'set', spec: t.dataset.val === '1', ready: false }); break;
@@ -2504,7 +2540,7 @@ window.addEventListener('beforeunload', () => {
 // ---------------------------------------------------------------- versione
 // Il telefono tiene in memoria la pagina per un po': se online c'è una versione più nuova, la
 // ricarico con un indirizzo diverso, così arriva quella giusta. Mai durante una partita.
-const APP_VERSION = 23;
+const APP_VERSION = 24;
 async function checkUpdate() {
   if (A.camMode || A.room) return;
   try {
