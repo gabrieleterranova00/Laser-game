@@ -4,7 +4,45 @@ let ctx = null;
 let master = null;
 let muted = false;
 
+const IOS = typeof navigator !== 'undefined' && (/iPhone|iPod|iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+
+// iPhone col silenzioso: di solito Safari zittisce i suoni della pagina. Dicendo a Safari che è
+// "riproduzione" (come un video) i suoni si sentono anche col tasto del silenzioso.
+// Su iOS più vecchi (senza audioSession) basta tenere in riproduzione un <audio> muto.
+let keepAlive = null;
+function soundEvenIfSilent() {
+  try {
+    if (navigator.audioSession) {
+      if (navigator.audioSession.type !== 'playback') navigator.audioSession.type = 'playback';
+      return;
+    }
+    if (!IOS) return;
+    if (!keepAlive) {
+      keepAlive = document.createElement('audio');
+      keepAlive.setAttribute('x-webkit-airplay', 'deny');
+      keepAlive.setAttribute('playsinline', '');
+      keepAlive.preload = 'auto';
+      keepAlive.loop = true;
+      keepAlive.src = silentWav();
+    }
+    if (keepAlive.paused) keepAlive.play().catch(() => {});
+  } catch (e) {}
+}
+// mezzo secondo di silenzio in WAV, creato qui (niente file da scaricare)
+function silentWav() {
+  const rate = 8000, n = 4000, b = new Uint8Array(44 + n), v = new DataView(b.buffer);
+  const str = (o, t) => [...t].forEach((c, i) => b[o + i] = c.charCodeAt(0));
+  str(0, 'RIFF'); v.setUint32(4, 36 + n, true); str(8, 'WAVEfmt '); v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true); v.setUint32(28, rate, true);
+  v.setUint16(32, 1, true); v.setUint16(34, 8, true); str(36, 'data'); v.setUint32(40, n, true);
+  b.fill(128, 44);
+  let bin = '';
+  b.forEach(x => bin += String.fromCharCode(x));
+  return 'data:audio/wav;base64,' + btoa(bin);
+}
+
 export function unlockAudio() {
+  soundEvenIfSilent();
   try {
     if (!ctx) {
       ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -108,6 +146,28 @@ export const sfx = {
 };
 
 // ---------------------------------------------------------------- vibrazione
+// Da iOS 26.5 l'interruttore vibra solo se lo tocca davvero il dito, non se lo "clicca" il codice.
+// Per questo sopra FUOCO, RICARICA e lo schermo c'è un'etichetta trasparente collegata a un
+// interruttore nascosto: il tocco vero lo fa scattare e l'iPhone dà il suo "tic" (al rilascio).
+let tapHaptics = false;
+export function hapticSurface(host) {
+  if (!IOS || !host) return null;
+  const i = document.createElement('input');
+  i.type = 'checkbox';
+  i.setAttribute('switch', '');
+  if (!('switch' in i) || i.switch !== true) return null;
+  i.tabIndex = -1;
+  i.style.cssText = 'position:absolute;width:1px;height:1px;margin:0;visibility:hidden';
+  i.addEventListener('click', e => e.stopPropagation());
+  const l = document.createElement('label');
+  l.className = 'hx';
+  l.setAttribute('aria-hidden', 'true');
+  l.appendChild(i);
+  host.appendChild(l);
+  tapHaptics = true;
+  return l;
+}
+
 // Android: navigator.vibrate (durata in millisecondi).
 // iPhone: Safari non ha navigator.vibrate, ma da iOS 18 un interruttore (<input switch>) fa un
 // piccolo "tic" del motore di vibrazione quando cambia: lo tocchiamo di nascosto.
@@ -149,15 +209,19 @@ const HAPTIC = {
   die: [[200, 100, 300], 3, 140],
 };
 
-export function haptic(kind) {
+// byTap: lo sparo viene da un tocco su FUOCO o sullo schermo. Su iPhone il tic lo dà già il
+// tocco vero (vedi sopra): non ne aggiungo un altro.
+export function haptic(kind, byTap = false) {
   const h = HAPTIC[kind];
   if (!h) return;
   if (canVibrate) { try { navigator.vibrate(h[0]); } catch (e) {} return; }
+  if (byTap && tapHaptics) return;
   ticks(h[1], h[2] || 80);
 }
 
-export function buzz(pattern) {
+export function buzz(pattern, byTap = false) {
   if (canVibrate) { try { navigator.vibrate(pattern); } catch (e) {} return; }
+  if (byTap && tapHaptics) return;
   // iPhone: un tic, due se la vibrazione era lunga
   const total = Array.isArray(pattern) ? pattern.reduce((a, b) => a + b, 0) : pattern;
   ticks(total >= 150 ? 2 : 1, 90);

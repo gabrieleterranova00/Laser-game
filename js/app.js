@@ -1,17 +1,17 @@
-import { Net } from './net.js?v=17';
-import { Host, loadSavedHost, clearSavedHost } from './host.js?v=17';
-import { Camera } from './camera.js?v=17';
-import { Vision, chroma, colorDist } from './detect.js?v=17';
-import { Drones } from './drones.js?v=17';
-import { WeaponView } from './weapon.js?v=17';
-import { Geo, makeKeys, seal } from './geo.js?v=17';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=17';
-import { Defuser } from './defuser.js?v=17';
-import { sfx, buzz, haptic, unlockAudio } from './audio.js?v=17';
+import { Net } from './net.js?v=18';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=18';
+import { Camera } from './camera.js?v=18';
+import { Vision, chroma, colorDist } from './detect.js?v=18';
+import { Drones } from './drones.js?v=18';
+import { WeaponView } from './weapon.js?v=18';
+import { Geo, makeKeys, seal } from './geo.js?v=18';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=18';
+import { Defuser } from './defuser.js?v=18';
+import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=18';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, teamMode,
   HEAD_MULT, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js?v=17';
+} from './data.js?v=18';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -1148,7 +1148,7 @@ function setAds(on) {
   $('#btn-aim').classList.toggle('on', on);
 }
 
-function startReload() {
+function startReload(byTap = false) {
   const w = WEAPONS[curWeapon()];
   if (A.reloadUntil || A.ammo >= w.mag) return;
   if (!canShoot()) return;
@@ -1157,7 +1157,7 @@ function startReload() {
   A.firing = A.firing && w.auto ? A.firing : false;
   setAds(false);
   gun.startReload(now, w.reload * 1000);
-  buzz(15);
+  buzz(15, byTap);
 }
 
 // telefono in orizzontale e a tutto schermo (dove il browser lo permette, es. Android)
@@ -1354,7 +1354,7 @@ function fire(tap, manual = false) {
   if (!inf) A.ammo--;
   if (A.ammo <= Math.ceil(w.mag * 0.25) && A.ammo > 0 && !A.lowWarned) { A.lowWarned = true; sfx.lowAmmo(); }
   sfx.shot(wk);
-  haptic(w.kick >= 1 ? 'shotHeavy' : 'shot');
+  haptic(w.kick >= 1 ? 'shotHeavy' : 'shot', manual && oneFinger());
 
   // senza mirare i colpi vanno un po' a caso intorno al centro; mirando vanno dritti
   const W = canvas.clientWidth, H = canvas.clientHeight;
@@ -2105,7 +2105,12 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // ---------------------------------------------------------------- eventi
+// dita appoggiate sullo schermo adesso: il "tic" del tocco vero su iPhone c'è solo con un dito
+const touchesDown = new Set();
+['pointerup', 'pointercancel'].forEach(ev => document.addEventListener(ev, e => touchesDown.delete(e.pointerId), { capture: true, passive: true }));
+const oneFinger = () => touchesDown.size <= 1;
 document.addEventListener('pointerdown', e => {
+  touchesDown.add(e.pointerId);
   unlockAudio();
   // su Android: tutto schermo e orizzontale quando entri in gioco
   if (A.view === 'game' || e.target.closest?.('[data-act="main"],[data-act="solo"],[data-act="practice"]')) goLandscape();
@@ -2251,8 +2256,15 @@ const aimUp = e => {
 ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev => aimBtn.addEventListener(ev, aimUp));
 $('#btn-reload').addEventListener('pointerdown', e => {
   e.preventDefault();
-  startReload();
+  startReload(oneFinger());
 });
+
+// iPhone: la vibrazione parte solo dal tocco vero del dito (vedi audio.js). Etichette trasparenti
+// sopra FUOCO, RICARICA e su tutto lo schermo (sotto i pulsanti).
+const hxFire = hapticSurface($('#fire'));
+hapticSurface($('#btn-reload'));
+const hxScreen = hapticSurface($('#v-game'));
+if (hxScreen) { hxScreen.classList.add('hx-screen'); canvas.after(hxScreen); }
 
 $('#gads').addEventListener('pointerdown', e => {
   const b = e.target.closest('[data-gad]');
@@ -2261,8 +2273,11 @@ $('#gads').addEventListener('pointerdown', e => {
 
 // iPhone: toccando in fretta (o con due dita) Safari ingrandisce la pagina. Durante la partita no:
 // lo schermo deve restare fermo.
+// (sulle etichette della vibrazione no: il tocco deve arrivare fino in fondo, altrimenti niente "tic";
+// lì il doppio tocco è già bloccato da touch-action)
+const onHx = e => !!e.target.closest?.('.hx');
 ['#fire', '#btn-aim', '#btn-reload', '#btn-plant', '#gads', '#overlay'].forEach(sel => {
-  $(sel).addEventListener('touchstart', e => e.preventDefault(), { passive: false });
+  $(sel).addEventListener('touchstart', e => { if (!onHx(e)) e.preventDefault(); }, { passive: false });
 });
 document.addEventListener('gesturestart', e => e.preventDefault(), { passive: false });
 document.addEventListener('gesturechange', e => e.preventDefault(), { passive: false });
@@ -2270,14 +2285,15 @@ document.addEventListener('touchstart', e => { if (A.camMode && e.touches.length
 let lastTouchEnd = 0;
 document.addEventListener('touchend', e => {
   const now = Date.now();
-  if (A.camMode && now - lastTouchEnd < 400) e.preventDefault();
+  if (A.camMode && now - lastTouchEnd < 400 && !onHx(e)) e.preventDefault();
   lastTouchEnd = now;
 }, { passive: false });
 
 const fireBtn = $('#fire');
 fireBtn.addEventListener('pointerdown', e => {
   e.preventDefault();
-  fireBtn.setPointerCapture?.(e.pointerId);
+  // con l'etichetta della vibrazione il dito resta già "agganciato" a lei (e il tocco deve finire lì)
+  if (!hxFire) fireBtn.setPointerCapture?.(e.pointerId);
   A.firing = true;
   fireBtn.classList.add('down');
   fire(null, true);
@@ -2305,13 +2321,15 @@ plantBtn.addEventListener('pointerdown', e => {
 }));
 
 // toccare lo schermo spara (senza giroscopio, nell'allenamento colpisce il punto toccato)
-canvas.addEventListener('pointerdown', e => {
+const screenDown = e => {
   if (A.camMode === 'solo' && drones && !drones.gyro) {
     fire(toGame(e), true);
   } else if (A.camMode === 'game' || A.camMode === 'practice' || A.camMode === 'solo') {
     fire(null, true);
   }
-});
+};
+canvas.addEventListener('pointerdown', screenDown);
+if (hxScreen) hxScreen.addEventListener('pointerdown', screenDown);
 
 $('#print-size').addEventListener('click', e => {
   const b = e.target.closest('[data-size]');
@@ -2343,7 +2361,7 @@ window.addEventListener('beforeunload', () => {
 // ---------------------------------------------------------------- versione
 // Il telefono tiene in memoria la pagina per un po': se online c'è una versione più nuova, la
 // ricarico con un indirizzo diverso, così arriva quella giusta. Mai durante una partita.
-const APP_VERSION = 17;
+const APP_VERSION = 18;
 async function checkUpdate() {
   if (A.camMode || A.room) return;
   try {
