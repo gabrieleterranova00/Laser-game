@@ -797,8 +797,10 @@ function updateReticle(aim) {
     if (A.camMode === 'game') {
       const m = me();
       if (canHurt(m, t)) lock = isActive(t); else friend = true;
-      name = t.name + (friend ? ' · alleato' : !isActive(t) ? ' · eliminato' : '');
-    } else { lock = true; name = t.name; }
+      const tag = friend ? 'alleato' : !isActive(t) ? 'eliminato' : '';
+      // con i bersagli stampati il nome è già scritto sopra il foglio
+      name = vision.mode === 'marker' ? (tag ? `${t.name} · ${tag}` : '') : t.name + (tag ? ' · ' + tag : '');
+    } else { lock = true; name = vision.mode === 'marker' ? '' : t.name; }
   } else if (aim && aim.mk != null) {
     name = `Bersaglio n° ${aim.mk + 1}`;
   }
