@@ -1568,6 +1568,21 @@ $('#gads').addEventListener('pointerdown', e => {
   if (b) { e.preventDefault(); useGadget(Number(b.dataset.gad)); }
 });
 
+// iPhone: toccando in fretta (o con due dita) Safari ingrandisce la pagina. Durante la partita no:
+// lo schermo deve restare fermo.
+['#fire', '#btn-aim', '#btn-reload', '#gads', '#overlay'].forEach(sel => {
+  $(sel).addEventListener('touchstart', e => e.preventDefault(), { passive: false });
+});
+document.addEventListener('gesturestart', e => e.preventDefault(), { passive: false });
+document.addEventListener('gesturechange', e => e.preventDefault(), { passive: false });
+document.addEventListener('touchstart', e => { if (A.camMode && e.touches.length > 1) e.preventDefault(); }, { passive: false });
+let lastTouchEnd = 0;
+document.addEventListener('touchend', e => {
+  const now = Date.now();
+  if (A.camMode && now - lastTouchEnd < 400) e.preventDefault();
+  lastTouchEnd = now;
+}, { passive: false });
+
 const fireBtn = $('#fire');
 fireBtn.addEventListener('pointerdown', e => {
   e.preventDefault();
