@@ -162,6 +162,12 @@ input[type=text], input:not([type]), .field input {
 .hint { font-size: 14px; color: var(--mute); margin: 8px 0 0; }
 .warnbox { font-size: 14px; color: var(--gold); background: rgba(255, 201, 64, .1); border-radius: 12px; padding: 10px 12px; margin-top: 10px; }
 .colorline { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.gps-st { display: grid; gap: 6px; font-size: 15px; background: rgba(255, 255, 255, .04); border-radius: 12px; padding: 10px 12px; }
+.gps-st b.ok { color: var(--mint); }
+.gps-st b.warn { color: var(--gold); }
+.gps-st b.bad { color: #ff6b81; }
+.gps-st .btn { justify-self: start; margin-top: 4px; }
+.badge svg { width: 22px; height: 22px; }
 .swatch-big { width: 56px; height: 56px; border-radius: 14px; border: 3px solid #fff; background: var(--c); flex: none; }
 .swatch-big.empty { background: repeating-linear-gradient(45deg, #333b4a 0 6px, #2a3140 6px 12px); border-color: #4a5468; }
 .toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; }

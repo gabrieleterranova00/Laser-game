@@ -4,6 +4,7 @@ import { Camera } from './camera.js';
 import { Vision, chroma, colorDist } from './detect.js';
 import { Drones } from './drones.js';
 import { WeaponView } from './weapon.js';
+import { Geo, makeKeys, seal } from './geo.js';
 import { sfx, buzz, unlockAudio } from './audio.js';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS,
@@ -64,6 +65,7 @@ const canvas = $('#overlay');
 const ctx = canvas.getContext('2d');
 const fxCanvas = $('#fx');
 const fctx = fxCanvas.getContext('2d');
+const geo = new Geo();
 const gun = new WeaponView($('#gunhost'));
 let drones = null;
 
@@ -311,6 +313,14 @@ function onState(s) {
   if (A.boardOpen) renderBoard();
 }
 
+const NOHIT = {
+  nobody: 'Non è un giocatore',
+  dead: 'È già eliminato',
+  ally: 'È un alleato!',
+  mypos: 'Aspetto la tua posizione GPS…',
+  compass: 'Bussola non disponibile',
+};
+
 function onEvents(list) {
   const m = me();
   for (const e of list) {
@@ -324,6 +334,9 @@ function onEvents(list) {
           popMsg(`-${e.dmg}`, pColor(to));
           hitAnim('hit');
         }
+        break;
+      case 'nohit':
+        if (e.to === A.pid) popMsg(NOHIT[e.why] || 'Non è un giocatore', e.why === 'ally' ? '#33e1c1' : '#c9d2dc');
         break;
       case 'blocked':
         if (e.by === A.pid) popMsg('Ha lo scudo!', '#9cc8ff');
@@ -396,6 +409,7 @@ function renderLobby() {
     let badge;
     if (p.spec) badge = `<span class="badge empty">${icon('board')}</span>`;
     else if (st.det === 'color') badge = p.col ? `<span class="badge swatch" style="--c:${esc(p.col.hex)}"></span>` : `<span class="badge empty">?</span>`;
+    else if (st.det === 'gps') badge = p.gps ? `<span class="badge" style="--c:${p.gps <= 20 ? '#33e1c1' : '#ffc940'}" title="GPS ±${p.gps} m">${icon('gps')}</span>` : `<span class="badge empty">${icon('gps')}</span>`;
     else badge = `<span class="badge" style="--c:${MARKER_COLORS[p.mk]}">${p.mk + 1}</span>`;
     const tags = [isMe ? 'tu' : '', isHostP ? 'host' : '', p.spec ? 'arbitro' : WEAPONS[p.lo.w]?.name].filter(Boolean).join(' · ');
     const team = st.mode === 'team' && !p.spec ? `<span class="pill t${p.team}">${TEAM_NAMES[p.team]}</span>` : '';
@@ -451,6 +465,9 @@ function renderMySetup() {
     const taken = new Set(s.players.filter(p => p.id !== m.id).map(p => p.mk));
     h += `<h4>Il tuo bersaglio</h4><div class="nums">${MARKER_COLORS.map((c, i) => `<button style="--c:${c}" data-act="mk" data-mk="${i}" class="${m.mk === i ? 'on' : ''}" ${taken.has(i) ? 'disabled' : ''} aria-label="Bersaglio ${i + 1}">${i + 1}</button>`).join('')}</div>
       <p class="hint">Attacca sul petto e sulla schiena il foglio con il numero ${m.mk + 1}. <button class="btn sm" data-act="print">${icon('print')}Stampa i bersagli</button></p>`;
+  } else if (st.det === 'gps') {
+    h += `<h4>Posizione e bussola</h4><div id="gps-st" class="gps-st">${gpsStatusHtml()}</div>
+      <p class="hint">I colpi contano solo sulle persone che hanno il telefono in partita in quella direzione: chi non gioca non prende danni. Funziona all’aperto (al chiuso il GPS non è preciso).</p>`;
   } else {
     const col = m.col;
     let warn = '';
@@ -475,6 +492,12 @@ function renderMySetup() {
   box.innerHTML = h;
 }
 
+const DET_DESC = {
+  marker: 'Il più preciso: ognuno porta un foglio con il suo numero.',
+  color: 'Niente da stampare: ognuno indossa un colore diverso e lo registra. Funziona meglio con luce buona e colori accesi.',
+  gps: 'Niente da stampare: il gioco riconosce le persone e, con GPS e bussola dei telefoni, capisce chi sta giocando. Se colpisci chi non gioca non succede niente. Solo all’aperto.',
+};
+
 function seg(key, opts, cur, disabled = []) {
   return `<div class="seg">${opts.map(([v, l]) => `<button data-set="${key}" data-val="${v}" class="${String(cur) === String(v) ? 'on' : ''}" ${disabled.includes(v) ? 'disabled' : ''}>${l}</button>`).join('')}</div>`;
 }
@@ -484,8 +507,8 @@ function renderHostSettings() {
   const z = st.mode === 'zombie';
   let h = '<h3>Impostazioni della partita</h3>';
   h += `<h4>Modalità</h4>${seg('mode', Object.entries(MODES).map(([k, m]) => [k, m.name]), st.mode)}<p class="mode-desc">${MODES[st.mode].desc}</p>`;
-  h += `<h4>Come vi riconoscete</h4>${seg('det', [['marker', 'Bersagli stampati'], ['color', 'Magliette colorate']], st.det)}
-    <p class="mode-desc">${st.det === 'marker' ? 'Il più preciso: ognuno porta un foglio con il suo numero.' : 'Niente da stampare: ognuno indossa un colore diverso e lo registra. Funziona meglio con luce buona e colori accesi.'}</p>`;
+  h += `<h4>Come vi riconoscete</h4>${seg('det', [['marker', 'Bersagli stampati'], ['color', 'Magliette colorate'], ['gps', 'Persone + posizione']], st.det)}
+    <p class="mode-desc">${DET_DESC[st.det]}</p>`;
   if (!z) h += `<h4>Vite</h4>${seg('lives', [[1, '1'], [3, '3'], [5, '5'], [0, 'Infinite']], st.lives)}`;
   h += `<h4>Durata</h4>${seg('time', [[180, '3 min'], [300, '5 min'], [600, '10 min'], [0, 'Senza limite']], st.time, z ? [0] : [])}`;
   h += `<h4>Rientro dopo l’eliminazione</h4>${seg('resp', [[5, '5 s'], [8, '8 s'], [15, '15 s'], [30, '30 s']], st.resp)}`;
@@ -519,7 +542,11 @@ async function mainButton() {
     const ps = s.players.filter(p => !p.spec && p.on);
     const notReady = ps.filter(p => p.id !== s.hostPid && !p.ready);
     const noColor = s.settings.det === 'color' ? ps.filter(p => !p.col) : [];
-    if (noColor.length) {
+    const noGps = s.settings.det === 'gps' ? ps.filter(p => !p.gps) : [];
+    if (noGps.length) {
+      const r = await modal('Posizione mancante', `<p>Non ho ancora la posizione GPS di ${esc(noGps.map(p => p.name).join(', '))}: finché non arriva nessuno potrà colpirlo. Controllate di aver dato il permesso alla posizione e di essere all’aperto.</p>`, [{ label: 'Aspetto', value: 0 }, { label: 'Avvia lo stesso', primary: true, value: 1 }]);
+      if (!r) return;
+    } else if (noColor.length) {
       const r = await modal('Magliette da registrare', `<p>${esc(noColor.map(p => p.name).join(', '))} non ha ancora registrato la maglietta: nessuno potrà colpirlo.</p>`, [{ label: 'Aspetto', value: 0 }, { label: 'Avvia lo stesso', primary: true, value: 1 }]);
       if (!r) return;
     } else if (notReady.length) {
@@ -935,6 +962,9 @@ function fire(tap) {
   let t = null, aim = null;
   if (A.camMode === 'solo') {
     hit = drones.fire(tol, pt, !!tap);
+  } else if (vision.mode === 'gps') {
+    aim = vision.hitAt(px, py, tol);
+    hit = !!aim;
   } else {
     aim = vision.hitAt(px, py, tol);
     t = aim && aim.pid ? P(aim.pid) : null;
@@ -949,6 +979,20 @@ function fire(tap) {
     if (hit) { hitAnim('hit', pt); sfx.hitConfirm(); }
     return;
   }
+  if (vision.mode === 'gps') {
+    if (!aim) return;
+    const sh = shotDir(px, aim.box);
+    if (A.camMode === 'practice') {
+      hitAnim('hit', pt);
+      sfx.hitConfirm();
+      popMsg(sh.h === null ? 'Persona colpita' : `Persona colpita · verso ${dirName(sh.h)}`, '#fff');
+      return;
+    }
+    if (sh.h === null) { popMsg(NOHIT.compass, '#ffc940'); return; }
+    // chi è lo decide l'host con le posizioni dei telefoni
+    send({ t: 'gshot', w: wk, r: aim.r, h: Math.round(sh.h * 10) / 10, d: sh.d });
+    return;
+  }
   if (!t) return;
   if (A.camMode === 'practice') {
     hitAnim('hit', pt);
@@ -961,6 +1005,65 @@ function fire(tap) {
   send({ t: 'hit', target: t.id, w: wk, r: aim.r });
   hitAnim('hit', pt);
 }
+
+// direzione (gradi da nord) del punto colpito e distanza stimata dall'altezza della persona
+function shotDir(px, box) {
+  const g = cam.geom();
+  const f = Math.max(g.vw, g.vh) * 0.74 * g.k; // focale in pixel dello schermo (campo visivo ~68°)
+  const hd = geo.heading;
+  const h = hd === null ? null : (hd + Math.atan((px - g.W / 2) / f) * 180 / Math.PI + 360) % 360;
+  let d = null;
+  if (box && box.y > 4 && box.y + box.h < g.H - 4 && box.h > 10) d = Math.round((1.7 * f / box.h) * 10) / 10;
+  return { h, d };
+}
+
+const DIRS = ['nord', 'nord-est', 'est', 'sud-est', 'sud', 'sud-ovest', 'ovest', 'nord-ovest'];
+function dirName(h) {
+  return `${DIRS[Math.round(h / 45) % 8]} (${Math.round(h)}°)`;
+}
+
+// ---------------------------------------------------------------- posizione (metodo "Persone + posizione")
+function gpsWanted() {
+  const s = A.S, m = me();
+  return !!(A.room && s && s.settings.det === 'gps' && m && !m.spec);
+}
+
+function gpsStatusHtml() {
+  const f = geo.fresh;
+  let pos;
+  if (geo.err === 'denied') pos = '<b class="bad">negata</b> · dai il permesso alla posizione per questo sito nelle impostazioni del browser';
+  else if (geo.err === 'nosupport') pos = '<b class="bad">non disponibile</b> su questo telefono';
+  else if (!f) pos = '<b class="warn">la sto cercando…</b>';
+  else if (f.ac <= 20) pos = `<b class="ok">ok</b> · precisione ${Math.round(f.ac)} m`;
+  else pos = `<b class="warn">poco precisa</b> · ${Math.round(f.ac)} m: vai all’aperto`;
+  const hd = geo.heading;
+  const comp = hd === null ? '<b class="warn">alza il telefono e muovilo un po’</b>' : `<b class="ok">ok</b> · la fotocamera guarda verso ${dirName(hd)}`;
+  const btn = geo.err || !f || hd === null ? `<button class="btn sm" data-act="gps">${icon('gps')}Attiva posizione e bussola</button>` : '';
+  return `<div>Posizione: ${pos}</div><div>Bussola: ${comp}</div>${btn}`;
+}
+
+let gpsLastSend = 0;
+async function gpsTick() {
+  if (!gpsWanted()) { if (geo.on) geo.stop(); return; }
+  if (!geo.on && geo.err !== 'denied' && geo.err !== 'nosupport') geo.start();
+  const el = $('#gps-st');
+  if (el) el.innerHTML = gpsStatusHtml();
+  const f = geo.fresh;
+  if (!f) return;
+  const now = Date.now();
+  if (now - gpsLastSend < (A.S.phase === 'play' ? 900 : 2500)) return;
+  gpsLastSend = now;
+  const v = { la: f.la, lo: f.lo, ac: Math.round(f.ac * 10) / 10 };
+  if (A.isHost) { send({ t: 'pos', me: v }); return; }
+  if (!A.S.hk || !A.net) return;
+  try {
+    if (!A.keys) A.keys = makeKeys();
+    const keys = await A.keys;
+    if (!keys) return;
+    send({ t: 'pos', ...(await seal(keys, A.S.hk, v)) });
+  } catch (e) {}
+}
+setInterval(gpsTick, 500);
 
 function renderGads() {
   const gs = curGadgets();
@@ -1095,6 +1198,12 @@ function renderHud() {
   if (m.shieldUntil > hn) chips.push(`<span class="chip scudo">${icon('scudo')}${Math.ceil((m.shieldUntil - hn) / 1000)}</span>`);
   if (m.odUntil > hn) chips.push(`<span class="chip potenza">${icon('potenza')}×2 ${Math.ceil((m.odUntil - hn) / 1000)}</span>`);
   if (A.frozenUntil > now) chips.push(`<span class="chip gelo">${icon('gelo')}${Math.ceil((A.frozenUntil - now) / 1000)}</span>`);
+  if (st.det === 'gps') {
+    const f = geo.fresh;
+    if (!f) chips.push('<span class="chip" style="color:#ffc940">Niente GPS</span>');
+    else if (f.ac > 20) chips.push(`<span class="chip" style="color:#ffc940">GPS ±${Math.round(f.ac)} m</span>`);
+    if (geo.heading === null) chips.push('<span class="chip" style="color:#ffc940">Niente bussola</span>');
+  }
   if (!A.isHost && Date.now() - A.lastStateAt > 8000) chips.push('<span class="chip" style="color:#ff6b81">L’host non risponde</span>');
   const ch = chips.join('');
   if (A._ch !== ch) { A._ch = ch; $('#chips').innerHTML = ch; }
@@ -1407,6 +1516,12 @@ document.addEventListener('click', async e => {
       break;
     }
     case 'practice': askMotion(); enterCamera('practice'); break;
+    case 'gps':
+      try { if (typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission) DeviceOrientationEvent.requestPermission().catch(() => {}); } catch (e) {}
+      geo.err = null;
+      geo.start();
+      gpsTick();
+      break;
     case 'calib': askMotion(); enterCamera('calib'); break;
     case 'calib-go': doCalib(); break;
     case 'calib-cancel': exitCamera(); show('lobby'); renderLobby(); break;

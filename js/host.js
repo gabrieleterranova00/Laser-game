@@ -3,6 +3,7 @@
 // aggiorna vita e punti e manda lo stato a tutti.
 
 import { WEAPONS, GADGETS, DEFAULT_SETTINGS, MAX_PLAYERS, weaponDamage } from './data.js';
+import { makeKeys, open, matchShot } from './geo.js';
 
 const ZOMBIE_MAX = 70;
 const HUMAN_MAX = 100;
@@ -13,6 +14,8 @@ const clampInt = (v, lo, hi, def) => {
   return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : def;
 };
 const rand = (a, b) => a + Math.random() * (b - a);
+// precisione del GPS a scalini (così lo stato non cambia di continuo)
+const gpsBucket = (ac) => [3, 5, 10, 20, 40, 60].find(x => ac <= x) || 99;
 
 export class Host {
   constructor({ room, pid, name, publish, onState, onEvents, saved }) {
@@ -44,6 +47,10 @@ export class Host {
       };
       this.addPlayer(pid, name, false);
     }
+    // posizioni GPS dei giocatori: solo in memoria, mai nello stato condiviso
+    this.pos = new Map();
+    this.keys = null;
+    makeKeys().then((k) => { if (k) { this.keys = k; this.state.hk = k.pub; this.mark(); } }).catch(() => {});
     this.timer = setInterval(() => this.tick(), 200);
     this.flush(true);
   }
@@ -193,6 +200,13 @@ export class Host {
         break;
       }
       case 'hit': this.onHit(p, this.P(m.target), m); break;
+      case 'gshot': this.onGpsShot(p, m); break;
+      case 'pos': {
+        if (!p) return;
+        if (m.me && pid === this.pid) this.setPos(p, m.me);
+        else if (m.c && this.keys) open(this.keys, m).then((v) => { this.setPos(p, v); this.flush(); }).catch(() => {});
+        break;
+      }
       case 'gad': this.onGadget(p, m.g); break;
       case 'claim': this.onClaim(p, m.id); break;
       // comandi del solo host (arrivano in locale)
@@ -210,7 +224,7 @@ export class Host {
     if (s.phase !== 'lobby' || !n) return;
     const o = s.settings;
     if (['ffa', 'team', 'zombie'].includes(n.mode)) o.mode = n.mode;
-    if (['marker', 'color'].includes(n.det)) o.det = n.det;
+    if (['marker', 'color', 'gps'].includes(n.det)) o.det = n.det;
     if (n.lives !== undefined) o.lives = clampInt(n.lives, 0, 20, 3);
     if (n.time !== undefined) o.time = clampInt(n.time, 0, 3600, 300);
     if (n.resp !== undefined) o.resp = clampInt(n.resp, 3, 60, 8);
@@ -312,6 +326,38 @@ export class Host {
     if (b.hp <= 0) this.kill(a, b);
   }
 
+  // ---- metodo "Persone + posizione" ----
+  setPos(p, v) {
+    if (!v || ![v.la, v.lo, v.ac].every(Number.isFinite) || Math.abs(v.la) > 90 || Math.abs(v.lo) > 180 || v.ac <= 0) return;
+    this.pos.set(p.id, { la: v.la, lo: v.lo, ac: Math.min(v.ac, 5000), at: Date.now() });
+    const g = gpsBucket(v.ac);
+    if (p.gps !== g) { p.gps = g; this.mark(); }
+  }
+
+  freshPos(id) {
+    const q = this.pos.get(id);
+    return q && Date.now() - q.at < 12000 && q.ac <= 60 ? q : null;
+  }
+
+  // Un giocatore ha colpito una persona: è uno che gioca? Lo dice la posizione dei telefoni.
+  onGpsShot(a, m) {
+    const s = this.state;
+    if (s.phase !== 'play' || !this.active(a)) return;
+    const nope = (why, who) => this.emit({ t: 'nohit', to: a.id, why, who });
+    const pa = this.freshPos(a.id);
+    if (!pa) return nope('mypos');
+    if (!Number.isFinite(m.h)) return nope('compass');
+    const cands = s.players
+      .filter(b => b !== a && b.inGame && !b.out)
+      .map(b => ({ b, pos: this.freshPos(b.id) }))
+      .filter(c => c.pos);
+    const best = matchShot(pa, { h: m.h, d: Number.isFinite(m.d) ? m.d : 0 }, cands);
+    if (!best) return nope('nobody');
+    if (best.b.dead) return nope('dead', best.b.id);
+    if (!this.canHurt(a, best.b)) return nope('ally', best.b.id);
+    this.onHit(a, best.b, { r: m.r });
+  }
+
   kill(a, b) {
     const s = this.state;
     const st = s.settings;
@@ -372,6 +418,7 @@ export class Host {
     const now = Date.now();
     for (const p of s.players) {
       if (p.id !== this.pid && p.on && now - p.seen > 9000) { p.on = false; this.mark(); }
+      if (p.gps && !(now - (this.pos.get(p.id)?.at || 0) < 12000)) { p.gps = 0; this.mark(); }
     }
     if (s.phase === 'countdown' && now >= s.startAt) {
       s.phase = 'play';

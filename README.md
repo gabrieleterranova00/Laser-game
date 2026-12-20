@@ -18,6 +18,7 @@ Sul telefono puoi poi fare “Aggiungi a Home” per aprirlo come un’app.
 2. Scegliete come riconoscervi:
    - **Bersagli stampati** (consigliato): ognuno attacca il foglio col suo numero su petto e schiena. Si stampano da “Stampa i bersagli”.
    - **Magliette colorate**: niente da stampare, ognuno indossa un colore diverso e lo registra nella sala d’attesa.
+   - **Persone + posizione**: niente da stampare né magliette. Il gioco riconosce le persone e, con GPS e bussola dei telefoni, capisce a quale giocatore stai sparando: se colpisci qualcuno che non gioca non succede niente. Funziona all’aperto (al chiuso il GPS non è preciso). Le posizioni arrivano cifrate solo al telefono dell’host e non vengono salvate.
 3. Ognuno sceglie un’arma (Pistola, Mitra, Cecchino, Pompa) e due gadget (Scudo, Medikit, Perforanti, Flashbang, Nastro).
 4. Si gioca col telefono in orizzontale (il gioco si gira da solo, anche col blocco rotazione): a sinistra MIRA e RICARICA, a destra FUOCO e i colpi rimasti. Non c’è un mirino sullo schermo: senza mirare i colpi si disperdono, mirando vanno dove punta l’arma.
 5. Modalità: Tutti contro tutti, A squadre, Zombie. In più l’allenamento da soli contro i droni.
@@ -29,6 +30,7 @@ Tutte le regole sono nella schermata “Come si gioca”.
 - `js/host.js`: l’arbitro. Gira sul telefono di chi crea la stanza, controlla i colpi e manda lo stato a tutti.
 - `js/net.js`: i telefoni si parlano tramite broker MQTT pubblici gratuiti (HiveMQ, EMQX, Mosquitto). Si collega a tutti insieme, così se uno non risponde si usano gli altri. Per provare in locale: `?broker=ws://localhost:8883`.
 - `js/detect.js` e `js/aruco-worker.js`: riconoscimento dei bersagli stampati (libreria js-aruco2, codici AprilTag 16h5) e dei colori. In modalità magliette, il modello MediaPipe (scaricato da jsDelivr) controlla che nel mirino ci sia davvero una persona.
+- `js/geo.js`: GPS e bussola per “Persone + posizione”: direzione della fotocamera, cifratura delle posizioni (ECDH + AES-GCM) e scelta del giocatore colpito, fatta dall’host.
 - `js/weapon.js` e `js/weapon-art.js`: l’arma in prima persona (disegni SVG con le mani), rinculo, fiammata, bossoli, traccianti e animazione di ricarica.
 - `js/drones.js`: allenamento con i droni; usa il giroscopio per tenerli fermi nella stanza.
 - Nessun dato viene salvato su un server: la partita vive nei telefoni dei giocatori.

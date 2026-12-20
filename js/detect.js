@@ -3,6 +3,8 @@
 //  - "color": ognuno indossa una maglietta di colore diverso, registrata prima della partita.
 //    Se il modello di riconoscimento delle persone si carica, il colpo conta solo se
 //    il mirino è sopra una persona (così il divano rosso non vale come "il cugino rosso").
+//  - "gps": basta colpire una persona; chi sia lo decide l'host con la posizione dei telefoni
+//    (chi non gioca non ha un telefono in partita in quella direzione, quindi non conta).
 
 const q = new URLSearchParams(location.search);
 const MP_VER = '1.3.0';
@@ -65,7 +67,7 @@ export class Vision {
   setMode(mode) {
     this.mode = mode;
     if (mode === 'marker') this.startWorker();
-    if (mode === 'color') this.loadPerson();
+    if (mode === 'color' || mode === 'gps') this.loadPerson();
   }
 
   setPlayers(players, me) {
@@ -232,6 +234,13 @@ export class Vision {
         }
       }
       return aim;
+    }
+    if (this.mode === 'gps') {
+      // senza modello delle persone conta solo la direzione (lo controlla l'host)
+      if (this.personState === 'failed') return { pid: null, box: null, r: 0.1 };
+      if (this.personState !== 'ready') return null;
+      const b = this.persons.find(q => px > q.x - q.w * 0.08 && px < q.x + q.w * 1.08 && py > q.y && py < q.y + q.h);
+      return b ? { pid: null, box: b, r: (b.h / g.H) * 0.4 } : null;
     }
     let box = null;
     if (this.personState === 'ready') {
