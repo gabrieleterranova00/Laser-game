@@ -1,24 +1,26 @@
 // Dati condivisi: armi, gadget, colori, modalità.
 
+// Armi a proiettili. Le chiavi restano quelle di prima per compatibilità.
+// mag: colpi nel caricatore · reload: secondi di ricarica · ads: zoom mirando · tol: tolleranza mira
 export const WEAPONS = {
-  impulso: { name: 'Impulso', desc: 'Equilibrato, va bene per tutto', dmg: 20, rate: 340, heat: 13, tol: 1.15 },
-  raffica: { name: 'Raffica', desc: 'Tieni premuto: tanti colpi leggeri', dmg: 8, rate: 125, heat: 6, tol: 1.0, auto: true },
-  cecchino: { name: 'Cecchino', desc: 'Colpo potente con lo zoom', dmg: 55, rate: 1400, heat: 38, tol: 0.85, zoom: 2.2 },
-  pompa: { name: 'Pompa', desc: 'Devastante da vicino, debole da lontano', dmg: 40, rate: 900, heat: 28, tol: 1.9, close: true },
+  impulso: { name: 'Pistola', desc: 'Precisa e veloce da ricaricare', dmg: 20, rate: 260, mag: 12, reload: 1.6, ads: 1.35, tol: 1.15, kick: 0.55 },
+  raffica: { name: 'Mitra', desc: 'Tieni premuto: tanti colpi leggeri', dmg: 9, rate: 105, mag: 30, reload: 2.1, ads: 1.3, tol: 1.0, kick: 0.22, auto: true },
+  cecchino: { name: 'Cecchino', desc: 'Un colpo potente, mira col cannocchiale', dmg: 55, rate: 1300, mag: 5, reload: 2.6, ads: 2.6, tol: 0.95, hipTol: 0.55, kick: 1, bolt: true, scope: true },
+  pompa: { name: 'Pompa', desc: 'Devastante da vicino, debole da lontano', dmg: 40, rate: 850, mag: 6, reload: 2.4, ads: 1.25, tol: 1.9, kick: 1, close: true, pump: true },
 };
 
 export const GADGETS = {
   scudo: { name: 'Scudo', desc: 'Invulnerabile per 5 secondi', cd: 40 },
   cura: { name: 'Medikit', desc: 'Recuperi 50 punti vita', cd: 45 },
-  potenza: { name: 'Sovraccarico', desc: 'Danni doppi per 8 secondi', cd: 50 },
-  flash: { name: 'Accecante', desc: 'Acceca i nemici per 2,5 secondi', cd: 60 },
-  gelo: { name: 'Gelo', desc: 'Niente surriscaldamento per 6 secondi', cd: 30 },
+  potenza: { name: 'Perforanti', desc: 'Proiettili con danni doppi per 8 secondi', cd: 50 },
+  flash: { name: 'Flashbang', desc: 'Acceca i nemici per 2,5 secondi', cd: 60 },
+  gelo: { name: 'Nastro', desc: 'Caricatore pieno e colpi infiniti per 6 secondi', cd: 35 },
 };
 
 export const DROPS = {
   cura: 'Vita piena',
   scudo: 'Scudo da 8 secondi',
-  potenza: 'Danni doppi per 10 secondi',
+  potenza: 'Proiettili perforanti per 10 secondi',
   vita: 'Una vita in più',
 };
 

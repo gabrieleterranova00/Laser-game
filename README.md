@@ -1,6 +1,6 @@
 # Fotone · laser tag tra cugini
 
-Laser tag in realtà aumentata che gira nel browser del telefono: la fotocamera è il mirino, il telefono è la pistola, la casa (o il giardino) è l’arena. Da 2 a 8 giocatori, su iPhone e Android, senza app, senza account, senza pubblicità.
+Sparatutto in realtà aumentata che gira nel browser del telefono: la fotocamera è il mirino, il telefono (tenuto in orizzontale) è la pistola, la casa (o il giardino) è l’arena. Da 2 a 8 giocatori, su iPhone e Android, senza app, senza account, senza pubblicità.
 
 ## Metterlo online
 
@@ -18,8 +18,9 @@ Sul telefono puoi poi fare “Aggiungi a Home” per aprirlo come un’app.
 2. Scegliete come riconoscervi:
    - **Bersagli stampati** (consigliato): ognuno attacca il foglio col suo numero su petto e schiena. Si stampano da “Stampa i bersagli”.
    - **Magliette colorate**: niente da stampare, ognuno indossa un colore diverso e lo registra nella sala d’attesa.
-3. Ognuno sceglie un’arma (Impulso, Raffica, Cecchino, Pompa) e due gadget (Scudo, Medikit, Sovraccarico, Accecante, Gelo).
-4. Modalità: Tutti contro tutti, A squadre, Zombie. In più l’allenamento da soli contro i droni.
+3. Ognuno sceglie un’arma (Pistola, Mitra, Cecchino, Pompa) e due gadget (Scudo, Medikit, Perforanti, Flashbang, Nastro).
+4. Si gioca col telefono in orizzontale: a sinistra MIRA e RICARICA, a destra FUOCO e i colpi rimasti.
+5. Modalità: Tutti contro tutti, A squadre, Zombie. In più l’allenamento da soli contro i droni.
 
 Tutte le regole sono nella schermata “Come si gioca”.
 
@@ -28,6 +29,7 @@ Tutte le regole sono nella schermata “Come si gioca”.
 - `js/host.js`: l’arbitro. Gira sul telefono di chi crea la stanza, controlla i colpi e manda lo stato a tutti.
 - `js/net.js`: i telefoni si parlano tramite broker MQTT pubblici gratuiti (HiveMQ, EMQX, Mosquitto). Si collega a tutti insieme, così se uno non risponde si usano gli altri. Per provare in locale: `?broker=ws://localhost:8883`.
 - `js/detect.js` e `js/aruco-worker.js`: riconoscimento dei bersagli stampati (libreria js-aruco2, codici AprilTag 16h5) e dei colori. In modalità magliette, il modello MediaPipe (scaricato da jsDelivr) controlla che nel mirino ci sia davvero una persona.
+- `js/weapon.js` e `js/weapon-art.js`: l’arma in prima persona (disegni SVG con le mani), rinculo, fiammata, bossoli, traccianti e animazione di ricarica.
 - `js/drones.js`: allenamento con i droni; usa il giroscopio per tenerli fermi nella stanza.
 - Nessun dato viene salvato su un server: la partita vive nei telefoni dei giocatori.
 

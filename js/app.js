@@ -3,6 +3,7 @@ import { Host, loadSavedHost, clearSavedHost } from './host.js';
 import { Camera } from './camera.js';
 import { Vision, chroma, colorDist } from './detect.js';
 import { Drones } from './drones.js';
+import { WeaponView } from './weapon.js';
 import { sfx, buzz, unlockAudio } from './audio.js';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS,
@@ -33,15 +34,16 @@ const A = {
   firing: false,
   lastShot: 0,
   lastEmpty: 0,
-  heat: 0,
-  overUntil: 0,
+  ammo: 0,
+  ammoW: null,
+  reloadUntil: 0,
   frozenUntil: 0,
+  lowWarned: false,
   shots: 0,
   shotsRound: -1,
   localCd: {},
-  zoomOn: false,
+  ads: false,
   boardOpen: false,
-  beamAt: 0,
   lastJoinAsk: 0,
   hb: null,
   wl: null,
@@ -58,6 +60,9 @@ const cam = new Camera($('#cam'));
 const vision = new Vision(cam);
 const canvas = $('#overlay');
 const ctx = canvas.getContext('2d');
+const fxCanvas = $('#fx');
+const fctx = fxCanvas.getContext('2d');
+const gun = new WeaponView($('#gunhost'));
 let drones = null;
 
 // ---------------------------------------------------------------- utilità
@@ -458,11 +463,11 @@ function renderMySetup() {
   h += `<h4>Arma</h4><div class="picks">${Object.entries(WEAPONS).map(([k, w]) => `
     <button class="pick${A.lo.w === k ? ' on' : ''}" data-act="weapon" data-w="${k}">
       <b>${w.name}</b><span>${w.desc}</span>
-      <span class="stats-mini">Danno<i style="--w:${Math.round((w.dmg / 55) * 100)}%"></i>Velocità<i style="--w:${Math.round(Math.sqrt(125 / w.rate) * 100)}%"></i></span>
+      <span class="stats-mini">Danno<i style="--w:${Math.round((w.dmg / 55) * 100)}%"></i>Velocità<i style="--w:${Math.min(100, Math.round(Math.sqrt(105 / w.rate) * 100))}%"></i>Colpi<i style="--w:${Math.round((w.mag / 30) * 100)}%"></i></span>
     </button>`).join('')}</div>`;
   h += `<h4>Gadget: scegline 2</h4><div class="gad-picks">${Object.entries(GADGETS).map(([k, g]) => `
     <button class="gad-pick${A.lo.g.includes(k) ? ' on' : ''}" data-act="gadget" data-g="${k}">${icon(k)}<span><b>${g.name}</b><span>${g.desc}</span></span></button>`).join('')}</div>`;
-  h += `<h4>Prima di iniziare</h4><button class="btn" data-act="practice">${icon('zoom')}Prova la mira</button>`;
+  h += `<h4>Prima di iniziare</h4><button class="btn" data-act="practice">${icon('mira')}Prova la mira</button>`;
   if (!A.isHost) h += ` <button class="btn" data-act="spec" data-val="1">Faccio l’arbitro</button>`;
   box.innerHTML = h;
 }
@@ -543,18 +548,15 @@ async function enterCamera(mode) {
   const g = $('#v-game');
   g.className = 'view on mode-' + mode;
   A.firing = false;
-  A.heat = 0;
-  A.overUntil = 0;
   A.frozenUntil = 0;
   A.localCd = {};
-  A.zoomOn = false;
+  A.ammoW = null;
+  setAds(false);
   A.boardOpen = false;
   A.deadKey = '';
   A.lastCount = null;
   A.infected = false;
   A._lv = A._ch = A._drop = A._sc = null;
-  $('#btn-zoom').classList.remove('on');
-  cam.setZoom(1);
   $('#board').classList.remove('on');
   $('#dead').classList.remove('on');
   $('#countdown').classList.remove('on');
@@ -564,7 +566,8 @@ async function enterCamera(mode) {
   $('#chips').innerHTML = '';
   $('#drop').classList.remove('on');
   $('#btn-board').style.display = mode === 'game' ? '' : 'none';
-  g.classList.toggle('has-zoom', !!WEAPONS[curWeapon()].zoom && mode !== 'calib');
+  syncWeapon();
+  gun.setVisible(mode !== 'calib');
   renderGads();
   wake(true);
   startLoop();
@@ -592,8 +595,9 @@ function isActiveParticipant() {
 function exitCamera() {
   A.camMode = null;
   A.firing = false;
+  setAds(false);
   stopLoop();
-  cam.setZoom(1);
+  leaveLandscape();
   cam.stop();
   if (drones) { drones.stop(); drones = null; }
   wake(false);
@@ -650,11 +654,20 @@ function loop(t) {
   }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, W, H);
+  if (fxCanvas.width !== canvas.width || fxCanvas.height !== canvas.height) {
+    fxCanvas.width = canvas.width;
+    fxCanvas.height = canvas.height;
+  }
+  fctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  fctx.clearRect(0, 0, W, H);
   const now = performance.now();
+  syncWeapon();
   const w = WEAPONS[curWeapon()];
-
-  if (now - A.lastShot > 260) A.heat = Math.max(0, A.heat - 38 * dt);
-  if (A.overUntil && now > A.overUntil) { A.overUntil = 0; A.heat = 45; }
+  if (A.reloadUntil && now >= A.reloadUntil) {
+    A.reloadUntil = 0;
+    A.ammo = w.mag;
+    A.lowWarned = false;
+  }
 
   let aim = null;
   if (A.camMode === 'solo') {
@@ -664,9 +677,64 @@ function loop(t) {
     drawDetections(aim, W, H);
   }
   if (A.firing && w.auto) fire();
-  drawBeam(now, W, H);
+  const g = $('#v-game');
+  gun.setVisible(A.camMode !== 'calib' && !g.classList.contains('spectate') && !g.classList.contains('dead'));
+  gun.update(now, W, H, dt);
+  gun.drawFx(fctx, dt);
+  g.classList.toggle('ads', A.ads);
+  g.classList.toggle('reloading', !!A.reloadUntil);
+  g.classList.toggle('scoped', gun.scoped);
   updateReticle(aim);
   renderHud();
+}
+
+// arma in mano: cambia disegno e caricatore se cambia l'arma
+function syncWeapon() {
+  const wk = curWeapon();
+  const m = A.camMode === 'game' ? me() : null;
+  gun.setWeapon(wk, m ? pColor(m) : '#33e1c1');
+  if (A.ammoW !== wk) {
+    A.ammoW = wk;
+    A.ammo = WEAPONS[wk].mag;
+    A.reloadUntil = 0;
+    A.lowWarned = false;
+    gun.cancelReload();
+    setAds(false);
+  }
+}
+
+function setAds(on) {
+  const w = WEAPONS[curWeapon()] || WEAPONS.impulso;
+  on = !!on && !!A.camMode && A.camMode !== 'calib';
+  A.ads = on;
+  gun.setAds(on);
+  cam.setZoom(on ? w.ads : 1);
+  $('#btn-aim').classList.toggle('on', on);
+}
+
+function startReload() {
+  const w = WEAPONS[curWeapon()];
+  if (A.reloadUntil || A.ammo >= w.mag) return;
+  if (!canShoot()) return;
+  const now = performance.now();
+  A.reloadUntil = now + w.reload * 1000;
+  A.firing = A.firing && w.auto ? A.firing : false;
+  setAds(false);
+  gun.startReload(now, w.reload * 1000);
+  buzz(15);
+}
+
+// telefono in orizzontale e a tutto schermo (dove il browser lo permette, es. Android)
+async function goLandscape() {
+  try {
+    const d = document.documentElement;
+    if (!document.fullscreenElement && d.requestFullscreen) await d.requestFullscreen({ navigationUI: 'hide' });
+  } catch (e) {}
+  try { await screen.orientation?.lock?.('landscape'); } catch (e) {}
+}
+function leaveLandscape() {
+  try { screen.orientation?.unlock?.(); } catch (e) {}
+  try { if (document.fullscreenElement) document.exitFullscreen(); } catch (e) {}
 }
 
 function drawDetections(aim) {
@@ -717,27 +785,6 @@ function drawDetections(aim) {
       ctx.stroke();
     }
   }
-}
-
-function drawBeam(now, W, H) {
-  const k = (now - A.beamAt) / 140;
-  if (k < 0 || k > 1) return;
-  const fx = W / 2, fy = H - 70;
-  const grd = ctx.createLinearGradient(fx, fy, W / 2, H / 2);
-  grd.addColorStop(0, 'rgba(255,59,92,0)');
-  grd.addColorStop(1, `rgba(255,140,160,${1 - k})`);
-  ctx.strokeStyle = grd;
-  ctx.lineWidth = 6 * (1 - k) + 1;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(fx, fy);
-  ctx.lineTo(W / 2, H / 2);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.arc(W / 2, H / 2, 14 + k * 26, 0, Math.PI * 2);
-  ctx.strokeStyle = `rgba(255,120,140,${(1 - k) * 0.8})`;
-  ctx.lineWidth = 3;
-  ctx.stroke();
 }
 
 function updateReticle(aim) {
@@ -823,32 +870,38 @@ function fire(tap) {
   const wk = curWeapon();
   const w = WEAPONS[wk];
   if (now - A.lastShot < w.rate) return;
-  if (A.overUntil) {
-    if (now - A.lastEmpty > 350) { A.lastEmpty = now; sfx.empty(); }
+  if (A.reloadUntil) return;
+  const inf = A.frozenUntil > Date.now();
+  if (A.ammo <= 0 && !inf) {
+    if (now - A.lastEmpty > 300) { A.lastEmpty = now; sfx.empty(); }
+    startReload();
     return;
   }
   A.lastShot = now;
   A.shots++;
-  if (!(A.frozenUntil > Date.now())) {
-    A.heat += w.heat;
-    if (A.heat >= 100) {
-      A.heat = 100;
-      A.overUntil = now + 2200;
-      sfx.overheat();
-      buzz([30, 40, 30]);
-      popMsg('Surriscaldata!', '#ffc940');
-    }
-  }
-  A.beamAt = now;
+  if (!inf) A.ammo--;
+  if (A.ammo <= Math.ceil(w.mag * 0.25) && A.ammo > 0 && !A.lowWarned) { A.lowWarned = true; sfx.lowAmmo(); }
   sfx.shot(wk);
-  buzz(12);
+  buzz(w.kick >= 1 ? 35 : 12);
+
+  let hit = false;
+  let t = null, aim = null;
+  if (A.camMode === 'solo') {
+    hit = drones.fire(w.tol, tap);
+  } else {
+    aim = vision.aim;
+    t = aim && aim.pid ? P(aim.pid) : null;
+    if (t && A.camMode === 'practice') hit = true;
+    else if (t && isActive(t) && canHurt(me(), t)) hit = true;
+  }
+  gun.fire(now, { hit, tx: tap?.x, ty: tap?.y });
+  // dopo l'ultimo colpo la ricarica parte da sola
+  if (A.ammo <= 0 && !inf) setTimeout(() => { if (!A.reloadUntil && A.ammo <= 0) startReload(); }, Math.min(400, w.rate + 120));
 
   if (A.camMode === 'solo') {
-    if (drones.fire(w.tol, tap)) { hitAnim('hit'); sfx.hitConfirm(); }
+    if (hit) { hitAnim('hit'); sfx.hitConfirm(); }
     return;
   }
-  const aim = vision.aim;
-  const t = aim && aim.pid ? P(aim.pid) : null;
   if (!t) return;
   if (A.camMode === 'practice') {
     hitAnim('hit');
@@ -876,7 +929,7 @@ function useGadget(i) {
   if (A.camMode === 'game' && !(A.S?.phase === 'play' && isActive(me()))) return;
   if (A.camMode === 'solo' && !(drones && drones.running)) return;
   A.localCd[gk] = now + GADGETS[gk].cd * 1000;
-  if (gk === 'gelo') { A.frozenUntil = now + 6000; A.heat = 0; A.overUntil = 0; }
+  if (gk === 'gelo') { A.frozenUntil = now + 6000; A.ammo = WEAPONS[curWeapon()].mag; A.reloadUntil = 0; gun.cancelReload(); }
   sfx.gadget();
   buzz(40);
   if (A.camMode === 'solo') { drones.gadget(gk); popMsg(GADGETS[gk].name, '#33e1c1'); return; }
@@ -891,12 +944,28 @@ function renderHud() {
   const hn = hostNow();
   const wk = curWeapon();
 
-  // calore
-  const heat = $('#heat');
-  heat.firstElementChild.style.width = A.heat + '%';
-  heat.classList.toggle('hot', !!A.overUntil);
-  heat.classList.toggle('frozen', A.frozenUntil > now);
-  $('#fire').classList.toggle('cold', !!A.overUntil || !canShoot());
+  // munizioni
+  const w = WEAPONS[wk];
+  const inf = A.frozenUntil > now;
+  const an = inf ? '∞' : String(A.ammo);
+  if ($('#ammo-n').textContent !== an) $('#ammo-n').textContent = an;
+  const am = '/' + w.mag;
+  if ($('#ammo-m').textContent !== am) $('#ammo-m').textContent = am;
+  if ($('#ammo-w').textContent !== w.name) $('#ammo-w').textContent = w.name;
+  const low = !inf && A.ammo <= Math.ceil(w.mag * 0.25);
+  $('#ammo').classList.toggle('low', low);
+  $('#ammo').classList.toggle('inf', inf);
+  let warn = '';
+  if (A.reloadUntil) warn = 'RICARICA…';
+  else if (!inf && A.ammo <= 0) warn = 'RICARICA';
+  else if (low) warn = 'POCHI COLPI';
+  const aw = $('#ammo-warn');
+  if (aw.textContent !== warn) { aw.textContent = warn; aw.classList.toggle('empty', warn !== 'POCHI COLPI'); }
+  const rb = $('#btn-reload');
+  rb.classList.toggle('loading', !!A.reloadUntil);
+  rb.classList.toggle('need', !A.reloadUntil && low);
+  rb.style.setProperty('--p', A.reloadUntil ? String(1 - Math.max(0, A.reloadUntil - performance.now()) / (w.reload * 1000)) : '0');
+  $('#fire').classList.toggle('cold', !!A.reloadUntil || !canShoot());
 
   // gadget
   const gs = curGadgets();
@@ -1216,7 +1285,11 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // ---------------------------------------------------------------- eventi
-document.addEventListener('pointerdown', () => unlockAudio(), { capture: true, passive: true });
+document.addEventListener('pointerdown', e => {
+  unlockAudio();
+  // su Android: tutto schermo e orizzontale quando entri in gioco
+  if (A.view === 'game' || e.target.closest?.('[data-act="main"],[data-act="solo"],[data-act="practice"]')) goLandscape();
+}, { capture: true, passive: true });
 
 document.addEventListener('click', async e => {
   const t = e.target.closest('[data-act],[data-set],[data-gad]');
@@ -1258,7 +1331,7 @@ document.addEventListener('click', async e => {
     case 'share': {
       const url = joinUrl(A.room);
       if (navigator.share) {
-        try { await navigator.share({ title: 'Fotone', text: `Vieni a giocare a laser tag! Codice stanza: ${A.room}`, url }); } catch (err) {}
+        try { await navigator.share({ title: 'Fotone', text: `Vieni a giocare a Fotone! Codice stanza: ${A.room}`, url }); } catch (err) {}
       } else {
         try { await navigator.clipboard.writeText(url); toast('Link copiato'); } catch (err) { toast(url, 5000); }
       }
@@ -1298,7 +1371,7 @@ document.addEventListener('click', async e => {
       if (r) send({ t: 'stopGame' });
       break;
     }
-    case 'exit': exitGameButton(); break;
+    case 'exit': case 'exit-game': exitGameButton(); break;
     case 'rematch': send({ t: 'lobby' }); break;
   }
 });
@@ -1317,11 +1390,15 @@ async function exitGameButton() {
 
 $('#btn-exit').addEventListener('click', exitGameButton);
 $('#btn-board').addEventListener('click', () => openBoard(!A.boardOpen));
-$('#btn-zoom').addEventListener('click', () => {
-  const w = WEAPONS[curWeapon()];
-  A.zoomOn = !A.zoomOn;
-  cam.setZoom(A.zoomOn ? w.zoom || 2 : 1);
-  $('#btn-zoom').classList.toggle('on', A.zoomOn);
+$('#btn-aim').addEventListener('pointerdown', e => {
+  e.preventDefault();
+  if (A.reloadUntil) return;
+  setAds(!A.ads);
+  buzz(8);
+});
+$('#btn-reload').addEventListener('pointerdown', e => {
+  e.preventDefault();
+  startReload();
 });
 
 $('#gads').addEventListener('pointerdown', e => {

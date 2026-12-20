@@ -36,48 +36,73 @@ function tone({ type = 'square', f0 = 440, f1 = null, dur = 0.15, vol = 0.3, del
   o.stop(t + dur + 0.02);
 }
 
-function noise({ dur = 0.3, vol = 0.25, delay = 0, hp = 800 }) {
+function noise({ dur = 0.3, vol = 0.25, delay = 0, hp = 800, lp = 0, decay = 1 }) {
   if (!ctx || muted) return;
   const t = ctx.currentTime + delay;
-  const len = Math.floor(ctx.sampleRate * dur);
+  const len = Math.max(1, Math.floor(ctx.sampleRate * dur));
   const buf = ctx.createBuffer(1, len, ctx.sampleRate);
   const d = buf.getChannelData(0);
-  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay);
   const s = ctx.createBufferSource();
   s.buffer = buf;
-  const f = ctx.createBiquadFilter();
-  f.type = 'highpass';
-  f.frequency.value = hp;
+  let node = s;
+  if (hp) { const f = ctx.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = hp; node.connect(f); node = f; }
+  if (lp) { const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = lp; node.connect(f); node = f; }
   const g = ctx.createGain();
   g.gain.value = vol;
-  s.connect(f).connect(g).connect(master);
+  node.connect(g).connect(master);
   s.start(t);
+}
+
+// clic metallico breve
+function click(delay = 0, f = 2400, vol = 0.25) {
+  noise({ dur: 0.035, vol, delay, hp: f, decay: 3 });
+  tone({ type: 'square', f0: f / 3, f1: f / 6, dur: 0.03, vol: vol * 0.4, delay });
 }
 
 export const sfx = {
   shot(w) {
-    if (w === 'cecchino') { tone({ type: 'sawtooth', f0: 1800, f1: 90, dur: 0.35, vol: 0.35 }); noise({ dur: 0.2, vol: 0.12, hp: 2000 }); }
-    else if (w === 'pompa') { tone({ type: 'square', f0: 500, f1: 60, dur: 0.25, vol: 0.3 }); noise({ dur: 0.25, vol: 0.25, hp: 400 }); }
-    else if (w === 'raffica') tone({ type: 'square', f0: 1400, f1: 500, dur: 0.07, vol: 0.18 });
-    else tone({ type: 'square', f0: 1200, f1: 220, dur: 0.16, vol: 0.25 });
+    if (w === 'cecchino') {
+      noise({ dur: 0.06, vol: 0.6, hp: 1800, decay: 2 });
+      noise({ dur: 0.7, vol: 0.55, hp: 60, lp: 1400, decay: 3 });
+      tone({ type: 'sine', f0: 140, f1: 35, dur: 0.35, vol: 0.6 });
+      noise({ dur: 0.5, vol: 0.12, hp: 200, lp: 900, delay: 0.18, decay: 2 });
+    } else if (w === 'pompa') {
+      noise({ dur: 0.45, vol: 0.7, hp: 50, lp: 2200, decay: 2.5 });
+      tone({ type: 'sine', f0: 110, f1: 30, dur: 0.3, vol: 0.7 });
+    } else if (w === 'raffica') {
+      noise({ dur: 0.09, vol: 0.4, hp: 400, lp: 5000, decay: 2 });
+      tone({ type: 'sine', f0: 180, f1: 60, dur: 0.06, vol: 0.35 });
+    } else {
+      noise({ dur: 0.16, vol: 0.5, hp: 300, lp: 4500, decay: 2.5 });
+      tone({ type: 'sine', f0: 170, f1: 45, dur: 0.12, vol: 0.5 });
+      click(0, 3000, 0.15);
+    }
   },
-  hitConfirm() { tone({ type: 'triangle', f0: 1650, dur: 0.08, vol: 0.3 }); tone({ type: 'triangle', f0: 2200, dur: 0.1, vol: 0.25, delay: 0.06 }); },
+  casing() { const d = 0.35 + Math.random() * 0.2; [0, 0.09, 0.15].forEach((x, i) => tone({ type: 'triangle', f0: 3800 + Math.random() * 900, dur: 0.05, vol: 0.06 / (i + 1), delay: d + x })); },
+  pump(delay = 0.25) { noise({ dur: 0.08, vol: 0.3, hp: 900, lp: 4000, delay, decay: 2 }); click(delay + 0.03, 1600, 0.3); noise({ dur: 0.08, vol: 0.3, hp: 900, lp: 4000, delay: delay + 0.18, decay: 2 }); click(delay + 0.22, 1900, 0.35); },
+  bolt(delay = 0.3) { click(delay, 1500, 0.3); noise({ dur: 0.12, vol: 0.18, hp: 1200, delay: delay + 0.05 }); click(delay + 0.22, 2100, 0.3); click(delay + 0.38, 1300, 0.35); },
+  magOut() { click(0, 1400, 0.35); noise({ dur: 0.15, vol: 0.12, hp: 700, lp: 3000, delay: 0.03 }); },
+  magIn() { click(0, 1100, 0.45); tone({ type: 'square', f0: 260, f1: 140, dur: 0.05, vol: 0.15 }); },
+  rack() { noise({ dur: 0.07, vol: 0.25, hp: 1000, decay: 2 }); click(0.02, 2000, 0.3); click(0.14, 2600, 0.35); },
+  shell() { click(0, 1200, 0.3); noise({ dur: 0.06, vol: 0.12, hp: 600, lp: 2000, delay: 0.02 }); },
+  hitConfirm() { tone({ type: 'triangle', f0: 1650, dur: 0.06, vol: 0.28 }); tone({ type: 'triangle', f0: 2300, dur: 0.08, vol: 0.22, delay: 0.05 }); },
   kill() { [660, 880, 1320].forEach((f, i) => tone({ type: 'triangle', f0: f, dur: 0.18, vol: 0.3, delay: i * 0.08 })); },
-  hurt() { tone({ type: 'sawtooth', f0: 180, f1: 60, dur: 0.3, vol: 0.4 }); },
+  hurt() { noise({ dur: 0.12, vol: 0.35, hp: 200, lp: 1500 }); tone({ type: 'sawtooth', f0: 160, f1: 60, dur: 0.25, vol: 0.35 }); },
   die() { tone({ type: 'sawtooth', f0: 400, f1: 40, dur: 0.9, vol: 0.4 }); noise({ dur: 0.6, vol: 0.2, hp: 200 }); },
-  overheat() { noise({ dur: 0.7, vol: 0.2, hp: 3000 }); tone({ type: 'sine', f0: 300, f1: 150, dur: 0.4, vol: 0.2 }); },
-  empty() { tone({ type: 'square', f0: 140, dur: 0.05, vol: 0.15 }); },
+  empty() { click(0, 1800, 0.3); },
+  lowAmmo() { tone({ type: 'sine', f0: 1100, dur: 0.05, vol: 0.12 }); },
   beep(hi) { tone({ type: 'sine', f0: hi ? 1320 : 660, dur: hi ? 0.5 : 0.15, vol: 0.35 }); },
   gadget() { tone({ type: 'sine', f0: 300, f1: 1200, dur: 0.3, vol: 0.3 }); },
   shield() { tone({ type: 'sine', f0: 200, f1: 600, dur: 0.5, vol: 0.25 }); tone({ type: 'sine', f0: 300, f1: 900, dur: 0.5, vol: 0.15 }); },
-  blocked() { tone({ type: 'triangle', f0: 900, f1: 700, dur: 0.15, vol: 0.25 }); },
+  blocked() { tone({ type: 'triangle', f0: 900, f1: 700, dur: 0.15, vol: 0.25 }); click(0, 3500, 0.2); },
   flash() { noise({ dur: 1.2, vol: 0.3, hp: 1500 }); tone({ type: 'sine', f0: 3200, dur: 1.5, vol: 0.12 }); },
   drop() { [523, 659, 784, 1047].forEach((f, i) => tone({ type: 'triangle', f0: f, dur: 0.15, vol: 0.25, delay: i * 0.07 })); },
   win() { [523, 659, 784, 1047, 784, 1047].forEach((f, i) => tone({ type: 'triangle', f0: f, dur: 0.25, vol: 0.3, delay: i * 0.13 })); },
   lose() { [392, 330, 262].forEach((f, i) => tone({ type: 'triangle', f0: f, dur: 0.35, vol: 0.3, delay: i * 0.2 })); },
   infect() { tone({ type: 'sawtooth', f0: 90, f1: 50, dur: 0.8, vol: 0.35 }); tone({ type: 'square', f0: 140, f1: 70, dur: 0.8, vol: 0.15 }); },
   drone() { tone({ type: 'sawtooth', f0: 880, f1: 1760, dur: 0.25, vol: 0.12 }); },
-  boom() { noise({ dur: 0.5, vol: 0.35, hp: 150 }); tone({ type: 'sine', f0: 120, f1: 40, dur: 0.4, vol: 0.4 }); },
+  boom() { noise({ dur: 0.6, vol: 0.45, hp: 60, lp: 1200, decay: 2 }); tone({ type: 'sine', f0: 120, f1: 35, dur: 0.45, vol: 0.45 }); },
 };
 
 export function buzz(pattern) {

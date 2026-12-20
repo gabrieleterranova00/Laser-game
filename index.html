@@ -27,6 +27,9 @@
     <symbol id="i-potenza" viewBox="0 0 24 24"><path d="M13 2 4 14h6l-1 8 9-12h-6z" fill="currentColor"/></symbol>
     <symbol id="i-flash" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5" fill="currentColor"/><g stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 1.5v3M12 19.5v3M1.5 12h3M19.5 12h3M4.6 4.6l2.1 2.1M17.3 17.3l2.1 2.1M4.6 19.4l2.1-2.1M17.3 6.7l2.1-2.1"/></g></symbol>
     <symbol id="i-gelo" viewBox="0 0 24 24"><g stroke="currentColor" stroke-width="2.2" stroke-linecap="round" fill="none"><path d="M12 2v20M3.3 7l17.4 10M3.3 17 20.7 7M9 3.5l3 2.5 3-2.5M9 20.5l3-2.5 3 2.5"/></g></symbol>
+    <symbol id="i-mira" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="7.5"/><path d="M12 1.5v6M12 16.5v6M1.5 12h6M16.5 12h6" stroke-linecap="round"/></g><circle cx="12" cy="12" r="1.8" fill="currentColor"/></symbol>
+    <symbol id="i-ricarica" viewBox="0 0 24 24"><path d="M8 2h8l-1 3v3l1 1v12a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V9l1-1V5z" fill="currentColor" opacity=".9"/><path d="M10 11h4M10 14h4M10 17h4" stroke="#0b0d12" stroke-width="1.6"/></symbol>
+    <symbol id="i-bullet" viewBox="0 0 24 24"><path d="M12 1.5c2.6 2 3.5 4.6 3.5 7.5v1h-7V9c0-2.9.9-5.5 3.5-7.5z" fill="currentColor"/><rect x="8.5" y="11.5" width="7" height="9" rx="1" fill="currentColor" opacity=".75"/><rect x="7.5" y="21" width="9" height="1.8" rx=".6" fill="currentColor"/></symbol>
     <symbol id="i-vita" viewBox="0 0 24 24"><path d="M12 21s-7.5-4.6-9.5-9.3C1 8 3.4 4.5 7 4.5c2.1 0 3.6 1.2 5 3 1.4-1.8 2.9-3 5-3 3.6 0 6 3.5 4.5 7.2C19.5 16.4 12 21 12 21z" fill="currentColor"/></symbol>
     <symbol id="i-cassa" viewBox="0 0 24 24"><path d="M3 7l9-4 9 4v10l-9 4-9-4z" fill="currentColor" opacity=".35"/><path d="M3 7l9 4 9-4M12 11v10M3 7v10l9 4 9-4V7l-9-4z" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linejoin="round"/></symbol>
     <symbol id="i-teschio" viewBox="0 0 24 24"><path d="M12 2C7 2 3.5 5.6 3.5 10.2c0 2.6 1.2 4.6 3 5.9V20h3v-2h1v2h3v-2h1v2h3v-3.9c1.8-1.3 3-3.3 3-5.9C20.5 5.6 17 2 12 2zM8.5 13a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm7 0a2 2 0 1 1 0-4 2 2 0 0 1 0 4z" fill="currentColor"/></symbol>
@@ -47,10 +50,10 @@
 <section class="view on" id="v-home">
   <div class="home">
     <div class="hero">
-      <svg class="hero-art" viewBox="0 0 400 250" role="img" aria-label="Due giocatori si sfidano con raggi laser in salotto">
+      <svg class="hero-art" viewBox="0 0 400 250" role="img" aria-label="Due giocatori si sfidano a colpi di pistola in salotto">
         <defs>
           <linearGradient id="g-sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1b2030"/><stop offset="1" stop-color="#101319"/></linearGradient>
-          <linearGradient id="g-beam" x1="0" x2="1"><stop offset="0" stop-color="#ff3b5c" stop-opacity="0"/><stop offset=".25" stop-color="#ff3b5c"/><stop offset="1" stop-color="#ffd0d8"/></linearGradient>
+          <linearGradient id="g-beam" x1="0" x2="1"><stop offset="0" stop-color="#ffcf5a" stop-opacity="0"/><stop offset=".6" stop-color="#ffcf5a" stop-opacity=".5"/><stop offset="1" stop-color="#fff6d8"/></linearGradient>
           <radialGradient id="g-glow"><stop offset="0" stop-color="#ff3b5c" stop-opacity=".8"/><stop offset="1" stop-color="#ff3b5c" stop-opacity="0"/></radialGradient>
           <radialGradient id="g-glow2"><stop offset="0" stop-color="#33e1c1" stop-opacity=".6"/><stop offset="1" stop-color="#33e1c1" stop-opacity="0"/></radialGradient>
         </defs>
@@ -76,11 +79,15 @@
           <rect x="124" y="142" width="10" height="18" rx="2" fill="#11151d" transform="rotate(-16 129 151)"/>
           <rect x="82" y="168" width="14" height="14" fill="#fff"/><rect x="85" y="171" width="8" height="8" fill="#111"/>
         </g>
-        <!-- raggio -->
-        <circle cx="270" cy="150" r="26" fill="url(#g-glow)"/>
-        <path d="M136 148 268 150" stroke="url(#g-beam)" stroke-width="5" stroke-linecap="round"/>
-        <path d="M136 148 268 150" stroke="#fff" stroke-opacity=".8" stroke-width="1.5" stroke-linecap="round"/>
-        <g fill="#ffd0d8"><circle cx="262" cy="140" r="2"/><circle cx="276" cy="160" r="1.6"/><circle cx="280" cy="143" r="1.4"/><circle cx="258" cy="162" r="1.2"/></g>
+        <!-- colpo: fiammata, tracciante e scintille sul bersaglio -->
+        <path d="M137 140l4 6 8-3-5 6 7 4-8 0 1 8-5-6-5 5 1-8z" fill="#ffd36b"/>
+        <circle cx="140" cy="148" r="5" fill="#fff8de"/>
+        <path d="M180 148.6 266 150" stroke="url(#g-beam)" stroke-width="3" stroke-linecap="round"/>
+        <rect x="236" y="147.6" width="12" height="4.6" rx="2.3" fill="#e0b04a"/>
+        <circle cx="270" cy="150" r="22" fill="url(#g-glow)" opacity=".7"/>
+        <g stroke="#ffcf5a" stroke-width="1.6" stroke-linecap="round"><path d="M272 146l8-8M273 152l9 4M268 155l-3 8M270 145l-1-9"/></g>
+        <!-- bossolo che vola -->
+        <rect x="128" y="126" width="6" height="3" rx="1" fill="#e0b04a" transform="rotate(-30 131 127)"/>
         <!-- giocatore a destra -->
         <g>
           <ellipse cx="300" cy="236" rx="32" ry="6" fill="#000" opacity=".35"/>
@@ -96,7 +103,7 @@
       </svg>
       <div class="brand">
         <h1 class="logo">F<span class="photon" aria-hidden="true"></span>TONE</h1>
-        <p class="tag">Laser tag in realtà aumentata. Il telefono è la tua pistola, la casa è l’arena.</p>
+        <p class="tag">Sparatutto in realtà aumentata. Il telefono è la tua pistola, la casa è l’arena.</p>
       </div>
     </div>
 
@@ -177,16 +184,20 @@
   <video id="cam" playsinline muted autoplay></video>
   <div id="nocam" class="nocam"></div>
   <canvas id="overlay"></canvas>
+  <div id="gunhost"></div>
+  <canvas id="fx"></canvas>
   <div id="vignette"></div>
   <div id="hud">
     <div class="hud-top">
       <div class="hp-wrap">
-        <div class="hp-bar"><i id="hp-fill"></i></div>
         <div class="hp-line"><b id="hp-num">100</b><span id="lives"></span></div>
+        <div class="hp-bar"><i id="hp-fill"></i></div>
       </div>
-      <div class="timer" id="timer"></div>
-      <div class="top-right">
+      <div class="mid-top">
+        <div class="timer" id="timer"></div>
         <span class="score" id="score"></span>
+      </div>
+      <div class="top-right">
         <button class="icon-btn glass" id="btn-board" aria-label="Classifica"><svg><use href="#i-board"/></svg></button>
         <button class="icon-btn glass" id="btn-exit" aria-label="Esci"><svg><use href="#i-x"/></svg></button>
       </div>
@@ -201,19 +212,23 @@
         <circle cx="50" cy="50" r="2.6" class="dot"/>
         <path d="M36 36l-6-6M64 36l6-6M36 64l-6 6M64 64l6 6" class="hitx"/>
       </svg>
-      <div class="heat" id="heat"><i></i></div>
     </div>
     <div class="aim-name" id="aim-name"></div>
+    <div class="ammo-warn" id="ammo-warn"></div>
     <div class="pop" id="pop"></div>
 
     <div class="drop" id="drop"></div>
 
-    <div class="hud-bottom">
+    <div class="ctl-left">
       <div class="gads" id="gads"></div>
-      <button class="fire" id="fire" aria-label="Spara"><span>FUOCO</span></button>
-      <div class="side">
-        <button class="icon-btn glass round" id="btn-zoom" aria-label="Zoom"><svg><use href="#i-zoom"/></svg></button>
+      <div class="ctl-row">
+        <button class="ctl" id="btn-aim" aria-label="Mira"><svg><use href="#i-mira"/></svg><span>MIRA</span></button>
+        <button class="ctl" id="btn-reload" aria-label="Ricarica"><svg><use href="#i-ricarica"/></svg><span>RICARICA</span></button>
       </div>
+    </div>
+    <div class="ctl-right">
+      <div class="ammo" id="ammo"><span class="n"><b id="ammo-n">12</b><small id="ammo-m">/12</small></span><span class="wn" id="ammo-w"></span></div>
+      <button class="fire" id="fire" aria-label="Spara"><svg><use href="#i-bullet"/></svg><span>FUOCO</span></button>
     </div>
   </div>
 
@@ -232,6 +247,15 @@
   <div class="overlay-msg" id="dead"></div>
   <div class="overlay-msg big-num" id="countdown"></div>
   <div class="board" id="board"></div>
+  <div class="rotate" id="rotate">
+    <div>
+      <svg viewBox="0 0 120 120" class="rot-ico"><rect x="38" y="14" width="44" height="80" rx="8" fill="none" stroke="currentColor" stroke-width="5"/><circle cx="60" cy="84" r="3.5" fill="currentColor"/><path d="M96 40a40 40 0 0 1 4 34" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/><path d="M92 70l8 6 6-9" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <h2>Gira il telefono</h2>
+      <p>Si gioca in orizzontale, come una pistola vera.</p>
+      <p class="small muted">Se lo schermo non gira: su iPhone apri il Centro di Controllo (scorri giù dall'angolo in alto a destra) e spegni il lucchetto della rotazione. Su Android attiva "Rotazione automatica".</p>
+      <button class="btn sm" data-act="exit-game">Esci</button>
+    </div>
+  </div>
 </section>
 
 <!-- ============ RISULTATI ============ -->
@@ -268,9 +292,9 @@
     <ol class="steps">
       <li><b>Uno crea la partita</b> e gli altri entrano con il codice di 4 lettere o inquadrando il QR. Serve Internet su ogni telefono (Wi-Fi di casa o dati).</li>
       <li><b>Scegliete come riconoscervi.</b> Con i <em>bersagli stampati</em> ognuno porta il foglio col suo numero su petto e schiena: è il modo più preciso. Con le <em>magliette colorate</em> non serve stampare: ognuno indossa un colore diverso e lo registra prima di iniziare.</li>
-      <li><b>Scegli l’arma e due gadget.</b> Impulso è equilibrato, Raffica spara a ripetizione, Cecchino ha lo zoom, Pompa è fortissima da vicino.</li>
+      <li><b>Scegli l’arma e due gadget.</b> La Pistola è precisa e ricarica in fretta, il Mitra spara a raffica, il Cecchino ha il cannocchiale, il Pompa è fortissimo da vicino.</li>
       <li><b>Prova la mira</b> nella sala d’attesa: quando inquadri un cugino il mirino diventa rosso e compare il suo nome.</li>
-      <li><b>Spara</b> con il grosso pulsante (o toccando lo schermo). Se spari troppo l’arma si surriscalda e devi aspettare.</li>
+      <li><b>Tieni il telefono in orizzontale</b> con due mani, come una pistola. A destra c’è <b>FUOCO</b> (puoi anche toccare lo schermo). A sinistra <b>MIRA</b> avvicina l’immagine e porta l’arma all’occhio, e <b>RICARICA</b> cambia il caricatore. Quando i colpi finiscono la ricarica parte da sola.</li>
       <li><b>Quando vieni eliminato</b> lo schermo diventa grigio: torna alla tua “base” (decidetela prima) e aspetta il conto alla rovescia.</li>
     </ol>
     <h3>Modalità</h3>
@@ -282,7 +306,7 @@
     </ul>
     <h3>Gadget e rifornimenti</h3>
     <ul class="modes-list">
-      <li><b>Scudo</b>: 5 secondi invulnerabile. <b>Medikit</b>: +50 vita. <b>Sovraccarico</b>: danni doppi. <b>Accecante</b>: lo schermo dei nemici diventa bianco. <b>Gelo</b>: spari senza surriscaldarti.</li>
+      <li><b>Scudo</b>: 5 secondi invulnerabile. <b>Medikit</b>: +50 vita. <b>Perforanti</b>: danni doppi. <b>Flashbang</b>: lo schermo dei nemici diventa bianco. <b>Nastro</b>: caricatore pieno e colpi infiniti per 6 secondi.</li>
       <li>Ogni tanto arriva una <b>cassa di rifornimenti</b>: il primo che la tocca sullo schermo se la prende.</li>
     </ul>
     <h3>Regole per giocare tranquilli</h3>
