@@ -2,7 +2,7 @@
 // Con il giroscopio i droni restano "fermi nella stanza" e devi girarti per trovarli;
 // senza giroscopio (computer) si muovono sullo schermo e li colpisci toccandoli.
 
-import { sfx, buzz } from './audio.js?v=16';
+import { sfx, buzz } from './audio.js?v=17';
 
 const DEG = Math.PI / 180;
 

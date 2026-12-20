@@ -90,6 +90,9 @@ input[type=text], input:not([type]), .field input {
 .tag { color: #cfd7e3; max-width: 30ch; margin: 10px auto 0; font-size: 17px; }
 .home-body { width: 100%; max-width: 480px; margin: 0 auto; padding: 22px calc(18px + var(--safe-r)) calc(22px + var(--safe-b)) calc(18px + var(--safe-l)); display: grid; gap: 12px; }
 .home-body .field { margin-bottom: 4px; }
+.row-help { display: flex; gap: 12px; }
+.row-help .btn { flex: 1 1 0; min-width: 0; padding-left: 8px; padding-right: 8px; gap: 7px; white-space: nowrap; font-size: 15.5px; }
+.row-help .btn[hidden] { display: none; }
 .row2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
 .fine { text-align: center; color: var(--mute); font-size: 14px; margin: 6px 0 0; }
 /* telefono in orizzontale: disegno a sinistra, pulsanti a destra */
@@ -435,7 +438,17 @@ body.rot90 .calib-btns, body.rotm90 .calib-btns { grid-template-columns: 1fr; }
 /* ---------- varie ---------- */
 .modal { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, .6); display: grid; place-items: center; padding: 20px; }
 .modal[hidden] { display: none; }
-.modal-box { background: var(--panel); border: 1px solid var(--line); border-radius: 22px; padding: 22px; width: min(100%, 420px); }
+.modal-box { background: var(--panel); border: 1px solid var(--line); border-radius: 22px; padding: 22px; width: min(100%, 420px); max-height: calc(100dvh - 40px); overflow-y: auto; }
+.fs-steps { margin: 10px 0 4px; padding-left: 22px; display: grid; gap: 9px; line-height: 1.4; }
+.fs-steps svg { width: 18px; height: 18px; vertical-align: -3px; margin: 0 2px; color: var(--mint); }
+@media (orientation: landscape) and (max-height: 500px) {
+  .modal-box:has(.fs-steps) { width: min(100%, 680px); padding: 14px 22px; }
+  .modal-box:has(.fs-steps) h3 { font-size: 19px; }
+  .fs-steps { gap: 4px; font-size: 14.5px; line-height: 1.32; margin-top: 6px; }
+  .modal-box:has(.fs-steps) .fine { font-size: 12.5px; margin-top: 4px; }
+  .modal-box:has(.fs-steps) .modal-btns { margin-top: 10px; }
+  .modal-box:has(.fs-steps) .modal-btns .btn { min-height: 42px; }
+}
 .modal-box h3 { font-size: 22px; }
 .modal-btns { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 10px; margin-top: 16px; }
 .toast-layer { position: fixed; inset: 0; pointer-events: none; z-index: 60; }

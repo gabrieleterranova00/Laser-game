@@ -12,6 +12,14 @@ La fotocamera funziona solo da un indirizzo `https://`, quindi la cartella va pu
 
 Sul telefono puoi poi fare “Aggiungi a Home” per aprirlo come un’app.
 
+**Schermo intero su iPhone.** In una scheda di Safari una pagina web non può nascondere le barre di Safari, né ora e batteria in alto. Per giocare senza barre:
+
+1. In Safari tocca Condividi (su iOS 26 è nel menu `···`), poi **Aggiungi alla schermata Home**, con **Apri come app web** attivo.
+2. Apri Fotone dall’icona: niente barra dell’indirizzo e niente tasti.
+3. Togli il **blocco rotazione** dal Centro di Controllo: col telefono davvero in orizzontale iOS nasconde anche ora e batteria.
+
+Su iPhone in Safari la home mostra il pulsante **Schermo intero** con questi passi; la prima volta la guida si apre da sola. Su Android il gioco va a tutto schermo da solo al primo tocco in partita.
+
 ## Come si gioca
 
 1. Uno crea la partita, gli altri entrano con il codice di 4 lettere o il QR.

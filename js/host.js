@@ -2,8 +2,8 @@
 // riceve i colpi dichiarati dai giocatori, controlla che siano validi,
 // aggiorna vita e punti e manda lo stato a tutti.
 
-import { WEAPONS, GADGETS, DEFAULT_SETTINGS, MAX_PLAYERS, weaponDamage, BOMB, teamMode, HEAD_MULT } from './data.js?v=16';
-import { makeKeys, open, matchShot } from './geo.js?v=16';
+import { WEAPONS, GADGETS, DEFAULT_SETTINGS, MAX_PLAYERS, weaponDamage, BOMB, teamMode, HEAD_MULT } from './data.js?v=17';
+import { makeKeys, open, matchShot } from './geo.js?v=17';
 
 const ZOMBIE_MAX = 70;
 const HUMAN_MAX = 100;

@@ -1,17 +1,17 @@
-import { Net } from './net.js?v=16';
-import { Host, loadSavedHost, clearSavedHost } from './host.js?v=16';
-import { Camera } from './camera.js?v=16';
-import { Vision, chroma, colorDist } from './detect.js?v=16';
-import { Drones } from './drones.js?v=16';
-import { WeaponView } from './weapon.js?v=16';
-import { Geo, makeKeys, seal } from './geo.js?v=16';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=16';
-import { Defuser } from './defuser.js?v=16';
-import { sfx, buzz, haptic, unlockAudio } from './audio.js?v=16';
+import { Net } from './net.js?v=17';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=17';
+import { Camera } from './camera.js?v=17';
+import { Vision, chroma, colorDist } from './detect.js?v=17';
+import { Drones } from './drones.js?v=17';
+import { WeaponView } from './weapon.js?v=17';
+import { Geo, makeKeys, seal } from './geo.js?v=17';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=17';
+import { Defuser } from './defuser.js?v=17';
+import { sfx, buzz, haptic, unlockAudio } from './audio.js?v=17';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, teamMode,
   HEAD_MULT, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js?v=16';
+} from './data.js?v=17';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -857,6 +857,7 @@ async function enterCamera(mode) {
   A.aimHeld = null;
   A.hitPts = {};
   A.camEpoch = (A.camEpoch || 0) + 1;
+  gameTip();
   A.dmgNums.forEach(d => d.el.remove());
   A.dmgNums.clear();
   $('#vignette').className = '';
@@ -1170,6 +1171,45 @@ async function goLandscape() {
 function leaveLandscape() {
   try { screen.orientation?.unlock?.(); } catch (e) {}
   try { if (document.fullscreenElement) document.exitFullscreen(); } catch (e) {}
+}
+
+// iPhone: in una scheda di Safari una pagina web non può nascondere le barre di Safari né quella
+// con ora e batteria. Aggiunto alla schermata Home, Fotone si apre come un'app senza barra
+// dell'indirizzo; e se il telefono è davvero in orizzontale (blocco rotazione tolto), iOS
+// nasconde anche ora e batteria.
+const IS_IOS = /iPhone|iPod|iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const IS_APP = navigator.standalone === true || matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches;
+function onceEvery(key, ms) {
+  try {
+    const t = +localStorage.getItem(key) || 0;
+    if (t && Date.now() - t < ms) return false;
+    localStorage.setItem(key, String(Date.now()));
+  } catch (e) {}
+  return true;
+}
+function fullGuide() {
+  return modal('Gioca a schermo intero', `
+    <ol class="fs-steps">
+      <li>In Safari tocca <b><svg><use href="#i-share"/></svg>Condividi</b>. Su iOS 26 lo trovi nel menu <b>···</b> accanto all’indirizzo.</li>
+      <li>Scegli <b>Aggiungi alla schermata Home</b> (se non lo vedi scorri o tocca <b>Altro</b>), lascia attivo <b>Apri come app web</b> e tocca <b>Aggiungi</b>.</li>
+      <li>Da ora apri Fotone dalla sua <b>icona</b>: niente barra dell’indirizzo e niente tasti di Safari.</li>
+      <li>Per far sparire anche <b>ora e batteria</b> togli il <b>blocco rotazione</b><svg><use href="#i-rotlock"/></svg>dal Centro di Controllo.</li>
+    </ol>
+    <p class="fine">Dall’app entri nelle partite con “Entra con un codice”: il QR apre Safari.</p>`,
+  [{ label: 'Ho capito', primary: true }]);
+}
+// un consiglio solo, al massimo una volta al giorno, qualche secondo dopo l'inizio
+function gameTip() {
+  if (!IS_IOS) return;
+  const ep = A.camEpoch;
+  setTimeout(() => {
+    if (A.camEpoch !== ep || A.view !== 'game') return;
+    if (!IS_APP) {
+      if (onceEvery('fotone-tip-app', 864e5)) toast('Per giocare senza le barre di Safari: nella home tocca “Schermo intero”', 5000);
+    } else if (A.rot && onceEvery('fotone-tip-rot', 864e5)) {
+      toast('Per nascondere ora e batteria togli il blocco rotazione dal Centro di Controllo', 5000);
+    }
+  }, 2500);
 }
 
 // Come nel gioco vero: nessun riquadro e nessuno scheletro sulle persone, mai. Il riconoscimento
@@ -2085,6 +2125,7 @@ document.addEventListener('click', async e => {
   switch (act) {
     case 'home': show('home'); break;
     case 'help': show('help'); break;
+    case 'fullscreen': fullGuide(); break;
     case 'go-join':
       if (!askName('#in-name')) return;
       $('#in-name2').value = A.name;
@@ -2302,7 +2343,7 @@ window.addEventListener('beforeunload', () => {
 // ---------------------------------------------------------------- versione
 // Il telefono tiene in memoria la pagina per un po': se online c'è una versione più nuova, la
 // ricarico con un indirizzo diverso, così arriva quella giusta. Mai durante una partita.
-const APP_VERSION = 16;
+const APP_VERSION = 17;
 async function checkUpdate() {
   if (A.camMode || A.room) return;
   try {
@@ -2319,6 +2360,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 {
   const ver = $('#app-ver');
   if (ver) ver.textContent = 'Versione ' + APP_VERSION;
+  if (IS_IOS && !IS_APP) $('#btn-full').hidden = false;
 }
 
 // ---------------------------------------------------------------- avvio
@@ -2341,4 +2383,8 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
     return;
   }
   show('home');
+  if (IS_IOS && !IS_APP) {
+    // la prima volta su iPhone spiego subito come togliere le barre
+    if (onceEvery('fotone-fs-guide', Infinity)) setTimeout(() => { if (A.view === 'home' && $('#modal').hidden) fullGuide(); }, 700);
+  }
 })();
