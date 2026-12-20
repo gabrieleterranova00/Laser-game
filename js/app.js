@@ -1,17 +1,17 @@
-import { Net } from './net.js?v=19';
-import { Host, loadSavedHost, clearSavedHost } from './host.js?v=19';
-import { Camera } from './camera.js?v=19';
-import { Vision, chroma, colorDist } from './detect.js?v=19';
-import { Drones } from './drones.js?v=19';
-import { WeaponView } from './weapon.js?v=19';
-import { Geo, makeKeys, seal } from './geo.js?v=19';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=19';
-import { Defuser } from './defuser.js?v=19';
-import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=19';
+import { Net } from './net.js?v=20';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=20';
+import { Camera } from './camera.js?v=20';
+import { Vision, chroma, colorDist } from './detect.js?v=20';
+import { Drones } from './drones.js?v=20';
+import { WeaponView } from './weapon.js?v=20';
+import { Geo, makeKeys, seal } from './geo.js?v=20';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=20';
+import { Defuser } from './defuser.js?v=20';
+import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=20';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, teamMode,
   HEAD_MULT, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js?v=19';
+} from './data.js?v=20';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -1234,7 +1234,7 @@ function debugFps(t) {
   const vv = window.visualViewport;
   const v = cam.video;
   const del = vision.eng ? vision.eng.delegate : vision.sg.delegate;
-  dbgEl.textContent = `${Math.round(fps)} fps · riconoscimento ${Math.round(vision.mlMs)} ms, ${vision.mlFps.toFixed(1)}/s (${vision.sg.where || '-'}${del ? ' ' + del : ''}) · persone ${vision.tracks.length} · schermo ${lastSW}×${lastSH} zoom ${vv ? vv.scale.toFixed(2) : '?'} · video ${v.videoWidth}×${v.videoHeight} · rot ${A.rot}`;
+  dbgEl.textContent = `${Math.round(fps)} fps · riconoscimento ${Math.round(vision.mlMs)} ms, ${vision.mlFps.toFixed(1)}/s (${vision.sg.where || '-'}${del ? ' ' + del : ''}) · persone ${vision.tracks.length} (sagoma ${vision.tracks.filter(t => t.pose && t.pose.mask).length}/${vision.tracks.filter(t => t.pose).length}) · schermo ${lastSW}×${lastSH} zoom ${vv ? vv.scale.toFixed(2) : '?'} · video ${v.videoWidth}×${v.videoHeight} · rot ${A.rot}`;
 }
 
 function hitAnim(cls, pt) {
@@ -2368,7 +2368,7 @@ window.addEventListener('beforeunload', () => {
 // ---------------------------------------------------------------- versione
 // Il telefono tiene in memoria la pagina per un po': se online c'è una versione più nuova, la
 // ricarico con un indirizzo diverso, così arriva quella giusta. Mai durante una partita.
-const APP_VERSION = 19;
+const APP_VERSION = 20;
 async function checkUpdate() {
   if (A.camMode || A.room) return;
   try {

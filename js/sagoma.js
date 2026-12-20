@@ -87,17 +87,43 @@ export function toVideo(sx, sy, g) {
 // punti del corpo (MediaPipe Pose)
 const NOSE = 0, EAR_L = 7, EAR_R = 8, SH_L = 11, SH_R = 12, EL_L = 13, EL_R = 14, WR_L = 15, WR_R = 16;
 const HIP_L = 23, HIP_R = 24, KN_L = 25, KN_R = 26, AN_L = 27, AN_R = 28;
-const BONES = [
-  [SH_L, EL_L, 0.17], [EL_L, WR_L, 0.14], [SH_R, EL_R, 0.17], [EL_R, WR_R, 0.14],
-  [HIP_L, KN_L, 0.22], [KN_L, AN_L, 0.17], [HIP_R, KN_R, 0.22], [KN_R, AN_R, 0.17],
-];
 const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+// spessore (raggio) di braccia e gambe in frazioni della lunghezza del busto
+const LIMBS = [
+  [11, 13, 0.11], [13, 15, 0.09], [12, 14, 0.11], [14, 16, 0.09],
+  [23, 25, 0.16], [25, 27, 0.12], [24, 26, 0.16], [26, 28, 0.12],
+];
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 function segDist(p, a, b) {
   const dx = b.x - a.x, dy = b.y - a.y;
   const l = dx * dx + dy * dy;
   const t = l ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l)) : 0;
   return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
+}
+
+// Il punto pt è sul corpo ricostruito dallo scheletro? (quando la sagoma non c'è)
+function skeletonBody(lm, fr, pt, slack) {
+  const ok = i => lm[i].v > 0.5;
+  const T = fr.T;
+  // busto: quadrilatero spalle-fianchi, un po' più largo delle ossa
+  if ([11, 12, 23, 24].every(ok)) {
+    const q = [lm[11], lm[12], lm[24], lm[23]];
+    const c = { x: (q[0].x + q[1].x + q[2].x + q[3].x) / 4, y: (q[0].y + q[1].y + q[2].y + q[3].y) / 4 };
+    const poly = q.map(p => ({ x: c.x + (p.x - c.x) * 1.18, y: c.y + (p.y - c.y) * 1.08 }));
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const a = poly[i], b = poly[j];
+      if ((a.y > pt.y) !== (b.y > pt.y) && pt.x < (b.x - a.x) * (pt.y - a.y) / (b.y - a.y) + a.x) inside = !inside;
+    }
+    if (inside) return true;
+  }
+  for (const [i, j, r] of LIMBS) if (ok(i) && ok(j) && segDist(pt, lm[i], lm[j]) < T * r + slack) return true;
+  // mani
+  for (const w of [15, 16]) if (ok(w) && dist(pt, lm[w]) < T * 0.09 + slack) return true;
+  // testa e collo
+  if (ok(0) && dist(pt, fr.head) < fr.head.r + slack) return true;
+  if (ok(0) && ok(11) && ok(12) && segDist(pt, fr.head, fr.S) < T * 0.1 + slack) return true;
+  return false;
 }
 
 // La sagoma copre il punto (x, y) dello schermo, con tolleranza r pixel?
@@ -112,6 +138,41 @@ function onMask(P, x, y, r) {
     if (mx >= 0 && my >= 0 && mx < m.w && my < m.h && m.data[my * m.w + mx]) return true;
   }
   return false;
+}
+
+// La sagoma dal modello: 1 = corpo, 0 = sfondo. Con la scheda grafica certi telefoni non la
+// restituiscono (errore o tutta vuota): allora null.
+function readMask(mk) {
+  let data = null;
+  try {
+    const f = mk.getAsFloat32Array();
+    data = new Uint8Array(f.length);
+    for (let i = 0; i < f.length; i++) data[i] = f[i] > 0.5 ? 1 : 0;
+  } catch (e) { data = null; }
+  const count = d => { let n = 0; for (let i = 0; i < d.length; i += 7) n += d[i]; return n; };
+  if (!data || count(data) < 8) {
+    try {
+      const u = mk.getAsUint8Array();
+      data = new Uint8Array(u.length);
+      for (let i = 0; i < u.length; i++) data[i] = u[i] > 127 ? 1 : 0;
+    } catch (e) { data = null; }
+  }
+  if (!data || count(data) < 8) return null;
+  return { w: mk.width, h: mk.height, data };
+}
+
+// La sagoma sta dove lo scheletro vede bene il corpo (spalle, fianchi, busto, naso)? E non è
+// tutta piena?
+export function maskAgrees(P, lm, fr) {
+  const m = P.mask;
+  let fill = 0, n = 0;
+  for (let i = 0; i < m.data.length; i += 13) { fill += m.data[i]; n++; }
+  if (fill > n * 0.9) return false;
+  const pts = [0, SH_L, SH_R, HIP_L, HIP_R].filter(i => lm[i].v > 0.7).map(i => lm[i]);
+  if ([SH_L, SH_R, HIP_L, HIP_R].every(i => lm[i].v > 0.7)) pts.push(mid(fr.S, fr.Hp));
+  if (pts.length < 3) return true;
+  const r = fr.T * 0.06;
+  return pts.filter(p => onMask(P, p.x, p.y, r)).length >= pts.length * 0.4;
 }
 
 // Tutte e due le mani si vedono sulla sagoma (non sono nascoste da qualcosa)?
@@ -186,6 +247,7 @@ export class SagomaEngine {
     this.poseModel = null;
     this.poseState = 'off';
     this.delegate = null;
+    this.maskFails = 0;
     this.tracks = [];
     this.trackN = 0;
     this.persons = [];
@@ -249,14 +311,7 @@ export class SagomaEngine {
     this.setState('poseState', 'loading');
     try {
       const { mp, fs } = await mpLoad(this.o.base, this.o.module);
-      const opts = (d, path) => ({
-        baseOptions: { modelAssetPath: path, delegate: d },
-        runningMode: 'IMAGE',
-        numPoses: 2,
-        minPoseDetectionConfidence: 0.3,
-        minPosePresenceConfidence: 0.3,
-        outputSegmentationMasks: true,
-      });
+      const opts = (d, path) => this.poseOpts(d, path);
       try {
         this.poseModel = await mp.PoseLandmarker.createFromOptions(fs, opts(this.o.first, this.o.poseModel));
         this.delegate = this.o.first;
@@ -270,6 +325,36 @@ export class SagomaEngine {
     } catch (e) {
       console.warn('pose model', e);
       this.setState('poseState', 'failed');
+    }
+  }
+
+  poseOpts(d, path) {
+    return {
+      baseOptions: { modelAssetPath: path, delegate: d },
+      runningMode: 'IMAGE',
+      numPoses: 2,
+      minPoseDetectionConfidence: 0.3,
+      minPosePresenceConfidence: 0.3,
+      outputSegmentationMasks: true,
+    };
+  }
+
+  // Il modello della posa passa al processore (la sagoma lì arriva sempre). Intanto resta quello di
+  // prima, così il gioco non si ferma.
+  async poseToCPU() {
+    if (this.toCPU) return;
+    this.toCPU = true;
+    try {
+      const { mp, fs } = await mpLoad(this.o.base, this.o.module);
+      const m = await mp.PoseLandmarker.createFromOptions(fs, this.poseOpts('CPU', this.o.poseModel));
+      const old = this.poseModel;
+      this.poseModel = m;
+      this.delegate = 'CPU';
+      this.maskFails = 0;
+      try { old.close(); } catch (e) {}
+      this.setState('poseState', 'ready');
+    } catch (e) {
+      console.warn('pose cpu', e);
     }
   }
 
@@ -508,16 +593,15 @@ export class SagomaEngine {
       const nroi = { cx: bx0 + bw / 2, cy: by0 + bh / 2, side: Math.max(bw, bh) * 1.2 };
       const m = side * 0.03;
       const fits = bx0 > x0 - m && bx1 < x0 + side + m && by0 > y0 - m && by1 < y0 + side + m && nroi.side > side * 0.55;
-      let mask = null;
       const mk = res.segmentationMasks && res.segmentationMasks[k];
-      if (mk) {
-        try {
-          const f = mk.getAsFloat32Array();
-          const data = new Uint8Array(f.length);
-          for (let i = 0; i < f.length; i++) data[i] = f[i] > 0.5 ? 1 : 0;
-          mask = { w: mk.width, h: mk.height, data };
-        } catch (e) { mask = null; }
-      }
+      let mask = mk ? readMask(mk) : null;
+      // una sagoma che non combacia con lo scheletro (capovolta, spostata, tutta piena) è sbagliata:
+      // meglio il corpo ricostruito dallo scheletro che colpi nei punti sbagliati
+      if (mask && !maskAgrees({ mask, x0, y0, side }, lm, fr)) mask = null;
+      // senza sagoma i colpi si possono decidere solo sullo scheletro (meno preciso): se con la
+      // scheda grafica la sagoma non arriva, passo il modello al processore, dove arriva sempre
+      if (mask) this.maskFails = 0;
+      else if (++this.maskFails >= 3 && this.delegate === 'GPU') this.poseToCPU();
       // quanto le mani sono avanti rispetto alle spalle (metri, stima 3D del modello)
       let wl;
       const fwd = (wl = res.worldLandmarks && res.worldLandmarks[k]) ? (wl[SH_L].z + wl[SH_R].z) / 2 - (wl[WR_L].z + wl[WR_R].z) / 2 : null;
@@ -555,11 +639,9 @@ export class SagomaEngine {
     if (mask) {
       on = onMask(P, px, py, slack);
     } else {
-      // niente sagoma (raro): scheletro sottile, solo i punti che il modello vede bene
-      const ok = i => lm[i].v > 0.75;
-      if (ok(SH_L) && ok(SH_R) && ok(HIP_L) && ok(HIP_R) && segDist(pt, fr.S, fr.Hp) < Math.max(fr.sw * 0.4, T * 0.2)) on = true;
-      else for (const [i, j, r] of BONES) if (ok(i) && ok(j) && segDist(pt, lm[i], lm[j]) < T * r * 0.45) { on = true; break; }
-      if (!on && ok(EAR_L) && ok(EAR_R) && dist(pt, fr.head) < fr.head.r * 0.8) on = true;
+      // niente sagoma (raro): la ricostruisco dallo scheletro con lo spessore vero di un corpo
+      // (busto pieno tra spalle e fianchi, braccia e gambe come tubi), solo dove il modello vede bene
+      on = skeletonBody(lm, fr, pt, slack);
     }
     if (!on) return null;
     // testa: dentro la sagoma e nel cerchio della testa
@@ -619,7 +701,7 @@ export class SagomaEngine {
       box: tr.box,
       score: tr.score,
       player: now - tr.phoneAt < PHONE_GRACE,
-      pose: tr.pose ? { lm: tr.pose.lm, fr: tr.pose.fr, bb: tr.pose.bb, age: now - tr.pose.at } : null,
+      pose: tr.pose ? { lm: tr.pose.lm, fr: tr.pose.fr, bb: tr.pose.bb, age: now - tr.pose.at, mask: !!tr.pose.mask } : null,
     }));
   }
 }
