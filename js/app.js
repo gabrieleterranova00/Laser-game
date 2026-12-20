@@ -10,7 +10,7 @@ import { Defuser } from './defuser.js';
 import { sfx, buzz, unlockAudio } from './audio.js';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, teamMode,
-  esc, uid, roomCode, fmtTime,
+  HEAD_MULT, weaponDamage, esc, uid, roomCode, fmtTime,
 } from './data.js';
 
 const $ = s => document.querySelector(s);
@@ -48,6 +48,9 @@ const A = {
   ads: false,
   rot: 0,
   hitPt: null,
+  hitPts: {},
+  dmgNums: new Map(),
+  aimHeld: null,
   boardOpen: false,
   lastJoinAsk: 0,
   hb: null,
@@ -76,7 +79,7 @@ const gun = new WeaponView($('#gunhost'));
 const roomSense = new RoomSense(cam);
 const defuser = new Defuser(cam);
 const dropView = new Defuser(cam, { drop: true });
-A.dbg = { roomSense, defuser, dropView };
+A.dbg = { roomSense, defuser, dropView, vision, fire: (...a) => fire(...a) };
 let drones = null;
 
 // ---------------------------------------------------------------- utilità
@@ -502,6 +505,8 @@ function onState(s) {
 
 const NOHIT = {
   nobody: 'Non è un giocatore',
+  nophone: 'Non ha il telefono in mano: non gioca',
+  who: 'Non so chi è: registrate i vestiti',
   dead: 'È già eliminato',
   ally: 'È un alleato!',
   mypos: 'Aspetto la tua posizione GPS…',
@@ -518,12 +523,14 @@ function onEvents(list) {
         if (e.by === A.pid) {
           sfx.hitConfirm();
           buzz(25);
-          popMsg(`-${e.dmg}`, pColor(to));
-          hitAnim('hit');
+          const hp = A.hitPts[e.to] || A.hitPts['?'];
+          const pt = hp && performance.now() - hp.at < 2000 ? hp : null;
+          showDmg(e.to, e.dmg, pt, !!e.head);
+          hitAnim(e.head ? 'head' : 'hit', pt);
         }
         break;
       case 'nohit':
-        if (e.to === A.pid) popMsg(NOHIT[e.why] || 'Non è un giocatore', e.why === 'ally' ? '#33e1c1' : '#c9d2dc');
+        if (e.to === A.pid) noHit(e.why);
         break;
       case 'blocked':
         if (e.by === A.pid) popMsg('Ha lo scudo!', '#9cc8ff');
@@ -627,6 +634,7 @@ function renderLobby() {
     const isHostP = p.id === s.hostPid;
     let badge;
     if (p.spec) badge = `<span class="badge empty">${icon('board')}</span>`;
+    else if (st.det === 'sagoma') badge = p.col ? `<span class="badge swatch" style="--c:${esc(p.col.hex)}"></span>` : `<span class="badge" style="--c:${teamMode(st.mode) ? TEAM_COLORS[p.team] : '#33e1c1'}">${esc((p.name || '?').slice(0, 1).toUpperCase())}</span>`;
     else if (st.det === 'color') badge = p.col ? `<span class="badge swatch" style="--c:${esc(p.col.hex)}"></span>` : `<span class="badge empty">?</span>`;
     else if (st.det === 'gps') badge = p.gps ? `<span class="badge" style="--c:${p.gps <= 20 ? '#33e1c1' : '#ffc940'}" title="GPS ±${p.gps} m">${icon('gps')}</span>` : `<span class="badge empty">${icon('gps')}</span>`;
     else badge = `<span class="badge" style="--c:${MARKER_COLORS[p.mk]}">${p.mk + 1}</span>`;
@@ -639,6 +647,7 @@ function renderLobby() {
   }).join('');
 
   renderMySetup();
+  vision.preload(st.det);
   if (A.isHost) {
     if (st.mode === 'bomba') syncRooms();
     renderHostSettings();
@@ -687,7 +696,19 @@ function renderMySetup() {
       h += `<p class="hint">Nella prossima partita difendono i <b style="color:${TEAM_COLORS[d]}">${TEAM_NAMES[d]}</b> e attaccano i <b style="color:${TEAM_COLORS[1 - d]}">${TEAM_NAMES[1 - d]}</b>: a ogni partita si scambiano. ${s.rooms && s.rooms.length ? `Stanze in gioco: ${esc(s.rooms.map(r => r.name).join(', '))}.` : 'L’host deve ancora scansionare le stanze.'}</p>`;
     }
   }
-  if (st.det === 'marker') {
+  if (st.det === 'sagoma') {
+    const col = m.col;
+    const need = needClothes(s);
+    let warn = '';
+    if (col) {
+      const close = s.players.filter(p => p.id !== m.id && p.col && colorDist(p.col.lab, col.lab) < 20 && !(teamMode(st.mode) && p.team === m.team));
+      if (close.length) warn = `I tuoi vestiti sono troppo simili a quelli di ${close.map(p => p.name).join(', ')}: il gioco potrebbe confondervi. Uno dei due dovrebbe cambiarsi la maglia.`;
+    }
+    h += `<h4>Come ti riconoscono</h4><p class="hint">Il gioco riconosce il corpo intero (testa, busto, braccia e gambe)${st.phoneCheck !== false ? ' di chi tiene il telefono in orizzontale con due mani davanti a sé, come quando giochi. Chi ha le braccia giù o il telefono in tasca non è un giocatore e non prende colpi' : ''}. In testa il colpo fa più danno.</p>
+      <div class="colorline"><span class="swatch-big${col ? '' : ' empty'}" style="--c:${col ? esc(col.hex) : '#333'}"></span>
+      <button class="btn${col || !need ? '' : ' primary'}" data-act="calib">${col ? 'Registra di nuovo i vestiti' : 'Registra i vestiti'}</button></div>
+      ${warn ? `<p class="warnbox">${esc(warn)}</p>` : `<p class="hint">${need ? '<b>Serve</b>: avete più di un avversario a testa, e il gioco capisce chi hai colpito dal colore della maglia.' : 'Per ora non serve: con un solo avversario il gioco sa già chi colpisci.'} Meglio colori diversi tra avversari.</p>`}`;
+  } else if (st.det === 'marker') {
     const taken = new Set(s.players.filter(p => p.id !== m.id).map(p => p.mk));
     h += `<h4>Il tuo bersaglio</h4><div class="nums">${MARKER_COLORS.map((c, i) => `<button style="--c:${c}" data-act="mk" data-mk="${i}" class="${m.mk === i ? 'on' : ''}" ${taken.has(i) ? 'disabled' : ''} aria-label="Bersaglio ${i + 1}">${i + 1}</button>`).join('')}</div>
       <p class="hint">Attacca sul petto e sulla schiena il foglio con il numero ${m.mk + 1}. <button class="btn sm" data-act="print">${icon('print')}Stampa i bersagli</button></p>`;
@@ -718,11 +739,13 @@ function renderMySetup() {
   box.innerHTML = h;
 }
 
-const DET_DESC = {
-  marker: 'Il più preciso: ognuno porta un foglio con il suo numero.',
-  color: 'Niente da stampare: ognuno indossa un colore diverso e lo registra. Funziona meglio con luce buona e colori accesi.',
-  gps: 'Niente da stampare: il gioco riconosce le persone e, con GPS e bussola dei telefoni, capisce chi sta giocando. Se colpisci chi non gioca non succede niente. Solo all’aperto.',
-};
+// Servono i colori dei vestiti? Solo se qualcuno ha più di un avversario.
+function needClothes(s) {
+  const ps = s.players.filter(p => !p.spec);
+  if (ps.length < 3) return false;
+  if (teamMode(s.settings.mode)) return [0, 1].some(t => ps.filter(p => p.team === t).length >= 2);
+  return true;
+}
 
 function seg(key, opts, cur, disabled = []) {
   return `<div class="seg">${opts.map(([v, l]) => `<button data-set="${key}" data-val="${v}" class="${String(cur) === String(v) ? 'on' : ''}" ${disabled.includes(v) ? 'disabled' : ''}>${l}</button>`).join('')}</div>`;
@@ -735,15 +758,15 @@ function renderHostSettings() {
   let h = '<h3>Impostazioni della partita</h3>';
   h += `<h4>Modalità</h4>${seg('mode', Object.entries(MODES).map(([k, m]) => [k, m.name]), st.mode)}<p class="mode-desc">${MODES[st.mode].desc}</p>`;
   if (bomba) h += roomsHtml();
-  h += `<h4>Come vi riconoscete</h4>${seg('det', [['marker', 'Bersagli stampati'], ['color', 'Magliette colorate'], ['gps', 'Persone + posizione']], st.det)}
-    <p class="mode-desc">${DET_DESC[st.det]}</p>`;
-  if (bomba && st.det === 'gps') h += '<p class="warnbox">In casa il GPS non è preciso: per Assalto usate i bersagli stampati o le magliette colorate.</p>';
+  // niente più bersagli stampati o magliette: si riconosce la sagoma
+  if (st.det !== 'sagoma' && !A._detFix) { A._detFix = true; setSetting('det', 'sagoma'); }
   if (!z && !bomba) h += `<h4>Vite</h4>${seg('lives', [[1, '1'], [3, '3'], [5, '5'], [0, 'Infinite']], st.lives)}`;
   h += `<h4>${bomba ? 'Tempo per piazzare il disinnescatore' : 'Durata'}</h4>${seg('time', [[180, '3 min'], [300, '5 min'], [600, '10 min'], [0, 'Senza limite']], st.time, z || bomba ? [0] : [])}`;
   if (!bomba) h += `<h4>Rientro dopo l’eliminazione</h4>${seg('resp', [[5, '5 s'], [8, '8 s'], [15, '15 s'], [30, '30 s']], st.resp)}`;
   if (!z && !bomba) h += `<h4>Punti per vincere</h4>${seg('target', [[0, 'Nessun limite'], [5, '5'], [10, '10'], [20, '20']], st.target)}`;
   const tg = (key, label, sub, on) => `<label class="toggle-row"><span>${label}<small>${sub}</small></span><input type="checkbox" class="sw" data-tog="${key}" ${on ? 'checked' : ''}></label>`;
   h += '<h4>Extra</h4>';
+  h += tg('phoneCheck', 'Solo chi ha il telefono in mano', 'Conta solo chi tiene il telefono davanti a sé con due mani: chi passa e non gioca non vale', st.phoneCheck !== false);
   if (bomba) h += tg('roomCheck', 'Controllo della stanza', 'Il disinnescatore si piazza (e si vede) solo nella stanza giusta. Spento: vale la parola dei giocatori', st.roomCheck !== false);
   if (teamMode(st.mode)) h += tg('ff', 'Fuoco amico', 'Si possono colpire i compagni', st.ff);
   h += tg('drops', 'Casse di rifornimento', 'Ogni tanto arriva un bonus: lo prende chi tocca per primo', st.drops);
@@ -784,7 +807,7 @@ async function mainButton() {
   if (A.isHost) {
     const ps = s.players.filter(p => !p.spec && p.on);
     const notReady = ps.filter(p => p.id !== s.hostPid && !p.ready);
-    const noColor = s.settings.det === 'color' ? ps.filter(p => !p.col) : [];
+    const noColor = s.settings.det === 'color' || (s.settings.det === 'sagoma' && needClothes(s)) ? ps.filter(p => !p.col) : [];
     const noGps = s.settings.det === 'gps' ? ps.filter(p => !p.gps) : [];
     if (s.settings.mode === 'bomba' && myRooms().length < 2) {
       await modal('Servono le stanze', '<p>Per giocare ad Assalto scansiona prima almeno 2 stanze della casa: le trovi qui sotto, in “Stanze della casa”.</p>', [{ label: 'Ok', primary: true }]);
@@ -794,7 +817,9 @@ async function mainButton() {
       const r = await modal('Posizione mancante', `<p>Non ho ancora la posizione GPS di ${esc(noGps.map(p => p.name).join(', '))}: finché non arriva nessuno potrà colpirlo. Controllate di aver dato il permesso alla posizione e di essere all’aperto.</p>`, [{ label: 'Aspetto', value: 0 }, { label: 'Avvia lo stesso', primary: true, value: 1 }]);
       if (!r) return;
     } else if (noColor.length) {
-      const r = await modal('Magliette da registrare', `<p>${esc(noColor.map(p => p.name).join(', '))} non ha ancora registrato la maglietta: nessuno potrà colpirlo.</p>`, [{ label: 'Aspetto', value: 0 }, { label: 'Avvia lo stesso', primary: true, value: 1 }]);
+      const r = await modal(s.settings.det === 'sagoma' ? 'Vestiti da registrare' : 'Magliette da registrare', s.settings.det === 'sagoma'
+        ? `<p>${esc(noColor.map(p => p.name).join(', '))} non ha ancora registrato i vestiti. Siete in tanti: senza il colore della maglia, quando c’è più di un avversario in giro il gioco non sa chi hai colpito.</p>`
+        : `<p>${esc(noColor.map(p => p.name).join(', '))} non ha ancora registrato la maglietta: nessuno potrà colpirlo.</p>`, [{ label: 'Aspetto', value: 0 }, { label: 'Avvia lo stesso', primary: true, value: 1 }]);
       if (!r) return;
     } else if (notReady.length) {
       const r = await modal('Non tutti sono pronti', `<p>${esc(notReady.map(p => p.name).join(', '))} non ha ancora detto di essere pronto.</p>`, [{ label: 'Aspetto', value: 0 }, { label: 'Avvia lo stesso', primary: true, value: 1 }]);
@@ -829,6 +854,11 @@ async function enterCamera(mode) {
   A.frozenUntil = 0;
   A.localCd = {};
   A.ammoW = null;
+  A.aimHeld = null;
+  A.hitPts = {};
+  A.dmgNums.forEach(d => d.el.remove());
+  A.dmgNums.clear();
+  $('#vignette').className = '';
   setAds(false);
   A.boardOpen = false;
   A.deadKey = '';
@@ -871,7 +901,7 @@ async function enterCamera(mode) {
     $('#dead').classList.add('on');
   }
   if (mode === 'game') vision.setMode(A.S.settings.det);
-  if (mode === 'practice') vision.setMode(A.S?.settings.det || 'marker');
+  if (mode === 'practice') vision.setMode(A.S?.settings.det || 'sagoma');
 }
 
 function isActiveParticipant() {
@@ -958,6 +988,7 @@ function loop(t) {
     A.reloadUntil = 0;
     A.ammo = w.mag;
     A.lowWarned = false;
+    if (A.aimHeld != null) setAds(true);
   }
 
   if (A.camMode === 'solo') {
@@ -1082,53 +1113,10 @@ function leaveLandscape() {
   try { if (document.fullscreenElement) document.exitFullscreen(); } catch (e) {}
 }
 
+// Come nel gioco vero: nessun riquadro sulle persone. Solo per le prove (?debug=1) si vede lo scheletro.
+const DEBUG = new URLSearchParams(location.search).has('debug');
 function drawDetections() {
-  const g = cam.geom();
-  if (vision.mode === 'marker') {
-    for (const mk of vision.marks) {
-      const p = A.S?.players.find(pl => pl.mk === mk.mk && (A.camMode !== 'game' || pl.inGame));
-      const pts = mk.pts.map(q => cam.toScreen(q.x, q.y, g));
-      const col = p ? pColor(p) : '#ffffff';
-      ctx.beginPath();
-      pts.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
-      ctx.closePath();
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = col;
-      ctx.stroke();
-      const top = pts.reduce((a, b) => (b.y < a.y ? b : a));
-      const cx = pts.reduce((n, q) => n + q.x, 0) / 4;
-      const label = p ? p.name : `N° ${mk.mk + 1}`;
-      ctx.font = '700 16px "Chakra Petch", system-ui, sans-serif';
-      const tw = ctx.measureText(label).width;
-      ctx.fillStyle = 'rgba(10,12,18,.7)';
-      ctx.fillRect(cx - tw / 2 - 8, top.y - 32, tw + 16, 24);
-      ctx.fillStyle = col;
-      ctx.textAlign = 'center';
-      ctx.fillText(label, cx, top.y - 14);
-      if (p && A.camMode === 'game' && p.inGame) {
-        const bw = Math.max(40, tw + 16);
-        ctx.fillStyle = 'rgba(255,255,255,.2)';
-        ctx.fillRect(cx - bw / 2, top.y - 6, bw, 4);
-        ctx.fillStyle = col;
-        ctx.fillRect(cx - bw / 2, top.y - 6, bw * Math.max(0, p.hp / p.max), 4);
-      }
-    }
-  } else {
-    for (const b of vision.persons) {
-      // le persone sono già in coordinate dello schermo di gioco
-      const a = { x: b.x, y: b.y }, c = { x: b.x + b.w, y: b.y + b.h };
-      ctx.lineWidth = 1.5;
-      ctx.strokeStyle = 'rgba(255,255,255,.45)';
-      const L = Math.min(30, (c.x - a.x) / 4);
-      ctx.beginPath();
-      for (const [x, y, dx, dy] of [[a.x, a.y, 1, 1], [c.x, a.y, -1, 1], [a.x, c.y, 1, -1], [c.x, c.y, -1, -1]]) {
-        ctx.moveTo(x + dx * L, y);
-        ctx.lineTo(x, y);
-        ctx.lineTo(x, y + dy * L);
-      }
-      ctx.stroke();
-    }
-  }
+  if (DEBUG && vision.mode === 'sagoma') vision.drawDebug(ctx);
 }
 
 function hitAnim(cls, pt) {
@@ -1137,7 +1125,7 @@ function hitAnim(cls, pt) {
   const q = A.hitPt;
   r.style.left = q ? q.x + 'px' : '';
   r.style.top = q ? q.y + 'px' : '';
-  r.classList.remove('hit', 'kill');
+  r.classList.remove('hit', 'kill', 'head');
   void r.offsetWidth;
   r.classList.add(cls);
 }
@@ -1154,6 +1142,44 @@ function popMsg(text, color) {
   popT = setTimeout(() => p.classList.remove('on'), 1150);
 }
 
+// Numero del danno nel punto colpito: si somma finché continui a colpire la stessa persona
+function showDmg(key, dmg, pt, head) {
+  const now = performance.now();
+  const W = canvas.clientWidth, H = canvas.clientHeight;
+  const q = pt || { x: W / 2, y: H / 2 };
+  let d = A.dmgNums.get(key);
+  if (!d || now - d.at > 1800) {
+    if (d) d.el.remove();
+    const el = document.createElement('div');
+    el.className = 'dmgnum';
+    $('#hud').appendChild(el);
+    d = { el, sum: 0, at: now };
+    A.dmgNums.set(key, d);
+  }
+  d.sum += dmg;
+  d.at = now;
+  d.el.textContent = String(Math.round(d.sum));
+  d.el.classList.toggle('head', !!head);
+  d.el.style.left = Math.max(30, Math.min(W - 30, q.x + 16)) + 'px';
+  d.el.style.top = Math.max(40, q.y - 26) + 'px';
+  d.el.classList.remove('on');
+  void d.el.offsetWidth;
+  d.el.classList.add('on');
+  clearTimeout(d.tm);
+  d.tm = setTimeout(() => {
+    d.el.remove();
+    if (A.dmgNums.get(key) === d) A.dmgNums.delete(key);
+  }, 1900);
+}
+
+// Messaggio quando colpisci qualcuno che non conta (non troppo spesso)
+function noHit(why) {
+  const now = performance.now();
+  if (now - (A.noHitAt || 0) < 1300) return;
+  A.noHitAt = now;
+  popMsg(NOHIT[why] || 'Non è un giocatore', why === 'ally' ? '#33e1c1' : '#c9d2dc');
+}
+
 function addFeed(html, mine) {
   const f = $('#feed');
   const d = document.createElement('div');
@@ -1164,13 +1190,16 @@ function addFeed(html, mine) {
   setTimeout(() => d.remove(), 6000);
 }
 
+// Colpito: tutto lo schermo diventa rosso per un attimo
 function hurt(dmg, by) {
   const v = $('#vignette');
-  v.classList.add('on');
-  setTimeout(() => v.classList.remove('on'), 120);
+  v.classList.remove('hurt');
+  void v.offsetWidth;
+  v.classList.add('hurt');
+  clearTimeout(A.hurtT);
+  A.hurtT = setTimeout(() => v.classList.remove('hurt'), 700);
   sfx.hurt();
   buzz(120);
-  popMsg(`-${dmg}${by ? ' da ' + by.name : ''}`, '#ff6b81');
 }
 
 function doFlash() {
@@ -1235,8 +1264,17 @@ function fire(tap) {
     if (A.ammo <= 0 && !inf) setTimeout(() => { if (!A.reloadUntil && A.ammo <= 0) startReload(); }, Math.min(400, w.rate + 120));
     return;
   }
+  let who = null;
   if (A.camMode === 'solo') {
     hit = drones.fire(tol, pt, !!tap);
+  } else if (vision.mode === 'sagoma') {
+    aim = vision.hitAt(px, py, tol);
+    if (aim) {
+      who = whoIsIt(aim);
+      t = who.t || null;
+      if (A.camMode === 'practice') hit = !!t || who.why === 'alone';
+      else hit = !!t && isActive(t) && canHurt(me(), t);
+    }
   } else if (vision.mode === 'gps') {
     aim = vision.hitAt(px, py, tol);
     hit = !!aim;
@@ -1254,8 +1292,27 @@ function fire(tap) {
     if (hit) { hitAnim('hit', pt); sfx.hitConfirm(); }
     return;
   }
+  if (vision.mode === 'sagoma') {
+    if (!aim) return;
+    if (A.camMode === 'practice') {
+      if (!hit) { noHit(who.why); return; }
+      hitAnim(aim.head ? 'head' : 'hit', pt);
+      sfx.hitConfirm();
+      showDmg(t ? t.id : 'prova', Math.round(weaponDamage(wk, aim.r) * (aim.head ? HEAD_MULT : 1)), pt, aim.head);
+      popMsg(t ? `${aim.head ? 'In testa' : 'Colpito'}: ${t.name}` : aim.head ? 'Giocatore colpito in testa' : 'Giocatore colpito', t ? pColor(t) : '#fff');
+      return;
+    }
+    if (!t) { noHit(who.why); return; }
+    if (!isActive(t)) { noHit('dead'); return; }
+    if (!canHurt(me(), t)) { noHit('ally'); return; }
+    A.hitPts[t.id] = { x: px, y: py, at: now };
+    send({ t: 'hit', target: t.id, w: wk, r: aim.r, head: !!aim.head });
+    hitAnim(aim.head ? 'head' : 'hit', pt);
+    return;
+  }
   if (vision.mode === 'gps') {
     if (!aim) return;
+    A.hitPts['?'] = { x: px, y: py, at: now };
     const sh = shotDir(px, aim.box);
     if (A.camMode === 'practice') {
       hitAnim('hit', pt);
@@ -1277,8 +1334,29 @@ function fire(tap) {
   }
   if (!isActive(t)) return;
   if (!canHurt(me(), t)) { popMsg('È un alleato!', '#33e1c1'); return; }
+  A.hitPts[t.id] = { x: px, y: py, at: now };
   send({ t: 'hit', target: t.id, w: wk, r: aim.r });
   hitAnim('hit', pt);
+}
+
+// Chi è la persona colpita? Se c'è un solo avversario possibile è lui; altrimenti lo dice il
+// colore dei vestiti registrato prima della partita.
+function whoIsIt(aim) {
+  const s = A.S, m = me();
+  if (!s) return { why: 'alone' };
+  const st = s.settings;
+  if (st.phoneCheck !== false && !aim.player) return { why: 'nophone' };
+  const practice = A.camMode === 'practice';
+  const others = s.players.filter(p => p.id !== A.pid && !p.spec && (practice ? p.on : p.inGame && !p.out));
+  const foes = practice ? others : others.filter(p => isActive(p) && canHurt(m, p));
+  const withCol = others.filter(p => p.col);
+  if (withCol.length && aim.labs && aim.labs.length) {
+    const c = withCol.map(p => ({ p, d: Math.min(...aim.labs.map(l => colorDist(l, p.col.lab))) })).sort((a, b) => a.d - b.d);
+    if (c[0].d < 24 && (!c[1] || c[1].d - c[0].d > 5)) return { t: c[0].p };
+  }
+  if (foes.length === 1) return { t: foes[0] };
+  if (!foes.length) return { why: practice ? 'alone' : 'nobody' };
+  return { why: 'who' };
 }
 
 // direzione (gradi da nord) del punto colpito e distanza stimata dall'altezza della persona
@@ -1409,10 +1487,13 @@ function renderHud() {
   if (A.camMode !== 'game' || !s) {
     $('#timer').textContent = '';
     $('#score').textContent = A.camMode === 'practice' ? 'Prova' : '';
-    $('#hp-fill').style.width = '100%';
+    $('#hp-fill').style.setProperty('--hp', '100');
     $('#hp-num').textContent = '100';
     $('#lives').innerHTML = '';
-    if (A.camMode === 'practice' && s?.settings.mode === 'bomba') {
+    if (A.camMode === 'practice' && vision.mode === 'sagoma' && (vision.loading || vision.poseState === 'failed')) {
+      const ch = `<span class="chip">${vision.loading ? 'Carico il riconoscimento delle persone…' : 'Riconoscimento del corpo non disponibile: conta il riquadro della persona'}</span>`;
+      if (A._ch !== ch) { A._ch = ch; $('#chips').innerHTML = ch; }
+    } else if (A.camMode === 'practice' && s?.settings.mode === 'bomba') {
       // nella prova si vede in che stanza ti trova (per controllare le scansioni)
       const b = roomSense.best;
       const t = !(s.rooms || []).length ? 'Nessuna stanza scansionata'
@@ -1421,7 +1502,7 @@ function renderHud() {
             : roomSense.current ? `Sei in: ${esc(roomName(roomSense.current))}` : 'Stanza: non so';
       const ch = `<span class="chip room">${icon('casa')}${t}${b ? ` <small>${esc(b.name)} ${Math.round(b.s * 100)}%</small>` : ''}</span>`;
       if (A._ch !== ch) { A._ch = ch; $('#chips').innerHTML = ch; }
-    }
+    } else if (A._ch) { A._ch = ''; $('#chips').innerHTML = ''; }
     renderBomb(s, null, hn);
     return;
   }
@@ -1469,9 +1550,10 @@ function renderHud() {
 
   // vita
   const hpf = $('#hp-fill');
-  hpf.style.width = Math.max(0, (m.hp / m.max) * 100) + '%';
+  hpf.style.setProperty('--hp', String(Math.max(0, (m.hp / m.max) * 100)));
   hpf.classList.toggle('low', m.hp / m.max <= 0.3);
   hpf.classList.toggle('shield', m.shieldUntil > hn);
+  $('#vignette').classList.toggle('low', s.phase === 'play' && !m.dead && m.hp > 0 && m.hp / m.max <= 0.3);
   const hpn = String(Math.max(0, m.hp));
   if ($('#hp-num').textContent !== hpn) $('#hp-num').textContent = hpn;
   const lv = st.mode === 'zombie' ? (m.zombie ? '<span class="inf">zombie</span>' : '') : st.lives === 0 ? '<span class="inf">∞</span>' : Array.from({ length: Math.min(m.lives, 10) }, () => icon('vita')).join('');
@@ -1490,6 +1572,7 @@ function renderHud() {
     else if (f.ac > 20) chips.push(`<span class="chip" style="color:#ffc940">GPS ±${Math.round(f.ac)} m</span>`);
     if (geo.heading === null) chips.push('<span class="chip" style="color:#ffc940">Niente bussola</span>');
   }
+  if (vision.mode === 'sagoma' && vision.loading) chips.push('<span class="chip">Carico il riconoscimento delle persone…</span>');
   if (!A.isHost && Date.now() - A.lastStateAt > 8000) chips.push('<span class="chip" style="color:#ff6b81">L’host non risponde</span>');
   const ch = chips.join('');
   if (A._ch !== ch) { A._ch = ch; $('#chips').innerHTML = ch; }
@@ -1771,7 +1854,7 @@ async function startSolo() {
   const d = new Drones({
     cam,
     onHud: h => {
-      $('#hp-fill').style.width = h.hp + '%';
+      $('#hp-fill').style.setProperty('--hp', String(h.hp));
       $('#hp-fill').classList.toggle('low', h.hp <= 30);
       $('#hp-fill').classList.toggle('shield', drones && drones.shieldUntil > performance.now());
       $('#hp-num').textContent = String(h.hp);
@@ -2003,12 +2086,21 @@ async function exitGameButton() {
 
 $('#btn-exit').addEventListener('click', exitGameButton);
 $('#btn-board').addEventListener('click', () => openBoard(!A.boardOpen));
-$('#btn-aim').addEventListener('pointerdown', e => {
+// Mira: solo finché tieni premuto il tasto, come nel gioco vero
+const aimBtn = $('#btn-aim');
+aimBtn.addEventListener('pointerdown', e => {
   e.preventDefault();
-  if (A.reloadUntil) return;
-  setAds(!A.ads);
+  try { aimBtn.setPointerCapture(e.pointerId); } catch (err) {}
+  A.aimHeld = e.pointerId;
+  if (!A.reloadUntil) setAds(true);
   buzz(8);
 });
+const aimUp = e => {
+  if (A.aimHeld !== e.pointerId) return;
+  A.aimHeld = null;
+  setAds(false);
+};
+['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev => aimBtn.addEventListener(ev, aimUp));
 $('#btn-reload').addEventListener('pointerdown', e => {
   e.preventDefault();
   startReload();

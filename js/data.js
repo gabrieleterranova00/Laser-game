@@ -45,7 +45,8 @@ export const MAX_PLAYERS = 8;
 
 export const DEFAULT_SETTINGS = {
   mode: 'ffa',
-  det: 'marker',
+  det: 'sagoma',
+  phoneCheck: true,
   lives: 3,
   time: 300,
   resp: 8,
@@ -55,6 +56,9 @@ export const DEFAULT_SETTINGS = {
   hostPlays: true,
   roomCheck: true,
 };
+
+// Colpo in testa: danno × 1,5
+export const HEAD_MULT = 1.5;
 
 // Danno della pompa in base a quanto è grande il bersaglio nell’inquadratura
 export function weaponDamage(wKey, r) {

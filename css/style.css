@@ -199,8 +199,27 @@ html, body, button, a, input, label { touch-action: manipulation; }
 #overlay { position: absolute; inset: 0; width: 100%; height: 100%; }
 #gunhost { position: absolute; inset: 0; pointer-events: none; }
 #fx { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-#vignette { position: absolute; inset: 0; pointer-events: none; opacity: 0; box-shadow: inset 0 0 120px 40px rgba(255, 20, 50, .85); transition: opacity .5s; }
-#vignette.on { opacity: 1; transition: none; }
+#vignette { position: absolute; inset: 0; pointer-events: none; opacity: 0; }
+/* colpito: lo schermo si tinge di rosso e sfuma */
+#vignette.hurt { animation: hurt .65s ease-out; }
+@keyframes hurt {
+  0% { opacity: 1; background: rgba(230, 0, 30, .5); box-shadow: inset 0 0 160px 70px rgba(255, 0, 40, .9); }
+  100% { opacity: 0; background: rgba(230, 0, 30, 0); box-shadow: inset 0 0 160px 70px rgba(255, 0, 40, 0); }
+}
+/* poca vita: bordi rossi che pulsano */
+#vignette.low { opacity: 1; box-shadow: inset 0 0 110px 30px rgba(255, 0, 40, .55); animation: lowhp 1.1s ease-in-out infinite; }
+#vignette.low.hurt { animation: hurt .65s ease-out; }
+@keyframes lowhp { 50% { box-shadow: inset 0 0 140px 50px rgba(255, 0, 40, .8); } }
+/* numero del danno nel punto colpito */
+.dmgnum { position: absolute; transform: translate(0, -50%); font: 700 26px var(--disp); color: #fff; text-shadow: 0 0 2px #000, 0 2px 8px rgba(0, 0, 0, .85); pointer-events: none; opacity: 0; white-space: nowrap; }
+.dmgnum.head { color: #ffd23f; font-size: 30px; }
+.dmgnum.on { animation: dmgnum 1.8s ease-out forwards; }
+@keyframes dmgnum {
+  0% { opacity: 1; transform: translate(0, -50%) scale(1.35); }
+  12% { transform: translate(0, -50%) scale(1); }
+  70% { opacity: 1; }
+  100% { opacity: 0; transform: translate(0, -110%) scale(1); }
+}
 #flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
 #flash.on { animation: flash 2.6s ease-in forwards; }
 @keyframes flash { 0%, 55% { opacity: 1; } 100% { opacity: 0; } }
@@ -210,12 +229,23 @@ html, body, button, a, input, label { touch-action: manipulation; }
 .hud-top { display: flex; align-items: flex-start; gap: 10px; }
 .mid-top { position: absolute; left: 50%; top: calc(10px + var(--safe-t)); transform: translateX(-50%); display: flex; gap: 8px; align-items: center; }
 .hp-wrap { flex: 1; max-width: 210px; background: rgba(10, 12, 18, .55); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); border-radius: 14px; padding: 8px 10px; }
-.hp-bar { height: 12px; border-radius: 6px; background: rgba(255, 255, 255, .15); overflow: hidden; }
-.hp-bar i { display: block; height: 100%; width: 100%; background: linear-gradient(90deg, var(--mint), #8af5e2); border-radius: 6px; transition: width .25s; }
+.hp-bar { height: 12px; border-radius: 6px; background: rgba(255, 255, 255, .15); overflow: hidden; position: relative; }
+.hp-bar i { display: block; height: 100%; width: calc(var(--hp, 100) * 1%); background: linear-gradient(90deg, var(--mint), #8af5e2); border-radius: 6px; transition: width .25s, height .25s; }
 .hp-bar i.low { background: linear-gradient(90deg, var(--laser), #ff8a9d); }
 .hp-bar i.shield { background: linear-gradient(90deg, #7fb6ff, #d5e7ff); }
 .hp-line { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
 .hp-line b { font: 700 18px var(--disp); }
+/* in partita (orizzontale): vita come barra verticale sottile sul bordo sinistro, numero sopra */
+#v-game .hp-wrap { position: absolute; left: calc(12px + var(--safe-l)); top: calc(10px + var(--safe-t)); width: 46px; max-width: none; background: none; backdrop-filter: none; -webkit-backdrop-filter: none; padding: 0; display: grid; justify-items: center; gap: 5px; }
+#v-game .hp-line { flex-direction: column; gap: 2px; margin: 0; }
+#v-game .hp-line b { font-size: 20px; text-shadow: 0 1px 6px rgba(0, 0, 0, .9); }
+#v-game #lives svg { width: 11px; height: 11px; }
+#v-game #lives { gap: 2px; filter: drop-shadow(0 1px 3px rgba(0, 0, 0, .8)); }
+#v-game .hp-bar { width: 7px; height: min(140px, 34vh); border-radius: 4px; background: rgba(10, 12, 18, .45); box-shadow: 0 0 0 1px rgba(255, 255, 255, .35); }
+#v-game .hp-bar i { position: absolute; left: 0; bottom: 0; width: 100%; height: calc(var(--hp, 100) * 1%); border-radius: 4px; background: #fff; }
+#v-game .hp-bar i.low { background: #ff4d5e; }
+#v-game .hp-bar i.shield { background: #9cc8ff; }
+#v-game .chips { margin-left: 56px; }
 #lives { display: flex; gap: 3px; color: var(--laser); }
 #lives svg { width: 16px; height: 16px; }
 #lives .inf { font: 700 15px var(--disp); color: var(--mute); }
@@ -247,6 +277,7 @@ html, body, button, a, input, label { touch-action: manipulation; }
 .reticle.friend .ring, .reticle.friend .ticks { stroke: var(--mint); }
 .reticle.hit .hitx { animation: hitx .3s; }
 .reticle.kill .hitx { stroke: var(--laser); animation: hitx .6s; }
+.reticle.head .hitx { stroke: #ffd23f; animation: hitx .4s; }
 @keyframes hitx { 0% { opacity: 1; transform: scale(1.3); transform-origin: 50% 50%; } 100% { opacity: 0; transform: scale(1); transform-origin: 50% 50%; } }
 .pop { position: absolute; left: 50%; top: max(calc(50% - 128px), calc(64px + var(--safe-t))); transform: translateX(-50%); font: 700 24px var(--disp); text-align: center; text-shadow: 0 2px 10px rgba(0, 0, 0, .8); opacity: 0; white-space: nowrap; background: rgba(10, 12, 18, .72); padding: 4px 14px; border-radius: 12px; }
 #v-game.mode-practice .hp-wrap, #v-game.mode-calib .hp-wrap { visibility: hidden; }

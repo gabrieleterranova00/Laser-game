@@ -2,7 +2,7 @@
 // riceve i colpi dichiarati dai giocatori, controlla che siano validi,
 // aggiorna vita e punti e manda lo stato a tutti.
 
-import { WEAPONS, GADGETS, DEFAULT_SETTINGS, MAX_PLAYERS, weaponDamage, BOMB, teamMode } from './data.js';
+import { WEAPONS, GADGETS, DEFAULT_SETTINGS, MAX_PLAYERS, weaponDamage, BOMB, teamMode, HEAD_MULT } from './data.js';
 import { makeKeys, open, matchShot } from './geo.js';
 
 const ZOMBIE_MAX = 70;
@@ -232,7 +232,8 @@ export class Host {
     if (s.phase !== 'lobby' || !n) return;
     const o = s.settings;
     if (['ffa', 'team', 'zombie', 'bomba'].includes(n.mode)) o.mode = n.mode;
-    if (['marker', 'color', 'gps'].includes(n.det)) o.det = n.det;
+    if (['sagoma', 'marker', 'color', 'gps'].includes(n.det)) o.det = n.det;
+    if (typeof n.phoneCheck === 'boolean') o.phoneCheck = n.phoneCheck;
     if (n.lives !== undefined) o.lives = clampInt(n.lives, 0, 20, 3);
     if (n.time !== undefined) o.time = clampInt(n.time, 0, 3600, 300);
     if (n.resp !== undefined) o.resp = clampInt(n.resp, 3, 60, 8);
@@ -347,13 +348,15 @@ export class Host {
     }
     const r = Number.isFinite(m.r) ? m.r : 0.1;
     let dmg = weaponDamage(a.lo.w, r);
+    const head = m.head === true;
+    if (head) dmg = Math.round(dmg * HEAD_MULT);
     if (a.odUntil > now) dmg *= 2;
     if (s.settings.mode === 'zombie' && a.zombie) dmg = Math.round(dmg * 1.25);
     dmg = Math.min(dmg, b.hp);
     b.hp -= dmg;
     a.dmg += dmg;
     a.hits++;
-    this.emit({ t: 'hit', by: a.id, to: b.id, dmg, hp: b.hp });
+    this.emit(head ? { t: 'hit', by: a.id, to: b.id, dmg, hp: b.hp, head: true } : { t: 'hit', by: a.id, to: b.id, dmg, hp: b.hp });
     if (b.hp <= 0) this.kill(a, b);
   }
 
