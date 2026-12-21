@@ -16,7 +16,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Chakra+Petch:wght@500;600;700&display=swap">
-<link rel="stylesheet" href="css/style.css?v=24">
+<link rel="stylesheet" href="css/style.css?v=25">
 </head>
 <body data-view="home">
 <div id="vp-probe" aria-hidden="true"></div>
@@ -341,12 +341,20 @@
 </div>
 <div class="toast-layer rot-layer"><div class="toast" id="toast" role="status" aria-live="polite"></div></div>
 <div class="busy rot-layer" id="busy" hidden><div class="spin"></div><p id="busy-text">Connessione…</p></div>
+<div class="swipe-up" id="swipe-up" hidden>
+  <div class="su-box">
+    <div class="su-track"><i class="su-finger"></i></div>
+    <b>Scorri in su per lo schermo intero</b>
+    <span>Trascina un dito dal basso verso l’alto: le barre di Safari spariscono.</span>
+    <button class="btn sm" id="swipe-skip">Gioca così</button>
+  </div>
+</div>
 
 <script src="vendor/mqtt.min.js"></script>
 <script src="vendor/qrcode.js"></script>
 <script src="vendor/cv.js"></script>
 <script src="vendor/aruco.js"></script>
 <script src="js/markers.js"></script>
-<script type="module" src="js/app.js?v=24"></script>
+<script type="module" src="js/app.js?v=25"></script>
 </body>
 </html>

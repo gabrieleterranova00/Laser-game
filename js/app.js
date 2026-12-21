@@ -1,17 +1,17 @@
-import { Net } from './net.js?v=24';
-import { Host, loadSavedHost, clearSavedHost } from './host.js?v=24';
-import { Camera } from './camera.js?v=24';
-import { Vision, chroma, colorDist } from './detect.js?v=24';
-import { Drones } from './drones.js?v=24';
-import { WeaponView } from './weapon.js?v=24';
-import { Geo, makeKeys, seal } from './geo.js?v=24';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=24';
-import { Defuser } from './defuser.js?v=24';
-import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=24';
+import { Net } from './net.js?v=25';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=25';
+import { Camera } from './camera.js?v=25';
+import { Vision, chroma, colorDist } from './detect.js?v=25';
+import { Drones } from './drones.js?v=25';
+import { WeaponView } from './weapon.js?v=25';
+import { Geo, makeKeys, seal } from './geo.js?v=25';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=25';
+import { Defuser } from './defuser.js?v=25';
+import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=25';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, teamMode,
   HEAD_MULT, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js?v=24';
+} from './data.js?v=25';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -22,6 +22,7 @@ const store = {
 };
 
 const A = {
+  sw: { on: false }, // invito a scorrere per togliere le barre di Safari (iPhone)
   pid: store.get('pid', null),
   name: store.get('name', ''),
   lo: store.get('lo', { w: 'impulso', g: ['scudo', 'cura'] }),
@@ -88,6 +89,7 @@ function show(v) {
   A.view = v;
   $$('.view').forEach(el => el.classList.toggle('on', el.id === 'v-' + v));
   document.body.dataset.view = v;
+  if (v !== 'game') swipeOff();
   if (changed) window.scrollTo(0, 0);
   updateRot();
 }
@@ -508,6 +510,7 @@ const XRAY_WHY = {
   noperson: 'Nessuna persona trovata in quel punto',
   noshape: 'Persona trovata ma sagoma non calcolata',
   outside: 'Fuori dalla sagoma',
+  covered: 'Coperto: lì c’è un oggetto, non il corpo',
   timeout: 'Calcolo troppo lento (più di 4 s)',
   loading: 'Riconoscimento non ancora pronto',
   nocam: 'Fotocamera non pronta',
@@ -874,6 +877,7 @@ async function enterCamera(mode) {
   A.aimHeld = null;
   A.hitPts = {};
   A.camEpoch = (A.camEpoch || 0) + 1;
+  A.camAt = performance.now();
   A.camOk = false;
   A.xray = null;
   A.xs = { n: 0, hit: 0, ms: 0 };
@@ -1016,6 +1020,7 @@ function loop(t) {
   const now = performance.now();
   drawXray(now);
   pendStep(now);
+  swipeStep(now);
   syncWeapon();
   const w = WEAPONS[curWeapon()];
   if (A.reloadUntil && now >= A.reloadUntil) {
@@ -1100,7 +1105,8 @@ function fixZoom() {
   zoomFixAt = now;
   vpMeta.content = 'width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover';
   setTimeout(() => { vpMeta.content = VP_CONTENT; }, 60);
-  window.scrollTo(0, 0);
+  // pagina scorsa apposta per togliere le barre di Safari: tornando in cima ricomparirebbero
+  if (!document.documentElement.classList.contains('fs-swipe')) window.scrollTo(0, 0);
 }
 // controllo a ogni fotogramma (costa niente): se le misure sono cambiate, sistemo subito
 function checkViewport() {
@@ -1250,12 +1256,65 @@ function gameTip() {
   setTimeout(() => {
     if (A.camEpoch !== ep || A.view !== 'game') return;
     if (!IS_APP) {
+      // in orizzontale ci pensa l'invito a scorrere (le barre spariscono): il consiglio serve col gioco girato
+      if (A.sw.on || (SWIPE_OK && !A.rot)) return;
       if (onceEvery('fotone-tip-app', 864e5)) toast('Per giocare senza le barre di Safari: nella home tocca “Schermo intero”', 5000);
     } else if (A.rot && onceEvery('fotone-tip-rot', 864e5)) {
       toast('Per nascondere ora e batteria togli il blocco rotazione dal Centro di Controllo', 5000);
     }
   }, 2500);
 }
+
+// iPhone in Safari: tutto schermo vero non si può, ma in orizzontale Safari nasconde le sue barre
+// quando si scorre la pagina col dito. In partita, se le barre si vedono, la pagina diventa
+// scorrevole sotto il gioco (che resta fermo) e un invito chiede di scorrere in su una volta; poi
+// il gioco blocca ogni scorrimento (touch-action), quindi le barre restano nascoste. Se su questo
+// iPhone non funziona (ha scorso ma le barre restano) non lo chiede più e mostra la guida per la Home.
+const SWIPE_OK = /iPhone|iPod/.test(navigator.userAgent) && !IS_APP;
+function barsShown() {
+  const s = Math.min(screen.width || 0, screen.height || 0);
+  const { w, h } = vpSize();
+  return s > 0 && w > h && h < s * 0.9;
+}
+function swipeOff() {
+  if (!A.sw) return;
+  A.sw.on = false;
+  $('#swipe-up').hidden = true;
+  document.documentElement.classList.remove('fs-swipe');
+}
+function swipeBlocked(now) {
+  if (now < (A.sw.skipUntil || 0)) return true;
+  try { return +localStorage.getItem('fotone-swipe-ko') > Date.now() - 30 * 864e5; } catch (e) { return false; }
+}
+function swipeStep(now) {
+  const S = A.sw;
+  if (!SWIPE_OK) return;
+  if (A.view !== 'game' || A.rot || !$('#modal').hidden) {
+    if (S.on) { S.on = false; $('#swipe-up').hidden = true; }
+    if (A.view !== 'game' || A.rot) document.documentElement.classList.remove('fs-swipe');
+    return;
+  }
+  if (!S.on) {
+    // le barre si vedono da un attimo (non mentre si stanno ancora muovendo)
+    if (!barsShown()) { S.barsAt = 0; return; }
+    if (!S.barsAt) S.barsAt = now;
+    if (now - S.barsAt < 700 || now - (A.camAt || 0) < 900 || swipeBlocked(now)) return;
+    S.on = true;
+    S.y0 = scrollY;
+    S.movedAt = 0;
+    document.documentElement.classList.add('fs-swipe');
+    $('#swipe-up').hidden = false;
+    return;
+  }
+  if (!barsShown()) { S.on = false; S.barsAt = 0; $('#swipe-up').hidden = true; return; }
+  if (!S.movedAt && Math.abs(scrollY - S.y0) > 20) S.movedAt = now;
+  if (S.movedAt && now - S.movedAt > 1600) {
+    try { localStorage.setItem('fotone-swipe-ko', String(Date.now())); } catch (e) {}
+    swipeOff();
+    fullGuide();
+  }
+}
+$('#swipe-skip').addEventListener('click', () => { A.sw.skipUntil = performance.now() + 15 * 60e3; swipeOff(); });
 
 // Come nel gioco vero: nessun riquadro e nessuno scheletro sulle persone, mai. Il riconoscimento
 // del corpo serve solo a decidere i colpi e non si vede.
@@ -2472,7 +2531,7 @@ const fireBtn = $('#fire');
 fireBtn.addEventListener('pointerdown', e => {
   e.preventDefault();
   // con l'etichetta della vibrazione il dito resta già "agganciato" a lei (e il tocco deve finire lì)
-  if (!hxFire) fireBtn.setPointerCapture?.(e.pointerId);
+  if (!hxFire) try { fireBtn.setPointerCapture(e.pointerId); } catch (err) {}
   A.firing = true;
   fireBtn.classList.add('down');
   fire(null, true);
@@ -2492,7 +2551,7 @@ plantBtn.addEventListener('pointerdown', e => {
     buzz(60);
     return;
   }
-  plantBtn.setPointerCapture?.(e.pointerId);
+  try { plantBtn.setPointerCapture(e.pointerId); } catch (err) {}
   A.plant = { t0: performance.now(), k: -1, kind };
 });
 ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev => plantBtn.addEventListener(ev, () => {
@@ -2540,7 +2599,7 @@ window.addEventListener('beforeunload', () => {
 // ---------------------------------------------------------------- versione
 // Il telefono tiene in memoria la pagina per un po': se online c'è una versione più nuova, la
 // ricarico con un indirizzo diverso, così arriva quella giusta. Mai durante una partita.
-const APP_VERSION = 24;
+const APP_VERSION = 25;
 async function checkUpdate() {
   if (A.camMode || A.room) return;
   try {
