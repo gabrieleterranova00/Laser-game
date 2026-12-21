@@ -10,7 +10,7 @@
 //  - "gps": basta colpire una persona; chi sia lo decide l'host con la posizione dei telefoni
 //    (chi non gioca non ha un telefono in partita in quella direzione, quindi non conta).
 
-import { SagomaEngine, mpLoad as mpLoadAt, rgbToLab, colorDist, chroma, median, sampleColor, bodyFrame, holdsPhone, PHONE_GRACE } from './sagoma.js?v=31';
+import { SagomaEngine, mpLoad as mpLoadAt, rgbToLab, colorDist, chroma, median, sampleColor, bodyFrame, holdsPhone, PHONE_GRACE } from './sagoma.js?v=32';
 
 export { rgbToLab, colorDist, chroma, bodyFrame, holdsPhone, PHONE_GRACE };
 
@@ -30,6 +30,10 @@ const SEG_MODEL = q.has('noseg') ? null : 'https://storage.googleapis.com/mediap
 // secondo parere allo sparo: riconosce le persone ma anche divani, sedie e tavoli (?nover=1 per provare senza)
 const VER_MODEL = q.has('nover') ? null : 'https://storage.googleapis.com/mediapipe-models/image_segmenter/deeplab_v3/float32/1/deeplab_v3.tflite';
 const SG_OPTS = { base: MP_BASE, personModel: MP_MODEL, poseModel: POSE_MODEL, poseLite: q.get('posemodel') ? null : poseUrl('lite'), segModel: SEG_MODEL, verModel: VER_MODEL, first: FIRST };
+// Colpo immediato: le mappe dei colpi valgono al massimo per questo tempo dall'immagine da cui
+// vengono; più vecchie il colpo aspetta il calcolo sull'immagine dello sparo
+export const MAX_MAP_AGE_MS = +q.get('maxage') || 1200;
+const NO_QUICK = q.has('noquick');
 const mpLoad = () => mpLoadAt(MP_BASE);
 
 export class Vision {
@@ -67,6 +71,8 @@ export class Vision {
     this.sgSent = 0;
     this.sgShots = new Map();
     this.snap = [];
+    // mappe dei colpi dell'ultima immagine calcolata (colpo immediato)
+    this.live = null;
     this.mlMs = 0;
     this.mlFps = 0;
     this._mlAt = 0;
@@ -81,6 +87,7 @@ export class Vision {
       if (this.sgW) this.sgW.postMessage({ t: 'reset' });
       if (this.eng) this.eng.reset();
       this.snap = [];
+      this.live = null;
     }
   }
 
@@ -123,7 +130,7 @@ export class Vision {
     try {
       // le opzioni per le prove (?nofast, ?nomv, ?noshift) arrivano anche al thread a parte
       const q = new URLSearchParams(location.search), dq = ['nofast', 'nomv', 'noshift'].filter(k => q.has(k)).map(k => '&' + k).join('');
-      const w = new Worker(new URL('./sagoma-worker.js?v=31' + dq, import.meta.url), { type: 'module' });
+      const w = new Worker(new URL('./sagoma-worker.js?v=32' + dq, import.meta.url), { type: 'module' });
       w.onmessage = e => this.onSagoma(e.data);
       w.onerror = e => { console.warn('sagoma worker', e && e.message); this.sagomaHere(); };
       w.postMessage({ t: 'load', opts: SG_OPTS });
@@ -164,6 +171,7 @@ export class Vision {
     }
     this.mlMs = this.mlMs * 0.8 + d.ms * 0.2;
     this.snap = d.snap || [];
+    if (d.live && !(this.live && this.live.cap > d.live.cap)) this.live = d.live;
     const r = this.sgShots.get(d.id);
     if (r) { this.sgShots.delete(d.id); r(d); }
   }
@@ -171,6 +179,8 @@ export class Vision {
   // manda un fotogramma al thread a parte (l'immagine passa senza copiarla)
   async sgPost(msg) {
     const g = this.cam.geom();
+    // ora dell'immagine (le mappe dei colpi che tornano valgono per questo istante)
+    msg.cap = performance.now();
     let bmp;
     try {
       bmp = await createImageBitmap(this.cam.video);
@@ -187,8 +197,12 @@ export class Vision {
       if (now - (this._engAt || 0) < 30) return;
       this._engAt = now;
       const t0 = performance.now();
-      const n = this.eng.frame(this.cam.video, this.cam.geom(), now, 1);
-      if (n) this.mlMs = this.mlMs * 0.8 + (performance.now() - t0) * 0.2;
+      const g = this.cam.geom();
+      const n = this.eng.frame(this.cam.video, g, now, 1);
+      if (n) {
+        this.mlMs = this.mlMs * 0.8 + (performance.now() - t0) * 0.2;
+        this.live = { list: this.eng.liveMaps(now), cap: now, turn: g.turn || 0, k: g.k, rot: g.rot, at: performance.now() };
+      }
       this.snap = this.eng.snapshot(now);
       return;
     }
@@ -202,6 +216,73 @@ export class Vision {
     this.sgPost({ t: 'frame', id: ++this.reqId }).then(ok => { if (!ok) this.sgBusy = false; });
   }
 
+  // Colpo immediato: il punto (px, py) dello schermo è su una persona secondo le ultime sagome
+  // calcolate? Ognuna spostata di quanto la persona si muove (velocità del suo riquadro, sotto
+  // il tremolio del rilevatore niente). Non vale se l'immagine è troppo vecchia, se da allora il
+  // telefono ha girato più di quanto la sagoma tollera (giroscopio) o se è cambiato lo zoom: in quei
+  // casi decide il calcolo sull'immagine dello sparo (un attimo dopo).
+  // Risposta: { aim, ageMs, map } se colpisce, { stale } se non si può dire subito, null se lì non c'è nessuno.
+  quickHit(px, py) {
+    if (this.mode !== 'sagoma' || NO_QUICK) return { stale: 'off' };
+    const V = this.liveView();
+    if (!V) return { stale: 'nomap' };
+    if (V.zoom) return { stale: 'zoom' };
+    if (V.age0 > MAX_MAP_AGE_MS) return { stale: 'old', ageMs: Math.round(V.age0) };
+    let stale = null;
+    // prima le persone più grandi (più vicine), come allo sparo
+    const list = [...V.list].sort((a, b) => b.m.box.w * b.m.box.h - a.m.box.w * a.m.box.h);
+    const cell = (m, x, y) => {
+      const c = Math.floor(x / m.step), r = Math.floor(y / m.step);
+      return c < 0 || r < 0 || c >= m.cols || r >= m.rows ? 0 : m.data[r * m.cols + c];
+    };
+    for (const it of list) {
+      const { m, dx, dy, u } = it;
+      const x = px - dx - m.x0, y = py - dy - m.y0;
+      const v = cell(m, x, y);
+      if (!v) continue;
+      // una persona più vicina copre il punto ma non si può dire subito: decide il calcolo preciso
+      // (non passo a chi le sta dietro); la sagoma di riserva sì, come allo sparo
+      if (it.stale) { stale = stale === 'turn' ? stale : it.stale; if (it.stale === 'seg') continue; break; }
+      // incertezza (persona che si muove, telefono che trema): vale solo se anche a quella distanza
+      // tutto intorno è corpo; sul bordo decide il calcolo preciso
+      if (u > 1 && ![[u, 0], [-u, 0], [0, u], [0, -u]].every(([ex, ey]) => cell(m, x + ex, y + ey))) { stale = stale || 'edge'; break; }
+      return { aim: { pid: null, track: m.id, head: v === 2, player: m.player, verdict: m.verdict, r: m.r, labs: m.labs, how: 'quick' }, ageMs: Math.round(it.age), map: m, dx, dy, u };
+    }
+    return stale ? { stale, ageMs: Math.round(V.age0) } : null;
+  }
+
+  // Le mappe dei colpi come sono adesso: età (ms dall'immagine), spostamento previsto (dx, dy:
+  // velocità del riquadro × età, al massimo mezza persona, sotto il tremolio del rilevatore niente),
+  // incertezza u (pixel) e se non valgono più (stale: 'old' troppo vecchia, 'moving' si muove troppo
+  // per prevederlo, 'turn' il telefono ha girato troppo, 'zoom', 'seg' sagoma di riserva).
+  // Le usa il colpo immediato e le disegna la modalità Hitbox.
+  liveView() {
+    const L = this.live;
+    if (!L || !L.list) return null;
+    const g = this.cam.geom(), now = performance.now();
+    const age0 = now - L.cap;
+    const zoom = g.rot !== L.rot || Math.abs(g.k - L.k) > L.k * 0.02;
+    // quanti pixel si è spostata l'immagine al massimo per il telefono che gira (giroscopio)
+    const f = Math.max(g.vw, g.vh) * 0.74 * g.k;
+    const turnPx = f * Math.max(0, (g.turn || 0) - (L.turn || 0)) * Math.PI / 180;
+    const list = L.list.map(m => {
+      const age = age0 + (m.age || 0), bw = m.box.w, bh = m.box.h;
+      let dx = (m.vx || 0) * age, dy = (m.vy || 0) * age;
+      const lim = Math.max(bw, bh) * 0.5, l = Math.hypot(dx, dy);
+      if (l > lim) { dx *= lim / l; dy *= lim / l; }
+      if (Math.abs(dx) < Math.max(4, bw * 0.12)) dx = 0;
+      if (Math.abs(dy) < Math.max(8, bh * 0.12)) dy = 0;
+      // incertezza in pixel: errore della previsione del movimento (un terzo dello spostamento) e
+      // telefono girato (il tremolio della mano va avanti e indietro: metà)
+      const u = Math.hypot(m.vx || 0, m.vy || 0) * age * 0.35 + turnPx * 0.5;
+      // la sagoma di riserva (segmentatore, senza scheletro) può sbordare su un divano o una sedia:
+      // allo sparo la corregge il secondo parere, che qui non c'è; decide il calcolo preciso
+      const stale = zoom ? 'zoom' : age > MAX_MAP_AGE_MS ? 'old' : !m.posed ? 'seg' : u > Math.min(bw, bh) * 0.25 ? (turnPx * 0.5 > u * 0.5 ? 'turn' : 'moving') : null;
+      return { m, age, dx, dy, u, stale };
+    });
+    return { age0, zoom, turnPx, list };
+  }
+
   // Sparo: la risposta arriva un attimo dopo (il calcolo si fa sull'immagine di questo istante).
   // info (facoltativo) si riempie con il perché (diag), il tempo (ms) e, se info.xray, la griglia
   // di dove entrano i colpi
@@ -210,16 +291,24 @@ export class Vision {
     const t0 = performance.now();
     if (!this.cam.ready || this.loading || this.sgPerson !== 'ready') { info.diag = 'loading'; return Promise.resolve(null); }
     if (this.eng) {
-      const shot = this.eng.shoot(this.cam.video, this.cam.geom(), px, py, tol, performance.now());
-      info.diag = this.eng.diag;
-      if (info.xray) info.grid = this.eng.xray(performance.now());
-      info.ms = performance.now() - t0;
-      return Promise.resolve(shot);
+      // nel thread principale il calcolo blocca tutto: prima lascio disegnare il fotogramma con lo
+      // sparo e il colpo immediato (dopo il prossimo disegno), poi calcolo
+      return new Promise(res => requestAnimationFrame(() => setTimeout(() => {
+        const g = this.cam.geom(), t1 = performance.now();
+        const shot = this.eng.shoot(this.cam.video, g, px, py, tol, t1);
+        info.diag = this.eng.diag;
+        info.inferMs = performance.now() - t1;
+        if (info.xray) info.grid = this.eng.xray(performance.now());
+        this.live = { list: this.eng.liveMaps(t1), cap: t1, turn: g.turn || 0, k: g.k, rot: g.rot, at: performance.now() };
+        info.ms = performance.now() - t0;
+        res(shot);
+      }, 0)));
     }
     return new Promise(res => {
       const id = ++this.reqId;
       const done = d => {
         info.ms = performance.now() - t0;
+        info.inferMs = d ? d.ms : null;
         info.diag = d ? d.diag : 'timeout';
         info.grid = d ? d.xray : null;
         res(d ? d.shot : null);

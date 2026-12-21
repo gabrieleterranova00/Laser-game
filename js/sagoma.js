@@ -48,6 +48,9 @@ const POSE_MS = 100; // ogni quanto aggiorno lo scheletro di ognuno
 // (e la lente sul mirino) lo scheletro di ognuno si aggiorna più di rado, e senza coprirla il vicino
 // si confonde (le sue mani sembrano coperte e non si capisce più se tiene il telefono)
 const MASK_KEEP = 1600;
+// mappe del colpo immediato: una sagoma calcolata fino a tanto fa vale ancora se il riquadro della
+// persona trovato adesso è grande uguale e quasi nello stesso posto
+const POSE_CARRY_MS = +VER_Q.get('carry') || 1200;
 
 const mpCache = new Map();
 // module = true nel thread a parte (lì il codice di MediaPipe si carica come modulo)
@@ -401,6 +404,71 @@ export class SagomaEngine {
 
   load() {
     return Promise.all([this.loadPerson(), this.loadPose(), this.loadSeg(), this.loadVer()]);
+  }
+
+  // Quello che serve al colpo immediato, dopo ogni fotogramma o sparo: le mappe dei colpi
+  liveMaps(now) {
+    return this.hitMaps(now);
+  }
+
+  // Mappa dei colpi di ogni persona com'è adesso (0 niente, 1 corpo, 2 testa), per il colpo immediato
+  // nel thread principale: lì il punto del mirino si guarda in questa mappa (spostata di quanto la
+  // persona si muove) senza aspettare il calcolo sull'immagine dello sparo, che poi lo conferma.
+  // Senza il secondo parere (quello gira solo allo sparo).
+  hitMaps(now) {
+    const g = this.g;
+    if (!g || this.personState !== 'ready') return [];
+    const out = [];
+    const grid = (x0, y0, x1, y1, test) => {
+      x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(g.W, x1); y1 = Math.min(g.H, y1);
+      if (x1 - x0 < 2 || y1 - y0 < 2) return null;
+      const step = Math.max(3, Math.ceil(Math.max(x1 - x0, y1 - y0) / 110));
+      const cols = Math.ceil((x1 - x0) / step), rows = Math.ceil((y1 - y0) / step);
+      const data = new Uint8Array(cols * rows);
+      let n = 0;
+      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+        const v = test(x0 + (c + 0.5) * step, y0 + (r + 0.5) * step);
+        if (v) { data[r * cols + c] = v; n++; }
+      }
+      return n ? { x0, y0, step, cols, rows, data } : null;
+    };
+    for (const tr of this.tracks) {
+      if (now - tr.seenAt > 400 || !this.hereNow(tr, this.personsAt)) continue;
+      let P = tr.pose;
+      const Sg = tr.seg;
+      if (!P && !Sg && this.poseState !== 'failed') continue;
+      const segOnly = !!(Sg && (!P || P.at < Sg.at));
+      let at = segOnly ? Sg.at : P ? P.at : tr.seenAt;
+      // sagoma calcolata qualche fotogramma fa, ma il riquadro trovato adesso è grande uguale e
+      // quasi nello stesso posto: è ancora lei (chi sta fermo o si sposta poco), portata dove è
+      // il riquadro adesso; vale come vista adesso
+      if (P && !segOnly && P.box && tr.seenAt > P.at && now - P.at < POSE_CARRY_MS) {
+        const b = tr.box, d = boxShift(P.box, b), l = Math.hypot(d.dx, d.dy);
+        const same = Math.abs(b.h - P.box.h) < P.box.h * 0.15 && Math.abs(b.w - P.box.w) < P.box.w * 0.2;
+        if (same && (P.moved || 0) + l <= b.h * 0.25) {
+          if (l > 0.5) P = shiftPose(P, d.dx, d.dy);
+          at = tr.seenAt;
+        }
+      }
+      const bs = [tr.box, P ? P.bb : null].filter(Boolean);
+      const keep = tr.pose;
+      tr.pose = P;
+      let m;
+      try {
+        m = grid(Math.min(...bs.map(q => q.x - q.w * 0.12)), Math.min(...bs.map(q => q.y - q.h * 0.06)),
+          Math.max(...bs.map(q => q.x + q.w * 1.12)), Math.max(...bs.map(q => q.y + q.h * 1.06)),
+          (x, y) => { const h = this.bodyHit(tr, x, y, 1); return h ? (h.head ? 2 : 1) : 0; });
+      } finally {
+        tr.pose = keep;
+      }
+      if (!m) continue;
+      out.push({ ...m, id: tr.id, box: { x: tr.box.x, y: tr.box.y, w: tr.box.w, h: tr.box.h }, posed: !!P && !segOnly,
+        head: P && !segOnly ? { x: P.fr.head.x, y: P.fr.head.y, r: P.fr.head.r } : null,
+        vx: tr.vx || 0, vy: tr.vy || 0, age: Math.max(0, now - at),
+        verdict: this.verdict(tr, now), player: this.poseState === 'failed' || this.isPlayer(tr, now),
+        r: (tr.box.h / g.H) * 0.4, labs: P ? this.torsoColors(tr) : null });
+    }
+    return out;
   }
 
   reset() {

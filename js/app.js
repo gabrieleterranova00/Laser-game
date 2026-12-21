@@ -1,17 +1,17 @@
-import { Net } from './net.js?v=31';
-import { Host, loadSavedHost, clearSavedHost } from './host.js?v=31';
-import { Camera } from './camera.js?v=31';
-import { Vision, chroma, colorDist } from './detect.js?v=31';
-import { Drones } from './drones.js?v=31';
-import { WeaponView } from './weapon.js?v=31';
-import { Geo, makeKeys, seal } from './geo.js?v=31';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=31';
-import { Defuser } from './defuser.js?v=31';
-import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=31';
+import { Net } from './net.js?v=32';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=32';
+import { Camera } from './camera.js?v=32';
+import { Vision, chroma, colorDist } from './detect.js?v=32';
+import { Drones } from './drones.js?v=32';
+import { WeaponView } from './weapon.js?v=32';
+import { Geo, makeKeys, seal } from './geo.js?v=32';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=32';
+import { Defuser } from './defuser.js?v=32';
+import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=32';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, teamMode,
   HEAD_MULT, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js?v=31';
+} from './data.js?v=32';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -1322,6 +1322,8 @@ $('#swipe-skip').addEventListener('click', () => { A.sw.skipUntil = performance.
 // Come nel gioco vero: nessun riquadro e nessuno scheletro sulle persone, mai. Il riconoscimento
 // del corpo serve solo a decidere i colpi e non si vede.
 const DEBUG = new URLSearchParams(location.search).has('debug');
+// ?hitbox: il disegno delle sagome usate dal colpo (modalità Hitbox) anche in partita, per le prove
+const DBG_HITBOX = new URLSearchParams(location.search).has('hitbox');
 // ?debug=1: fotogrammi al secondo, tempo del riconoscimento, misure dello schermo (per le foto di prova)
 const dbgEl = DEBUG ? Object.assign(document.createElement('div'), { id: 'perf-info' }) : null;
 if (dbgEl) $('#v-game').appendChild(dbgEl);
@@ -1492,16 +1494,29 @@ function fire(tap, manual = false) {
     if (A.ammo <= 0 && !inf) setTimeout(() => { if (!A.reloadUntil && A.ammo <= 0) startReload(); }, Math.min(400, w.rate + 120));
   };
   if (A.camMode !== 'solo' && vision.mode === 'sagoma') {
-    // il riconoscimento lavora in un thread a parte: l'arma spara subito, chi hai preso si sa
-    // un attimo dopo (calcolato sull'immagine di questo istante)
+    // Colpo immediato: sparo, suono, bossolo e rinculo partono adesso; chi hai preso si decide
+    // adesso sulle sagome dell'ultima immagine già calcolata (spostate di quanto la persona si
+    // muove). Il calcolo preciso sull'immagine di questo istante (thread a parte) arriva dopo e
+    // conferma, corregge testa/corpo o, solo se dimostra che il colpo era fuori, lo annulla.
     const tracers = gun.fire(now, { hit: false, tx: px, ty: py });
     autoReload();
-    const shot = { px, py, pt, wk, now, tracers, camMode: A.camMode, epoch: A.camEpoch };
-    const info = { xray: A.xrayOn && A.camMode === 'practice' };
+    const inAt = A.inAt && A.inAt <= now && now - A.inAt < 250 ? A.inAt : now;
+    A.inAt = 0;
+    const shot = { px, py, pt, wk, now, inAt, tracers, camMode: A.camMode, epoch: A.camEpoch, shown: null };
+    const q = vision.quickHit(px, py);
+    shot.q = q;
+    if (q && q.aim) sagomaFirst(q.aim, shot);
+    // la griglia del calcolo preciso serve solo nella prova con Hitbox (nel Test basta il disegno dal vivo)
+    const info = { xray: A.xrayOn && A.camMode === 'practice' && !A.test };
+    shot.info = info;
+    shotTiming(shot);
+    // con Hitbox acceso: il punto esatto del colpo e chi l'ha deciso
+    if (hitboxOn()) A.xray = { img: null, step: 6, at: now, x: px, y: py, hit: !!shot.shown, how: shot.shown ? 'subito' : q && q.stale ? 'attendo il calcolo (' + (STALE_TXT[q.stale] || q.stale) + ')' : 'attendo il calcolo', shot };
     vision.shoot(px, py, tol, info).then(a => {
       if (info.xray) xrayShow(info, shot);
-      if (A.test) testStat(a, info, shot);
       sagomaResult(a, shot);
+      if (A.test) testStat(a, info, shot);
+      shotLog(a, info, shot);
     }, () => {});
     return;
   }
@@ -1555,33 +1570,38 @@ function fire(tap, manual = false) {
   hitHaptic(false);
 }
 
-// Risultato di uno sparo con la sagoma (arriva un attimo dopo lo sparo)
-function sagomaResult(aim, s) {
-  // nel frattempo sei uscito dalla partita o dalla prova
-  if (A.camMode !== s.camMode || A.camEpoch !== s.epoch || !aim) return;
+// Colpo immediato (nello stesso fotogramma del tocco): se la sagoma sotto il mirino conta, il colpo
+// si vede subito (segno, suono, vibrazione, numero del danno)
+function sagomaFirst(aim, s) {
   const who = whoIsIt(aim);
+  // chi si vede che non gioca, un alleato, uno già eliminato: decide il calcolo preciso
+  if (!who.t && who.why !== 'alone') return;
+  s.shown = hitShow(aim, s, who);
+  if (!s.shown) return;
+  s.shownAt = performance.now();
+  // in partita il danno parte con la conferma del calcolo preciso; se tarda troppo (raffica su un
+  // telefono lento) parte comunque con questo colpo
+  if (A.camMode === 'game') setTimeout(() => { if (s.shown && !s.shown.done && !s.shown.undone) hitCommit(s.shown, s.shown.aim, s); }, COMMIT_MS);
+}
+const COMMIT_MS = 900;
+
+// mostra un colpo andato a segno; null se in partita non conta (nessun avversario lì)
+function hitShow(aim, s, who) {
   const t = who.t || null;
   const pt = s.pt;
   if (A.camMode === 'practice') {
-    if (!t && who.why !== 'alone') { noHit(who.why); return; }
     gun.confirm(s.tracers);
     hitAnim(aim.head ? 'head' : 'hit', pt);
     sfx.hitConfirm();
     hitHaptic(aim.head);
     const key = t ? t.id : A.test ? 'p' + aim.track : 'prova';
-    const dmg = Math.round(weaponDamage(s.wk, aim.r) * (aim.head ? HEAD_MULT : 1));
+    const dmg = predictDmg(null, s.wk, aim);
     showDmg(key, dmg, pt, aim.head);
     const where = aim.how === 'phone' ? 'sul telefono' : aim.head ? 'in testa' : '';
     popMsg(A.test ? `Persona colpita${where ? ' ' + where : ''}` : t ? `${where ? 'Colpito ' + where : 'Colpito'}: ${t.name}` : `Giocatore colpito${where ? ' ' + where : ''}`, t ? pColor(t) : '#fff');
-    // nella prova "chi non gioca" (nessun avversario) passa dallo stesso controllo (nel test no)
-    const check = !A.test && (who.check || (who.why === 'alone' && A.S && A.S.settings.phoneCheck !== false && !aim.player));
-    if (check) pendCheck(aim.track, () => {}, () => { undoDmg(key, dmg); voidHit(); });
-    return;
+    return { t, key, dmg, head: !!aim.head, aim, who };
   }
-  if (!t) { noHit(who.why); return; }
-  if (!isActive(t)) { noHit('dead'); return; }
-  if (!canHurt(me(), t)) { noHit('ally'); return; }
-  if (!isActive(me())) return;
+  if (!t || !isActive(t) || !canHurt(me(), t) || !isActive(me())) return null;
   gun.confirm(s.tracers);
   hitAnim(aim.head ? 'head' : 'hit', pt);
   hitHaptic(aim.head);
@@ -1590,8 +1610,23 @@ function sagomaResult(aim, s) {
   sfx.hitConfirm();
   const o = optimHit(t, s.wk, aim, pt);
   A.hitPts[t.id] = { x: s.px, y: s.py, at: s.now };
-  // il danno parte appena è sicuro che è un giocatore (al massimo un attimo dopo), oppure si annulla
-  // se si vede che non ha il telefono
+  return { t, key: t.id, dmg: o.dmg, head: o.head, aim, who, o };
+}
+
+// il colpo vale: nella prova resta solo il controllo del telefono; in partita parte il danno
+// (appena è sicuro che è un giocatore, al massimo un attimo dopo) oppure si annulla se si vede che
+// non ha il telefono
+function hitCommit(sh, aim, s) {
+  if (sh.done || sh.undone) return;
+  sh.done = true;
+  const who = whoIsIt(aim);
+  if (A.camMode === 'practice') {
+    // nella prova "chi non gioca" (nessun avversario) passa dallo stesso controllo (nel test no)
+    const check = !A.test && (who.check || (who.why === 'alone' && A.S && A.S.settings.phoneCheck !== false && !aim.player));
+    if (check) pendCheck(aim.track, () => {}, () => { undoDmg(sh.key, sh.dmg); voidHit(); });
+    return;
+  }
+  const t = sh.t, o = sh.o;
   const go = () => {
     if (A.camMode !== s.camMode || A.camEpoch !== s.epoch || !isActive(me())) { optimUndo(t.id, o); return; }
     A.hitPts[t.id] = { x: s.px, y: s.py, at: s.now };
@@ -1602,16 +1637,101 @@ function sagomaResult(aim, s) {
   else go();
 }
 
-// Danni mostrati allo sparo, in attesa della conferma dell'host (uno per colpo, in ordine)
-const optim = [];
-function optimHit(t, wk, aim, pt) {
-  const m = me();
+// il calcolo preciso ha dimostrato che il colpo immediato era fuori: tolgo il numero
+function hitRetract(sh, why) {
+  if (sh.done && A.camMode === 'game') return false;
+  if (sh.undone) return false;
+  sh.undone = true;
+  if (sh.o) optimUndo(sh.t.id, sh.o);
+  else undoDmg(sh.key, sh.dmg);
+  A.noHitAt = performance.now();
+  popMsg(`Annullato: ${why === 'covered' ? 'coperto da un oggetto' : 'fuori dalla sagoma'}`, '#c9d2dc');
+  return true;
+}
+
+// Risultato del calcolo preciso sull'immagine dello sparo (arriva un attimo dopo)
+function sagomaResult(aim, s) {
+  // nel frattempo sei uscito dalla partita o dalla prova
+  if (A.camMode !== s.camMode || A.camEpoch !== s.epoch) return;
+  const sh = s.shown;
+  const diag = s.info ? s.info.diag : null;
+  s.final = aim ? 'hit' : 'miss';
+  if (!sh) {
+    // niente colpo immediato: decide il calcolo preciso (come prima)
+    if (!aim) return;
+    const who = whoIsIt(aim);
+    if (!who.t && who.why !== 'alone') { noHit(who.why); return; }
+    const x = hitShow(aim, s, who);
+    if (!x) {
+      const t = who.t;
+      noHit(t && !isActive(t) ? 'dead' : t && !canHurt(me(), t) ? 'ally' : 'nobody');
+      return;
+    }
+    s.shown = x;
+    s.shownAt = performance.now();
+    s.late = true;
+    hitCommit(x, aim, s);
+    return;
+  }
+  if (sh.undone) return;
+  if (aim) {
+    const who = whoIsIt(aim);
+    const t = who.t || null;
+    const same = sh.t ? !!t && t.id === sh.t.id : !t && who.why === 'alone';
+    if (same) {
+      // stessa persona: valgono testa/corpo e distanza del calcolo preciso
+      if (!sh.done) {
+        const dmg = predictDmg(sh.t, s.wk, aim, sh.o);
+        if (dmg !== sh.dmg) {
+          fixDmg(sh.key, dmg - sh.dmg, aim.head);
+          sh.dmg = dmg;
+          if (sh.o) { sh.o.dmg = dmg; sh.o.head = !!aim.head; }
+          if (aim.head && !sh.head) hitAnim('head', s.pt);
+        }
+        sh.head = !!aim.head;
+        sh.aim = aim;
+      }
+      hitCommit(sh, aim, s);
+      return;
+    }
+    // il calcolo preciso dice che è un'altra persona: rifaccio il colpo su quella
+    if (sh.done) return;
+    hitRetract(sh, 'outside');
+    A.noHitAt = 0;
+    s.shown = null;
+    sagomaResult(aim, s);
+    return;
+  }
+  // il calcolo preciso non trova il colpo. Annullo solo se lo dimostra: la persona c'è e il punto
+  // è fuori dalla sua sagoma, o lì davanti c'è un oggetto; oppure non c'è nessuno e la sagoma usata
+  // era vecchia (la persona può essersi spostata). Altrimenti (rilevatore che sull'immagine dello
+  // sparo non vede, calcolo troppo lento) il colpo immediato resta
+  const old = s.q && s.q.ageMs > STALE_KEEP_MS;
+  if (diag === 'outside' || diag === 'covered' || (diag === 'noperson' && old)) {
+    if (hitRetract(sh, diag)) { s.final = 'undone'; return; }
+  }
+  s.final = 'hit';
+  hitCommit(sh, sh.aim, s);
+}
+// sagoma usata dal colpo immediato più vecchia di così: se poi lì non si trova nessuno, si annulla
+const STALE_KEEP_MS = 350;
+
+// danno di un colpo come lo calcola l'host (in partita anche con potenziamenti e vita rimasta)
+function predictDmg(t, wk, aim, skip) {
   let dmg = Math.round(weaponDamage(wk, aim.r) * (aim.head ? HEAD_MULT : 1));
+  if (!t) return dmg;
+  const m = me();
   if (m && m.odUntil > hostNow()) dmg *= 2;
   if (A.S && A.S.settings.mode === 'zombie' && m && m.zombie) dmg = Math.round(dmg * 1.25);
   // non più della vita che gli resta (contando i colpi non ancora confermati)
-  const left = (t.hp ?? Infinity) - optim.filter(q => q.to === t.id).reduce((a, q) => a + q.dmg, 0);
-  dmg = Math.max(0, Math.min(dmg, left));
+  const left = (t.hp ?? Infinity) - optim.filter(q => q.to === t.id && q !== skip).reduce((a, q) => a + q.dmg, 0);
+  return Math.max(0, Math.min(dmg, left));
+}
+
+// Danni mostrati allo sparo, in attesa della conferma dell'host (uno per colpo, in ordine)
+const optim = [];
+function optimHit(t, wk, aim, pt) {
+  const dmg = predictDmg(t, wk, aim);
   const o = { to: t.id, dmg, head: !!aim.head, at: performance.now(), sentAt: 0, epoch: A.camEpoch };
   optim.push(o);
   if (dmg > 0) showDmg(t.id, dmg, pt, aim.head);
@@ -1705,7 +1825,7 @@ function xrayShow(info, s) {
     }
     x.putImageData(d, 0, 0);
   }
-  A.xray = { img, step: gr ? gr.step : 6, at: performance.now(), x: s.px, y: s.py, hit: info.diag === 'hit' };
+  A.xray = { img, step: gr ? gr.step : 6, at: performance.now(), x: s.px, y: s.py, hit: info.diag === 'hit', shot: s, how: A.xray && A.xray.shot === s ? A.xray.how : null };
   if (info.diag && info.diag !== 'hit') popMsg(`${XRAY_WHY[info.diag] || 'Mancato'} · ${ms} ms`, '#ffc940');
 }
 
@@ -1718,17 +1838,118 @@ function startTest() {
 }
 function testStat(a, info, s) {
   if (A.camMode !== s.camMode || A.camEpoch !== s.epoch) return;
-  const ms = Math.round(performance.now() - s.now);
+  const T = shotTimes(s, info);
   A.ts.n++;
-  if (a) A.ts.hit++;
-  A.ts.ms = ms;
+  if (s.final === 'hit') A.ts.hit++;
+  // colpo: dal tocco a quando il colpo si vede sullo schermo (subito, o quando arriva il calcolo)
+  A.ts.ms = T.inputToHitMs != null ? T.inputToHitMs : T.totalMs;
+  A.ts.src = s.shown && !s.late ? 'subito' : 'calcolo';
+  A.ts.img = T.detectorAgeMs;
+  A.ts.calc = T.inferenceMs;
+  A.ts.why = s.q && s.q.stale ? s.q.stale : null;
   // con Hitbox acceso il perché lo dice già il disegno
-  if (!a && !info.xray) popMsg(`${XRAY_WHY[info.diag] || 'Mancato'} · ${ms} ms`, '#ffc940');
+  if (s.final === 'miss' && !hitboxOn()) popMsg(`${XRAY_WHY[info.diag] || 'Mancato'} · ${T.totalMs} ms`, '#ffc940');
+}
+
+// Tempi di uno sparo (ms): inputToShotMs tocco → fotogramma con lo sparo (suono, fiammata, rinculo
+// e, se la sagoma era lì, il colpo); inputToHitMs tocco → colpo a segno visibile; detectorAgeMs età
+// dell'immagine da cui viene la sagoma usata subito; inferenceMs calcolo preciso nel thread a parte;
+// totalMs tocco → risposta del calcolo preciso (coda compresa)
+function shotTimes(s, info) {
+  const r = v => v == null ? null : Math.round(v);
+  return {
+    inputToShotMs: r(s.shotMs),
+    inputToHitMs: s.shown ? r(s.late ? s.shownAt - s.inAt : s.shotMs) : null,
+    detectorAgeMs: s.q && s.q.ageMs != null ? r(s.q.ageMs) : null,
+    inferenceMs: r(info.inferMs),
+    totalMs: r(performance.now() - s.inAt),
+  };
+}
+function shotTiming(s) {
+  s.shotMs = performance.now() - s.inAt;
+  requestAnimationFrame(() => { s.shotMs = performance.now() - s.inAt; });
+}
+// una riga per sparo nella console (e gli ultimi 50 in window.fotoneShots, per le prove)
+const shotHist = [];
+function shotLog(a, info, s) {
+  const T = shotTimes(s, info);
+  const q = s.q || {};
+  const row = { ...T, quick: q.aim ? (q.aim.head ? 'testa' : 'corpo') : q.stale ? 'attesa:' + q.stale : 'nessuno', final: s.final || '-', late: !!s.late, diag: info.diag || null, how: a ? a.how : null };
+  shotHist.push(row);
+  if (shotHist.length > 50) shotHist.shift();
+  window.fotoneShots = shotHist;
+  console.log(`[sparo] inputToShotMs=${T.inputToShotMs} detectorAgeMs=${T.detectorAgeMs} inferenceMs=${T.inferenceMs} totalMs=${T.totalMs} subito=${row.quick} finale=${row.final}${s.late ? ' (dal calcolo)' : ''} diag=${row.diag}`);
+  // il segno del colpo con Hitbox acceso dice com'è finita
+  const X = A.xray;
+  if (X && X.shot === s) { X.hit = s.final === 'hit'; X.how = s.final === 'undone' ? 'annullato dal calcolo' : s.final === 'hit' ? (s.late ? 'dal calcolo' : 'subito, confermato') : (XRAY_WHY[info.diag] || 'mancato'); }
+}
+
+function hitboxOn() {
+  return vision.mode === 'sagoma' && ((A.xrayOn && A.camMode === 'practice') || (DBG_HITBOX && A.camMode === 'game'));
+}
+const STALE_TXT = { old: 'immagine vecchia', turn: 'telefono girato', moving: 'si muove', edge: 'sul bordo', seg: 'sagoma di riserva', zoom: 'zoom cambiato', nomap: 'nessuna sagoma ancora', off: 'spento' };
+
+// Modalità Hitbox: le sagome esatte che usa il colpo immediato, ognuna dove si prevede che sia
+// adesso (spostata di quanto la persona si muove): celle (verde corpo, giallo testa; nella prova
+// con avversari blu = da verificare, rosso = non gioca), riquadro della persona, margine ammesso
+// (tratteggio), cerchio della testa, età dell'immagine. Sbiadite se non valgono più (troppo
+// vecchie, telefono girato): lì il colpo aspetta il calcolo preciso
+const liveImgs = new WeakMap();
+function liveImg(m) {
+  let c = liveImgs.get(m);
+  if (c) return c;
+  c = document.createElement('canvas');
+  c.width = m.cols;
+  c.height = m.rows;
+  const x = c.getContext('2d');
+  const d = x.createImageData(m.cols, m.rows);
+  const body = A.test || m.player ? XRAY_COL[3] : m.verdict === 'no' ? XRAY_COL[1] : XRAY_COL[5];
+  for (let i = 0; i < m.data.length; i++) {
+    const v = m.data[i];
+    if (!v) continue;
+    const col = v === 2 ? XRAY_COL[4] : body;
+    d.data[i * 4] = col[0]; d.data[i * 4 + 1] = col[1]; d.data[i * 4 + 2] = col[2]; d.data[i * 4 + 3] = 255;
+  }
+  x.putImageData(d, 0, 0);
+  liveImgs.set(m, c);
+  return c;
+}
+function drawLive() {
+  if (!hitboxOn()) return;
+  const V = vision.liveView();
+  if (!V) return;
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  ctx.font = '600 10px system-ui, sans-serif';
+  ctx.lineWidth = 1.5;
+  for (const it of V.list) {
+    const m = it.m, ox = it.dx, oy = it.dy, b = m.box;
+    ctx.globalAlpha = it.stale ? 0.16 : 0.42;
+    ctx.drawImage(liveImg(m), m.x0 + ox, m.y0 + oy, m.cols * m.step, m.rows * m.step);
+    ctx.globalAlpha = it.stale ? 0.45 : 0.95;
+    ctx.strokeStyle = it.stale ? '#9aa4ae' : '#fff';
+    ctx.setLineDash([]);
+    ctx.strokeRect(b.x + ox, b.y + oy, b.w, b.h);
+    ctx.setLineDash([4, 4]);
+    ctx.strokeRect(b.x + ox - b.w * 0.06, b.y + oy - b.h * 0.06, b.w * 1.12, b.h * 1.12);
+    ctx.setLineDash([]);
+    if (m.head) {
+      ctx.strokeStyle = '#ffdc40';
+      ctx.beginPath();
+      ctx.arc(m.head.x + ox, m.head.y + oy, m.head.r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.fillStyle = it.stale ? '#c9d2dc' : '#fff';
+    const lab = `${m.posed ? 'sagoma' : 'riserva'} ${Math.round(it.age)} ms${ox || oy ? ' · prevista' : ''}${it.stale ? ' · ' + STALE_TXT[it.stale] : ''}`;
+    ctx.fillText(lab, b.x + ox, Math.max(10, b.y + oy - 4));
+  }
+  ctx.restore();
 }
 
 function drawXray(now) {
+  drawLive();
   const X = A.xray;
-  if (!X || A.camMode !== 'practice' || !A.xrayOn) return;
+  if (!X || !hitboxOn()) return;
   const age = now - X.at;
   if (age > 1800) { A.xray = null; return; }
   const fade = age < 1200 ? 1 : 1 - (age - 1200) / 600;
@@ -1748,6 +1969,13 @@ function drawXray(now) {
   ctx.moveTo(X.x, X.y - 15); ctx.lineTo(X.x, X.y - 5);
   ctx.moveTo(X.x, X.y + 5); ctx.lineTo(X.x, X.y + 15);
   ctx.stroke();
+  // il punto esatto del colpo (un pixel) e chi l'ha deciso
+  ctx.fillStyle = X.hit ? '#33e178' : '#fff';
+  ctx.fillRect(X.x - 1, X.y - 1, 2, 2);
+  if (X.how) {
+    ctx.font = '600 10px system-ui, sans-serif';
+    ctx.fillText(X.how, X.x + 12, X.y + 24);
+  }
   ctx.restore();
 }
 
@@ -1930,7 +2158,7 @@ function renderHud() {
       if (A._ch !== ch) { A._ch = ch; $('#chips').innerHTML = ch; }
     } else if (A.camMode === 'practice' && A.test) {
       const t = A.ts || { n: 0 };
-      const ch = `<span class="chip xray">Test hitbox: vale chiunque${A.xrayOn ? '<i style="background:#33e178"></i>corpo<i style="background:#ffdc40"></i>testa' : ''}${t.n ? ` · presi ${t.hit}/${t.n} · ultimo ${t.ms} ms` : ''}</span>`;
+      const ch = `<span class="chip xray">Test hitbox: vale chiunque${A.xrayOn ? '<i style="background:#33e178"></i>corpo<i style="background:#ffdc40"></i>testa' : ''}${t.n ? ` · presi ${t.hit}/${t.n} · colpo ${t.ms} ms${t.src === 'subito' ? '' : ' (dal calcolo' + (t.why ? ': ' + (STALE_TXT[t.why] || t.why) : '') + ')'}${t.img != null ? ` · immagine ${t.img} ms` : ''}${t.calc != null ? ` · calcolo ${t.calc} ms` : ''}` : ''}</span>`;
       if (A._ch !== ch) { A._ch = ch; $('#chips').innerHTML = ch; }
     } else if (A.camMode === 'practice' && A.xrayOn) {
       const xs = A.xs || { n: 0 };
@@ -2618,6 +2846,7 @@ fireBtn.addEventListener('pointerdown', e => {
   if (!hxFire) try { fireBtn.setPointerCapture(e.pointerId); } catch (err) {}
   A.firing = true;
   fireBtn.classList.add('down');
+  A.inAt = e.timeStamp;
   fire(null, true);
 });
 const stopFire = () => { A.firing = false; fireBtn.classList.remove('down'); };
@@ -2644,6 +2873,7 @@ plantBtn.addEventListener('pointerdown', e => {
 
 // toccare lo schermo spara (senza giroscopio, nell'allenamento colpisce il punto toccato)
 const screenDown = e => {
+  A.inAt = e.timeStamp;
   if (A.camMode === 'solo' && drones && !drones.gyro) {
     fire(toGame(e), true);
   } else if (A.camMode === 'game' || A.camMode === 'practice' || A.camMode === 'solo') {
@@ -2683,7 +2913,7 @@ window.addEventListener('beforeunload', () => {
 // ---------------------------------------------------------------- versione
 // Il telefono tiene in memoria la pagina per un po': se online c'è una versione più nuova, la
 // ricarico con un indirizzo diverso, così arriva quella giusta. Mai durante una partita.
-const APP_VERSION = 31;
+const APP_VERSION = 32;
 async function checkUpdate() {
   if (A.camMode || A.room) return;
   try {

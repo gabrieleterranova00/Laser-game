@@ -1,8 +1,9 @@
 // Thread a parte per il riconoscimento delle persone: mentre qui si calcola, il gioco
 // (animazioni, tocchi, suoni) continua fluido.
 // Messaggi: { t: 'load', opts } · { t: 'frame' | 'shoot', id, bmp, g, px, py, tol } · { t: 'reset' }
-// Risposte: { t: 'state', person, pose, delegate } · { t: 'done', id, kind, ms, shot, diag, xray, snap, dbg }
-import { SagomaEngine } from './sagoma.js?v=31';
+// Risposte: { t: 'state', person, pose, delegate } · { t: 'done', id, kind, ms, shot, diag, xray, snap, dbg, live }
+// live: mappe dei colpi di ogni persona (per il colpo immediato nel thread principale)
+import { SagomaEngine } from './sagoma.js?v=32';
 
 let eng = null;
 
@@ -56,7 +57,7 @@ async function pump() {
 async function run(d) {
   if (d.t === 'reset') { if (eng) eng.reset(); return; }
   const t0 = performance.now();
-  let shot = null, diag = null, xray = null, steps = 0, cut = false;
+  let shot = null, diag = null, xray = null, steps = 0, cut = false, maps = null, mapMs = 0;
   try {
     if (eng) {
       if (d.t === 'frame') {
@@ -68,10 +69,17 @@ async function run(d) {
           // più nuova e ricalcola lui chi è sotto il mirino)
           if (shotWaiting()) { cut = true; it.return(); break; }
         }
+        // le sagome di adesso per il colpo immediato (se arriva uno sparo, prima lo sparo)
+        // (età misurata dall'immagine: t0 è l'istante in cui il motore l'ha presa in carico)
+        if (!cut && !shotWaiting()) { const tm = performance.now(); maps = eng.liveMaps(t0); mapMs = performance.now() - tm; }
       } else if (d.t === 'shoot') {
         shot = eng.shoot(d.bmp, d.g, d.px, d.py, d.tol, t0);
         diag = eng.diag;
         if (d.xray) xray = eng.xray(performance.now());
+        // dopo lo sparo le sagome sono le più fresche (calcolate sull'immagine dello sparo)
+        const tm = performance.now();
+        maps = eng.liveMaps(t0);
+        mapMs = performance.now() - tm;
       }
     }
   } catch (err) {
@@ -79,5 +87,8 @@ async function run(d) {
   }
   try { d.bmp && d.bmp.close(); } catch (err) {}
   const t1 = performance.now();
-  self.postMessage({ t: 'done', id: d.id, kind: d.t, ms: t1 - t0, steps, cut, shot, diag, xray, snap: eng ? eng.snapshot(t1) : [], dbg: d.t === 'shoot' && eng ? eng.shotDbg : undefined, fastWhy: d.t === 'shoot' && eng ? eng.fastWhy : undefined }, xray ? [xray.data.buffer] : []);
+  // le mappe valgono per l'immagine catturata in cap (ora del thread principale), con quella
+  // rotazione del telefono (turn), quello zoom (k) e quel verso (rot)
+  const live = maps ? { list: maps, cap: d.cap, turn: d.g.turn || 0, k: d.g.k, rot: d.g.rot, at: t1 } : null;
+  self.postMessage({ t: 'done', id: d.id, kind: d.t, ms: t1 - t0, mapMs, steps, cut, live, shot, diag, xray, snap: eng ? eng.snapshot(t1) : [], dbg: d.t === 'shoot' && eng ? eng.shotDbg : undefined, fastWhy: d.t === 'shoot' && eng ? eng.fastWhy : undefined }, xray ? [xray.data.buffer] : []);
 }
