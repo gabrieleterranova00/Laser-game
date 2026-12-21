@@ -924,8 +924,9 @@ export class SagomaEngine {
     const P = tr.pose;
     const b = tr.box;
     // il telefono che tiene davanti a sé fa parte di lui (chi gioca lo tiene davanti alla faccia)
+    // e vale come un colpo in testa
     const ph = this.phoneOf(tr);
-    if (ph && px > ph.x && px < ph.x + ph.w && py > ph.y && py < ph.y + ph.h) return { head: false, phone: true };
+    if (ph && px > ph.x && px < ph.x + ph.w && py > ph.y && py < ph.y + ph.h) return { head: true, phone: true };
     // sagoma dal segmentatore (lo scheletro non c'era): conta il corpo che si vede, senza la testa
     // (senza scheletro non so dov'è)
     const Sg = tr.seg;

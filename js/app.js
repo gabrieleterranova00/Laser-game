@@ -1,17 +1,17 @@
-import { Net } from './net.js?v=28';
-import { Host, loadSavedHost, clearSavedHost } from './host.js?v=28';
-import { Camera } from './camera.js?v=28';
-import { Vision, chroma, colorDist } from './detect.js?v=28';
-import { Drones } from './drones.js?v=28';
-import { WeaponView } from './weapon.js?v=28';
-import { Geo, makeKeys, seal } from './geo.js?v=28';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=28';
-import { Defuser } from './defuser.js?v=28';
-import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=28';
+import { Net } from './net.js?v=29';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=29';
+import { Camera } from './camera.js?v=29';
+import { Vision, chroma, colorDist } from './detect.js?v=29';
+import { Drones } from './drones.js?v=29';
+import { WeaponView } from './weapon.js?v=29';
+import { Geo, makeKeys, seal } from './geo.js?v=29';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=29';
+import { Defuser } from './defuser.js?v=29';
+import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=29';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, teamMode,
   HEAD_MULT, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js?v=28';
+} from './data.js?v=29';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -724,7 +724,7 @@ function renderMySetup() {
       const close = s.players.filter(p => p.id !== m.id && p.col && colorDist(p.col.lab, col.lab) < 20 && !(teamMode(st.mode) && p.team === m.team));
       if (close.length) warn = `I tuoi vestiti sono troppo simili a quelli di ${close.map(p => p.name).join(', ')}: il gioco potrebbe confondervi. Uno dei due dovrebbe cambiarsi la maglia.`;
     }
-    h += `<h4>Come ti riconoscono</h4><p class="hint">Il gioco riconosce il corpo intero (testa, busto, braccia e gambe)${st.phoneCheck !== false ? ' di chi tiene il telefono in orizzontale con due mani davanti a sé, come quando giochi. Chi ha le braccia giù o il telefono in tasca non è un giocatore e non prende colpi' : ''}. In testa il colpo fa più danno.</p>
+    h += `<h4>Come ti riconoscono</h4><p class="hint">Il gioco riconosce il corpo intero (testa, busto, braccia e gambe)${st.phoneCheck !== false ? ' di chi tiene il telefono in orizzontale con due mani davanti a sé, come quando giochi. Chi ha le braccia giù o il telefono in tasca non è un giocatore e non prende colpi' : ''}. In testa il colpo fa più danno, e anche sul telefono che tiene in mano: vale come un colpo in testa.</p>
       <div class="colorline"><span class="swatch-big${col ? '' : ' empty'}" style="--c:${col ? esc(col.hex) : '#333'}"></span>
       <button class="btn${col || !need ? '' : ' primary'}" data-act="calib">${col ? 'Registra di nuovo i vestiti' : 'Registra i vestiti'}</button></div>
       ${warn ? `<p class="warnbox">${esc(warn)}</p>` : `<p class="hint">${need ? '<b>Serve</b>: avete più di un avversario a testa, e il gioco capisce chi hai colpito dal colore della maglia.' : 'Per ora non serve: con un solo avversario il gioco sa già chi colpisci.'} Meglio colori diversi tra avversari.</p>`}`;
@@ -1567,7 +1567,8 @@ function sagomaResult(aim, s) {
     const key = t ? t.id : 'prova';
     const dmg = Math.round(weaponDamage(s.wk, aim.r) * (aim.head ? HEAD_MULT : 1));
     showDmg(key, dmg, pt, aim.head);
-    popMsg(t ? `${aim.head ? 'In testa' : 'Colpito'}: ${t.name}` : aim.head ? 'Giocatore colpito in testa' : 'Giocatore colpito', t ? pColor(t) : '#fff');
+    const where = aim.how === 'phone' ? 'sul telefono' : aim.head ? 'in testa' : '';
+    popMsg(t ? `${where ? 'Colpito ' + where : 'Colpito'}: ${t.name}` : `Giocatore colpito${where ? ' ' + where : ''}`, t ? pColor(t) : '#fff');
     // nella prova "chi non gioca" (nessun avversario) passa dallo stesso controllo
     const check = who.check || (who.why === 'alone' && A.S && A.S.settings.phoneCheck !== false && !aim.player);
     if (check) pendCheck(aim.track, () => {}, () => { undoDmg(key, dmg); voidHit(); });
@@ -2599,7 +2600,7 @@ window.addEventListener('beforeunload', () => {
 // ---------------------------------------------------------------- versione
 // Il telefono tiene in memoria la pagina per un po': se online c'è una versione più nuova, la
 // ricarico con un indirizzo diverso, così arriva quella giusta. Mai durante una partita.
-const APP_VERSION = 28;
+const APP_VERSION = 29;
 async function checkUpdate() {
   if (A.camMode || A.room) return;
   try {
