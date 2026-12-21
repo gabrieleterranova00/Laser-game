@@ -1059,7 +1059,11 @@ export class SagomaEngine {
     this.lastFurn = null;
     // se non vede la persona per niente (immagine buia o rumorosa) decide la sagoma dello
     // scheletro; non il segmentatore di riserva, che da solo prende anche ombre e pavimento
-    if (!V || this.lastVer >= (head ? VER_HEAD : VER_THR)) return true;
+    // il segmentatore di riserva su una persona vicinissima (testa fuori dall'inquadratura, niente
+    // scheletro) al buio fonde i vestiti scuri con lo sfondo scuro accanto: lì serve un secondo
+    // parere sicuro
+    const close = seg && tr.box.h > this.g.H * 0.6;
+    if (!V || this.lastVer >= (close ? VER_TWO : head ? VER_HEAD : VER_THR)) return true;
     if (V.seen >= VER_BLIND || seg || !V.furn) return false;
     this.lastFurn = +this.verAt({ ...V, d: V.furn }, px, py).toFixed(3);
     return this.lastFurn < 0.3;
