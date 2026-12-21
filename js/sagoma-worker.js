@@ -3,7 +3,7 @@
 // Messaggi: { t: 'load', opts } · { t: 'frame' | 'shoot', id, bmp, g, px, py, tol } · { t: 'reset' }
 // Risposte: { t: 'state', person, pose, delegate } · { t: 'done', id, kind, ms, shot, diag, xray, snap, dbg, live }
 // live: mappe dei colpi di ogni persona (per il colpo immediato nel thread principale)
-import { SagomaEngine } from './sagoma.js?v=33';
+import { SagomaEngine } from './sagoma.js?v=34';
 
 let eng = null;
 
@@ -66,6 +66,7 @@ async function run(d) {
   const t0 = performance.now();
   if (d.cap != null) { caps.push({ t0, cap: d.cap }); if (caps.length > 40) caps.shift(); }
   let shot = null, diag = null, xray = null, steps = 0, cut = false, maps = null, mapMs = 0;
+  if (eng) eng.tm = {};
   try {
     if (eng) {
       if (d.t === 'frame') {
@@ -81,8 +82,11 @@ async function run(d) {
         // (età misurata dall'immagine: t0 è l'istante in cui il motore l'ha presa in carico)
         if (!cut && !shotWaiting()) { const tm = performance.now(); maps = eng.liveMaps(t0); mapMs = performance.now() - tm; }
       } else if (d.t === 'shoot') {
+        // dove sono le persone in questa immagine secondo il colpo immediato (per cercarle lì)
+        eng.hint = d.hint && d.hint.length ? new Map(d.hint.map(h => [h.id, h])) : null;
         shot = eng.shoot(d.bmp, d.g, d.px, d.py, d.tol, t0);
         diag = eng.diag;
+        eng.hint = null;
         if (d.xray) xray = eng.xray(performance.now());
         // dopo lo sparo le sagome sono le più fresche (calcolate sull'immagine dello sparo)
         const tm = performance.now();
@@ -100,5 +104,5 @@ async function run(d) {
   // le mappe valgono per l'immagine catturata in cap (ora del thread principale), con quella
   // rotazione del telefono (turn), quello zoom (k) e quel verso (rot)
   const live = maps ? { list: maps, cap: d.cap, turn: d.g.turn || 0, rv: d.g.rv, k: d.g.k, rot: d.g.rot, at: t1 } : null;
-  self.postMessage({ t: 'done', id: d.id, kind: d.t, ms: t1 - t0, mapMs, steps, cut, live, shot, diag, xray, snap: eng ? eng.snapshot(t1) : [], dbg: d.t === 'shoot' && eng ? eng.shotDbg : undefined, fastWhy: d.t === 'shoot' && eng ? eng.fastWhy : undefined }, xray ? [xray.data.buffer] : []);
+  self.postMessage({ t: 'done', id: d.id, kind: d.t, ms: t1 - t0, mapMs, steps, cut, live, shot, diag, xray, snap: eng ? eng.snapshot(t1) : [], dbg: d.t === 'shoot' && eng ? eng.shotDbg : undefined, fastWhy: d.t === 'shoot' && eng ? eng.fastWhy : undefined, tm: eng ? eng.tm : null }, xray ? [xray.data.buffer] : []);
 }

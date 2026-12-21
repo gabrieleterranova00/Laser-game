@@ -1,17 +1,17 @@
-import { Net } from './net.js?v=33';
-import { Host, loadSavedHost, clearSavedHost } from './host.js?v=33';
-import { Camera } from './camera.js?v=33';
-import { Vision, chroma, colorDist } from './detect.js?v=33';
-import { Drones } from './drones.js?v=33';
-import { WeaponView } from './weapon.js?v=33';
-import { Geo, makeKeys, seal } from './geo.js?v=33';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=33';
-import { Defuser } from './defuser.js?v=33';
-import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=33';
+import { Net } from './net.js?v=34';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=34';
+import { Camera } from './camera.js?v=34';
+import { Vision, chroma, colorDist } from './detect.js?v=34';
+import { Drones } from './drones.js?v=34';
+import { WeaponView } from './weapon.js?v=34';
+import { Geo, makeKeys, seal } from './geo.js?v=34';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=34';
+import { Defuser } from './defuser.js?v=34';
+import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=34';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, teamMode,
   HEAD_MULT, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js?v=33';
+} from './data.js?v=34';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -1857,6 +1857,8 @@ function testStat(a, info, s) {
   A.ts.img = T.detectorAgeMs;
   A.ts.calc = T.inferenceMs;
   A.ts.why = s.q && s.q.stale ? s.q.stale : null;
+  // deciso con le sagome arrivate dopo (sparo in coda) invece che dal calcolo sulla sua immagine
+  A.ts.by = info.by || null;
   // con Hitbox acceso il perché lo dice già il disegno
   if (s.final === 'miss' && !hitboxOn()) popMsg(`${XRAY_WHY[info.diag] || 'Mancato'} · ${T.totalMs} ms`, '#ffc940');
 }
@@ -1884,7 +1886,7 @@ const shotHist = [];
 function shotLog(a, info, s) {
   const T = shotTimes(s, info);
   const q = s.q || {};
-  const row = { ...T, quick: q.aim ? (q.aim.head ? 'testa' : 'corpo') : q.stale && q.stale !== 'none' ? 'attesa:' + q.stale : 'nessuno', why: q.why || null, reg: q.reg != null ? q.reg : null, final: s.final || '-', late: !!s.late, diag: info.diag || null, how: a ? a.how : null };
+  const row = { at: Math.round(s.inAt), ...T, quick: q.aim ? (q.aim.head ? 'testa' : 'corpo') : q.stale && q.stale !== 'none' ? 'attesa:' + q.stale : 'nessuno', why: q.why || null, reg: q.reg != null ? q.reg : null, final: s.final || '-', late: !!s.late, diag: info.diag || null, how: a ? a.how : null, by: info.by || null, body: q.body != null ? q.body : null };
   shotHist.push(row);
   if (shotHist.length > 50) shotHist.shift();
   window.fotoneShots = shotHist;
@@ -2172,7 +2174,7 @@ function renderHud() {
       if (A._ch !== ch) { A._ch = ch; $('#chips').innerHTML = ch; }
     } else if (A.camMode === 'practice' && A.test) {
       const t = A.ts || { n: 0 };
-      const ch = `<span class="chip xray">Test hitbox: vale chiunque${A.xrayOn ? '<i style="background:#33e178"></i>corpo<i style="background:#ffdc40"></i>testa' : ''}${t.n ? ` · presi ${t.hit}/${t.n} · colpo ${t.ms} ms${t.src === 'subito' ? '' : ' (dal calcolo' + (t.why ? ': ' + (STALE_TXT[t.why] || t.why) : '') + ')'}${t.img != null ? ` · immagine ${t.img} ms` : ''}${t.calc != null ? ` · calcolo ${t.calc} ms` : ''}` : ''}</span>`;
+      const ch = `<span class="chip xray">Test hitbox: vale chiunque${A.xrayOn ? '<i style="background:#33e178"></i>corpo<i style="background:#ffdc40"></i>testa' : ''}${t.n ? ` · presi ${t.hit}/${t.n} · colpo ${t.ms} ms${t.src === 'subito' ? '' : (t.by === 'mappa' ? ' (sagoma appena arrivata' : ' (dal calcolo') + (t.why ? ': ' + (STALE_TXT[t.why] || t.why) : '') + ')'}${t.img != null ? ` · immagine ${t.img} ms` : ''}${t.calc != null ? ` · calcolo ${t.calc} ms` : ''}` : ''}</span>`;
       if (A._ch !== ch) { A._ch = ch; $('#chips').innerHTML = ch; }
     } else if (A.camMode === 'practice' && A.xrayOn) {
       const xs = A.xs || { n: 0 };
@@ -2927,7 +2929,7 @@ window.addEventListener('beforeunload', () => {
 // ---------------------------------------------------------------- versione
 // Il telefono tiene in memoria la pagina per un po': se online c'è una versione più nuova, la
 // ricarico con un indirizzo diverso, così arriva quella giusta. Mai durante una partita.
-const APP_VERSION = 33;
+const APP_VERSION = 34;
 async function checkUpdate() {
   if (A.camMode || A.room) return;
   try {

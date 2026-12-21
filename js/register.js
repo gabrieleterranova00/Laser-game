@@ -59,11 +59,11 @@ function ncc(a, b, ox, oy) {
 // Opzioni: rx, ry spostamento massimo nella miniatura più piccola (un quarto), min correlazione.
 export function register(a, b, o = {}) {
   if (!a || !b || a.w !== b.w || a.h !== b.h || a.w < 16 || a.h < 12) return { fail: 'flat' };
-  const rx = o.rx || 7, ry = o.ry || 6, minC = o.min || 0.6;
+  const rx = o.rx || 7, ry = o.ry || 6, minC = o.min || 0.6, minW = o.minW != null ? o.minW : 0.2, minN = o.minN || 0.4;
   // quanta parte conta (non tutta persone) e c'è abbastanza disegno (non un muro bianco)
   let tw = 0, s = 0, ss = 0;
   for (let i = 0; i < a.L.length; i++) { const w = a.W ? a.W[i] : 1; tw += w; s += w * a.L[i]; ss += w * a.L[i] * a.L[i]; }
-  if (tw < a.L.length * 0.2) return { fail: 'flat', tw: tw / a.L.length };
+  if (tw < a.L.length * minW || tw < 12) return { fail: 'flat', tw: tw / a.L.length };
   const sd = Math.sqrt(Math.max(0, ss / tw - (s / tw) * (s / tw)));
   if (sd < 4) return { fail: 'flat', sd };
   const a1 = down(a), b1 = down(b), a2 = down(a1), b2 = down(b1);
@@ -72,7 +72,7 @@ export function register(a, b, o = {}) {
   const gw = 2 * rx + 1, sc = new Float32Array(gw * (2 * ry + 1)).fill(-2);
   for (let oy = -ry; oy <= ry; oy++) for (let ox = -rx; ox <= rx; ox++) {
     const r = ncc(a2, b2, ox, oy);
-    if (r.n >= tot2 * 0.4) sc[(oy + ry) * gw + ox + rx] = r.c;
+    if (r.n >= tot2 * minN) sc[(oy + ry) * gw + ox + rx] = r.c;
   }
   const cands = [];
   for (let oy = -ry; oy <= ry; oy++) for (let ox = -rx; ox <= rx; ox++) {
@@ -100,7 +100,7 @@ export function register(a, b, o = {}) {
     }
     // miniatura intera: il punto migliore e i suoi vicini (per la frazione di pixel)
     const g = new Map();
-    const at = (x, y) => { const key = x + ',' + y; if (!g.has(key)) { const r = ncc(a, b, x, y); g.set(key, r.n >= tot0 * 0.4 ? r.c : -2); } return g.get(key); };
+    const at = (x, y) => { const key = x + ',' + y; if (!g.has(key)) { const r = ncc(a, b, x, y); g.set(key, r.n >= tot0 * minN ? r.c : -2); } return g.get(key); };
     let cx = 2 * bx, cy = 2 * by, cc = -2;
     for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) { const v = at(2 * bx + i, 2 * by + j); if (v > cc) { cc = v; cx = 2 * bx + i; cy = 2 * by + j; } }
     // il migliore è sul bordo dei vicini guardati: guardo ancora un passo più in là
@@ -154,4 +154,23 @@ export function bodyWeights(T, items, s) {
     }
   }
   return W;
+}
+
+// pesi della miniatura: 1 solo sul corpo di una persona (celle della sua mappa dei colpi), 0 altrove:
+// confrontando solo quella parte si trova quanto si è spostata lei sullo schermo (telefono e
+// persona insieme). n = quanti pixel della miniatura
+export function bodyOnly(T, m, s) {
+  const W = new Float32Array(T.w * T.h);
+  let n = 0;
+  const x0 = Math.max(0, Math.floor(m.x0 * s)), x1 = Math.min(T.w, Math.ceil((m.x0 + m.cols * m.step) * s));
+  const y0 = Math.max(0, Math.floor(m.y0 * s)), y1 = Math.min(T.h, Math.ceil((m.y0 + m.rows * m.step) * s));
+  for (let ty = y0; ty < y1; ty++) {
+    const r = Math.floor(((ty + 0.5) / s - m.y0) / m.step);
+    if (r < 0 || r >= m.rows) continue;
+    for (let tx = x0; tx < x1; tx++) {
+      const c = Math.floor(((tx + 0.5) / s - m.x0) / m.step);
+      if (c >= 0 && c < m.cols && m.data[r * m.cols + c]) { W[ty * T.w + tx] = 1; n++; }
+    }
+  }
+  return { W, n };
 }

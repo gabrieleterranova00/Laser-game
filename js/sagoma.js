@@ -382,6 +382,10 @@ export class SagomaEngine {
     this.verState = 'off';
     // numero del fotogramma (per non rifare il secondo parere sulla stessa immagine)
     this.srcN = 0;
+    // tempo speso in ogni modello (ms e quante volte), per capire dove va il tempo di uno sparo
+    this.tm = {};
+    // allo sparo: dove sono le persone secondo il colpo immediato (id traccia → riquadro, testa)
+    this.hint = null;
     this.delegate = null;
     this.maskFails = 0;
     this.tracks = [];
@@ -393,6 +397,11 @@ export class SagomaEngine {
     this.src = null;
     this.g = null;
     this.onState = null;
+  }
+
+  tick(k, t0) {
+    this.tm[k] = (this.tm[k] || 0) + performance.now() - t0;
+    this.tm[k + 'N'] = (this.tm[k + 'N'] || 0) + 1;
   }
 
   get loading() {
@@ -462,21 +471,31 @@ export class SagomaEngine {
         }
       }
       const bs = [tr.box, P ? P.bb : null].filter(Boolean);
-      const keepP = tr.pose, keepS = tr.seg;
+      const keepP = tr.pose, keepS = tr.seg, keepV = [this.lastVer, this.lastSeen, this.lastFurn];
       tr.pose = P;
       tr.seg = Sg;
+      // se allo sparo il secondo parere ha già guardato questa persona in questa immagine, vale anche
+      // per la mappa (dove lui dice che non è una persona, per esempio la poltrona accanto, niente
+      // colpo): così la mappa decide come il calcolo preciso
+      const ver = !!(tr.ver && tr.ver.n === this.srcN && P && !segOnly && P.at >= now - 1);
       let m;
       try {
         m = grid(Math.min(...bs.map(q => q.x - q.w * 0.12)), Math.min(...bs.map(q => q.y - q.h * 0.06)),
           Math.max(...bs.map(q => q.x + q.w * 1.12)), Math.max(...bs.map(q => q.y + q.h * 1.06)),
-          (x, y) => { const h = this.bodyHit(tr, x, y, 1); return h ? (h.head ? 2 : 1) : 0; });
+          (x, y) => {
+            const h = this.bodyHit(tr, x, y, 1);
+            if (!h) return 0;
+            if (ver && !h.phone && !this.verOk(tr, x, y, now, h.head || this.nearHead(tr, x, y), true, !!h.seg)) return 0;
+            return h.head ? 2 : 1;
+          });
       } finally {
         tr.pose = keepP;
         tr.seg = keepS;
+        [this.lastVer, this.lastSeen, this.lastFurn] = keepV;
       }
       if (!m) continue;
       // seen: età del riquadro (per misurare quanto si muove la persona tra una mappa e l'altra)
-      out.push({ ...m, id: tr.id, box: { x: tr.box.x, y: tr.box.y, w: tr.box.w, h: tr.box.h }, posed: !!P && !segOnly,
+      out.push({ ...m, id: tr.id, box: { x: tr.box.x, y: tr.box.y, w: tr.box.w, h: tr.box.h }, posed: !!P && !segOnly, ver,
         head: P && !segOnly ? { x: P.fr.head.x, y: P.fr.head.y, r: P.fr.head.r } : null,
         vx: tr.vx || 0, vy: tr.vy || 0, age: Math.max(0, now - at), seen: Math.max(0, now - tr.seenAt),
         verdict: this.verdict(tr, now), player: this.poseState === 'failed' || this.isPlayer(tr, now),
@@ -671,7 +690,31 @@ export class SagomaEngine {
     c.drawImage(this.src, -g.vw / 2, -g.vh / 2, g.vw, g.vh);
     let dets = (this.detectIn(this.pcan, now, 0, 0, 1 / sc, 0) || []).map(d => ({ ...d, z: 0 }));
     const side0 = Math.min(g.W, g.H);
-    const zs = all || !ZOOMS.length ? ZOOMS : lens ? [ZOOMS[this.zTurn++ % ZOOMS.length]] : [];
+    let zs = all || !ZOOMS.length ? ZOOMS : lens ? [ZOOMS[this.zTurn++ % ZOOMS.length]] : [];
+    // se nel punto (il mirino, o dove arriva lo sparo) c'è già una persona grande (vicina) trovata con
+    // sicurezza, le lenti (per chi è piccolo e lontano) non servono: lì dietro di lei non si vede
+    // nessuno, e il calcolo finisce prima. Deve essere una persona vera, seguita da poco con la sua
+    // sagoma (non un mobile preso per una persona); allo sparo, che decide il colpo, il punto deve
+    // essere proprio sulla sua sagoma (accanto al braccio può vedersi qualcuno lontano)
+    if (zs.length) {
+      const big = dets.filter(d => d.c === 'person' && d.s >= 0.5 && d.h >= g.H * 0.4 && cx > d.x && cx < d.x + d.w && cy > d.y && cy < d.y + d.h);
+      const ov = (a, b) => { const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y); return w > 0 && h > 0 ? w * h / (a.w * a.h + b.w * b.h - w * h) : 0; };
+      const keep = Math.min(1200, Math.max(600, (this.scanGap || SCAN_MS) * 1.6));
+      const shot = all === 'auto';
+      if (big.length && this.tracks.some(tr => {
+        const P = tr.pose && tr.pose.mask && now - tr.pose.at < keep ? tr.pose : null;
+        // (dove il colpo immediato ha ritrovato la persona, se lo sa)
+        const hn = this.hint && this.hint.get(tr.id), b = hn ? hn.box : tr.box;
+        if (b.h < g.H * 0.35) return false;
+        if (!shot) return (P || (tr.seg && now - tr.seg.at < keep)) && big.some(d => ov(d, b) > 0.3);
+        // la sagoma spostata come il riquadro trovato adesso da quando è stata calcolata
+        return P && P.box && big.some(d => {
+          if (ov(d, b) <= 0.3) return false;
+          const s = boxShift(P.box, d);
+          return onMask(shiftPose(P, s.dx, s.dy), cx, cy, 0);
+        });
+      })) zs = [];
+    }
     for (const z of zs) {
       const side = side0 * z;
       const x0 = cx - side / 2, y0 = cy - side / 2, s2 = ZIN / side;
@@ -700,8 +743,10 @@ export class SagomaEngine {
   detectIn(img, now, x0, y0, f, edge) {
     const ts = Math.max(now, this.lastTs + 1);
     this.lastTs = ts;
+    const t0 = performance.now();
     try {
       const res = this.personModel.detectForVideo(img, ts);
+      this.tick('det', t0);
       return (res.detections || []).map(d => {
         const bb = d.boundingBox, m = edge * 0.015;
         return {
@@ -838,12 +883,16 @@ export class SagomaEngine {
   poseTrack(tr, now) {
     tr.poseAt = now;
     tr.seg = null;
-    const b = tr.box;
+    // allo sparo: dove il colpo immediato ha ritrovato la persona in questa immagine (il telefono può
+    // essersi spostato di molto dall'ultima ricerca): riquadro e scheletro di prima portati lì
+    const hn = this.hint && this.hint.get(tr.id);
+    const b = hn ? hn.box : tr.box;
     const boxRoi = { cx: b.x + b.w / 2, cy: b.y + b.h / 2, side: Math.max(b.w, b.h) * 1.22 };
     // guardo dove era il corpo un attimo fa (così lo seguo anche se si gira), altrimenti il riquadro
     // (spostato di quanto si è spostato il suo riquadro: chi corre è già più in là)
-    let last = tr.pose && now - tr.pose.at < 450 ? tr.pose : null;
-    if (last && last.box) { const d = boxShift(last.box, b); last = shiftPose(last, d.dx, d.dy); }
+    let last = tr.pose && now - tr.pose.at < (hn ? 2500 : 450) ? tr.pose : null;
+    if (last && hn && hn.head) last = shiftPose(last, hn.head.x - last.fr.head.x, hn.head.y - last.fr.head.y);
+    else if (last && last.box) { const d = boxShift(last.box, b); last = shiftPose(last, d.dx, d.dy); }
     const boxHead = { x: b.x + b.w / 2, y: b.y + Math.min(b.h, b.w * 2.6) * 0.1 };
     let P = this.poseIn(last ? last.roi : boxRoi, now, last ? last.fr.head : boxHead, tr);
     if (!P && last) P = this.poseIn(boxRoi, now, boxHead, tr);
@@ -1014,7 +1063,9 @@ export class SagomaEngine {
     const { x0, y0, side } = this.drawCrop(roi, now, tr);
     let res = null;
     try {
+      const t0 = performance.now();
       res = this.segModel.segment(this.ccan);
+      this.tick('seg', t0);
       const mk = res.confidenceMasks && res.confidenceMasks[0];
       // soglia alta: con il mosso il segmentatore allarga un po' la sagoma sullo sfondo
       const mask = mk ? readMask(mk, SEG_THR) : null;
@@ -1034,7 +1085,9 @@ export class SagomaEngine {
     const { x0, y0, side } = this.drawCrop(roi, now, tr);
     let res = null;
     try {
+      const t0 = performance.now();
       res = this.poseModel.detect(this.ccan);
+      this.tick('pose', t0);
       const all = (res.landmarks || []).map(l => {
         const lm = l.map(p => ({ x: x0 + p.x * side, y: y0 + p.y * side, v: p.visibility ?? 1 }));
         return { lm, fr: bodyFrame(lm) };
@@ -1043,6 +1096,10 @@ export class SagomaEngine {
       let k = 0;
       if (want && all.length > 1) all.forEach((c, i) => { if (dist(c.fr.head, want) < dist(all[k].fr.head, want)) k = i; });
       const { lm, fr } = all[k];
+      // scheletro capovolto (fianchi sopra le spalle): da vicinissimo, con solo la testa nel ritaglio,
+      // il modello a volte inventa il corpo all'insù, sopra la testa (sul muro, sulla poltrona).
+      // Nessuno gioca a testa in giù: lo scheletro è sbagliato
+      if (Math.abs(Math.atan2(fr.Hp.x - fr.S.x, fr.Hp.y - fr.S.y)) > Math.PI * 0.75) return null;
       // dove sta tutto il corpo (anche i punti stimati fuori dal ritaglio)
       let bx0 = Infinity, by0 = fr.head.y - fr.head.r * 1.3, bx1 = -Infinity, by1 = -Infinity;
       for (const p of lm) { bx0 = Math.min(bx0, p.x); bx1 = Math.max(bx1, p.x); by0 = Math.min(by0, p.y); by1 = Math.max(by1, p.y); }
@@ -1120,8 +1177,13 @@ export class SagomaEngine {
       on = skeletonBody(lm, fr, pt, slack);
     }
     if (!on) return null;
-    // testa: dentro la sagoma e nel cerchio della testa
-    return { head: dist(pt, fr.head) < fr.head.r * 1.05 };
+    // testa: dentro la sagoma e nel cerchio della testa, oppure sopra il centro della testa lungo il
+    // busto (fronte, capelli: il centro stimato tra le orecchie a volte è basso, verso il mento)
+    const hd = fr.head, r = hd.r;
+    if (dist(pt, hd) < r * 1.05) return { head: true };
+    const ux = fr.S.x - fr.Hp.x, uy = fr.S.y - fr.Hp.y, ul = Math.hypot(ux, uy) || 1;
+    const qx = px - hd.x, qy = py - hd.y, up = (qx * ux + qy * uy) / ul, side = Math.abs(qx * uy - qy * ux) / ul;
+    return { head: up > 0 && up < r * 2 && side < r * 0.95 };
   }
 
   // Secondo parere sulla zona di questa persona: quanto è "persona" ogni punto secondo l'altro
@@ -1139,11 +1201,23 @@ export class SagomaEngine {
     if (VER_LEV) this.levels();
     let res = null;
     try {
+      const t0 = performance.now();
       res = this.verModel.segment(this.ccan);
+      this.tick('ver', t0);
       const m = res.confidenceMasks && res.confidenceMasks[VER_PERSON];
       if (!m) { this.verErr = 'no mask ' + (res.confidenceMasks ? res.confidenceMasks.length : 'none'); return null; }
       tr.ver = { d: m.getAsFloat32Array().slice(), w: m.width, h: m.height, x0, y0, side, n: this.srcN };
       tr.ver.seen = this.verSeen(tr.ver, b);
+      // il riquadro può essere sbagliato (una lente ha preso la testa con il muro sopra): quanto vede
+      // la persona anche nella zona del corpo trovato dallo scheletro (dentro lo schermo)
+      if (P && P.bb) {
+        const G = this.g, x0b = Math.max(0, P.bb.x), y0b = Math.max(0, P.bb.y), x1b = Math.min(G.W, P.bb.x + P.bb.w), y1b = Math.min(G.H, P.bb.y + P.bb.h);
+        // (solo se il riquadro e la zona dello scheletro sono diversi: se coincidono è la stessa misura)
+        const q = { x: x0b, y: y0b, w: x1b - x0b, h: y1b - y0b };
+        const iw = Math.min(b.x + b.w, q.x + q.w) - Math.max(b.x, q.x), ih = Math.min(b.y + b.h, q.y + q.h) - Math.max(b.y, q.y);
+        const iou = iw > 0 && ih > 0 ? iw * ih / (b.w * b.h + q.w * q.h - iw * ih) : 0;
+        tr.ver.seenP = q.w > 4 && q.h > 4 && iou < 0.5 ? this.verSeen(tr.ver, q) : 0;
+      }
       // mobili (sedia, tavolo, divano): se il secondo modello lì vede un mobile,
       // il colpo è sul mobile anche quando la persona non la vede bene
       if (tr.ver.seen < VER_BLIND) {
@@ -1226,7 +1300,9 @@ export class SagomaEngine {
     // parere sicuro
     const close = seg && tr.box.h > this.g.H * 0.6;
     if (!V || this.lastVer >= (close ? VER_TWO : head ? VER_HEAD : VER_THR)) return true;
-    if (V.seen >= VER_BLIND || seg || !V.furn) return false;
+    // (il secondo modello non è "cieco" se la persona la vede nella zona dello scheletro: allora il suo
+    // "qui no" conta anche se il riquadro era sbagliato)
+    if (V.seen >= VER_BLIND || V.seenP >= VER_BLIND || seg || !V.furn) return false;
     this.lastFurn = +this.verAt({ ...V, d: V.furn }, px, py).toFixed(3);
     return this.lastFurn < 0.3;
   }
@@ -1269,7 +1345,7 @@ export class SagomaEngine {
       if (r) return r;
     }
     // non è entrato: guardo di nuovo, con tutte le lenti puntate dove arriva il colpo
-    if (!again) { this.scanPersons(now, true, px, py); this.allAt = now; }
+    if (!again) { this.scanPersons(now, 'auto', px, py); this.allAt = now; }
     return this.shootIn(px, py, tol, now, false);
   }
 
@@ -1283,8 +1359,8 @@ export class SagomaEngine {
     const recent = Math.min(1200, Math.max(450, (this.scanGap || 0) * 1.6));
     const ready = this.poseState === 'ready';
     const cands = this.tracks
-      .filter(tr => fast ? tr.pose && now - tr.pose.at < 2500 && (now - tr.seenAt < recent || now - tr.pose.at < recent) : now - tr.seenAt < 260 && (ready || tr.score >= 0.35))
-      .filter(tr => [tr.box, tr.pose && now - tr.pose.at < 450 ? tr.pose.bb : null].some(b => b && px > b.x - b.w * 0.12 && px < b.x + b.w * 1.12 && py > b.y - b.h * 0.05 && py < b.y + b.h * 1.03))
+      .filter(tr => fast ? tr.pose && now - tr.pose.at < 2500 && (now - tr.seenAt < recent || now - tr.pose.at < recent || !!(this.hint && this.hint.get(tr.id))) : now - tr.seenAt < 260 && (ready || tr.score >= 0.35))
+      .filter(tr => [tr.box, tr.pose && now - tr.pose.at < 450 ? tr.pose.bb : null, this.hint && this.hint.get(tr.id) ? this.hint.get(tr.id).box : null].some(b => b && px > b.x - b.w * 0.12 && px < b.x + b.w * 1.12 && py > b.y - b.h * 0.05 && py < b.y + b.h * 1.03))
       .sort((a, b) => b.box.w * b.box.h - a.box.w * a.box.h);
     // perché non è entrato (per la prova con la hitbox visibile)
     this.diag = cands.length ? 'noshape' : 'noperson';
@@ -1312,10 +1388,12 @@ export class SagomaEngine {
         // via veloce: scheletro di questa immagine, nel riquadro della persona (lo controlla già il
         // calcolo dello scheletro) e, se l'avevo visto da poco, con la testa vicino a dove era
         const P = tr.pose;
-        const far = P && before && now - before.at < 600 && dist(P.fr.head, before.fr.head) > Math.max(before.fr.T, 12);
+        // (con il colpo immediato che dice dove dovrebbe essere adesso: la testa vicino a lì)
+        const hn = this.hint && this.hint.get(tr.id);
+        const far = P && before && (hn && hn.head ? dist(P.fr.head, hn.head) > Math.max(before.fr.T, 12) + hn.u : now - before.at < 600 && dist(P.fr.head, before.fr.head) > Math.max(before.fr.T, 12));
         if (!P || P.at < now || far) {
           tr.fastBad = now;
-          this.fastWhy.push(!P || P.at < now ? 'perso' : 'spostato ' + Math.round(dist(P.fr.head, before.fr.head)) + '/' + Math.round(before.fr.T));
+          this.fastWhy.push(!P || P.at < now ? 'perso' : 'spostato ' + Math.round(dist(P.fr.head, hn && hn.head ? hn.head : before.fr.head)) + '/' + Math.round(before.fr.T));
           continue;
         }
       }
@@ -1336,6 +1414,7 @@ export class SagomaEngine {
       // modello degli oggetti)
       if (!h.phone && !this.verOk(tr, px, py, now, h.head || this.nearHead(tr, px, py), false, !!h.seg)) { this.diag = 'covered'; if (fast) this.fastWhy.push('coperto'); continue; }
       this.diag = 'hit';
+      if (tr.pose) { const f = tr.pose.fr; this.shotDbg.push({ hitOf: tr.id, ver: this.lastVer, seen: this.lastSeen, head: [f.head.x, f.head.y, f.head.r].map(Math.round), S: [f.S.x, f.S.y].map(Math.round), Hp: [f.Hp.x, f.Hp.y].map(Math.round), fits: tr.pose.fits, hint: !!(this.hint && this.hint.get(tr.id)) }); }
       // se lo scheletro non si può calcolare (modello non caricato), non posso controllare il telefono
       const player = this.poseState === 'failed' || this.isPlayer(tr, now);
       // how: con cosa si è deciso (sagoma del modello, scheletro, segmentatore, riquadro)

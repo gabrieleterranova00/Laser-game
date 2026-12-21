@@ -10,8 +10,8 @@
 //  - "gps": basta colpire una persona; chi sia lo decide l'host con la posizione dei telefoni
 //    (chi non gioca non ha un telefono in partita in quella direzione, quindi non conta).
 
-import { SagomaEngine, mpLoad as mpLoadAt, rgbToLab, colorDist, chroma, median, sampleColor, bodyFrame, holdsPhone, PHONE_GRACE } from './sagoma.js?v=33';
-import { lumaHalf, register as regImg, bodyWeights } from './register.js?v=33';
+import { SagomaEngine, mpLoad as mpLoadAt, rgbToLab, colorDist, chroma, median, sampleColor, bodyFrame, holdsPhone, PHONE_GRACE } from './sagoma.js?v=34';
+import { lumaHalf, register as regImg, bodyWeights, bodyOnly } from './register.js?v=34';
 
 export { rgbToLab, colorDist, chroma, bodyFrame, holdsPhone, PHONE_GRACE };
 
@@ -40,6 +40,10 @@ export const REG_MAX_AGE_MS = +q.get('regage') || 2500;
 const NO_QUICK = q.has('noquick');
 // ?noreg: senza il confronto delle miniature (come prima: tempo massimo corto, giroscopio)
 const NO_REG = q.has('noreg');
+// ?nobody: senza seguire il corpo della persona nelle miniature (solo lo sfondo)
+const NO_BODY = q.has('nobody');
+// ?noqueue: ogni sparo calcolato per conto suo, uno dopo l'altro (come prima)
+const NO_COALESCE = q.has('noqueue');
 // miniature larghe così (pixel)
 const TW = 96;
 // errore del confronto delle miniature (pixel della miniatura): poco se le due immagini combaciano
@@ -97,7 +101,9 @@ export class Vision {
     this.sg = { person: 'off', pose: 'off', delegate: null, where: '' };
     this.sgBusy = false;
     this.sgSent = 0;
-    this.sgShots = new Map();
+    // spari: quello che il thread a parte sta calcolando (sgFly) e quelli che aspettano (sgQ)
+    this.sgFly = null;
+    this.sgQ = [];
     this.snap = [];
     // mappe dei colpi dell'ultima immagine calcolata (colpo immediato)
     this.live = null;
@@ -166,7 +172,7 @@ export class Vision {
     try {
       // le opzioni per le prove (?nofast, ?nomv, ?noshift) arrivano anche al thread a parte
       const q = new URLSearchParams(location.search), dq = ['nofast', 'nomv', 'noshift'].filter(k => q.has(k)).map(k => '&' + k).join('');
-      const w = new Worker(new URL('./sagoma-worker.js?v=33' + dq + (q.get('lag') ? '&lag=' + q.get('lag') : ''), import.meta.url), { type: 'module' });
+      const w = new Worker(new URL('./sagoma-worker.js?v=34' + dq + (q.get('lag') ? '&lag=' + q.get('lag') : ''), import.meta.url), { type: 'module' });
       w.onmessage = e => this.onSagoma(e.data);
       w.onerror = e => { console.warn('sagoma worker', e && e.message); this.sagomaHere(); };
       w.postMessage({ t: 'load', opts: SG_OPTS });
@@ -181,8 +187,9 @@ export class Vision {
   sagomaHere() {
     if (this.eng) return;
     if (this.sgW) { try { this.sgW.terminate(); } catch (e) {} this.sgW = null; }
-    for (const r of this.sgShots.values()) r(null);
-    this.sgShots.clear();
+    for (const R of [...this.sgQ, ...(this.sgFly ? [this.sgFly] : [])]) R.finish(null);
+    this.sgQ = [];
+    this.sgFly = null;
     this.sgBusy = false;
     this.sg.where = 'main';
     this.eng = new SagomaEngine({ ...SG_OPTS, module: false, canvas: (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; } });
@@ -208,8 +215,16 @@ export class Vision {
     this.mlMs = this.mlMs * 0.8 + d.ms * 0.2;
     this.snap = d.snap || [];
     if (d.live && !(this.live && this.live.cap > d.live.cap)) this.setLive(d.live);
-    const r = this.sgShots.get(d.id);
-    if (r) { this.sgShots.delete(d.id); r(d); }
+    if (d.kind === 'shoot') {
+      const R = this.sgFly && this.sgFly.id === d.id ? this.sgFly : null;
+      if (R) {
+        this.sgFly = null;
+        R.finish({ ...d, by: 'calcolo' });
+      }
+    }
+    // con le sagome nuove si decidono subito gli spari che aspettano; poi il prossimo calcolo
+    this.sgRedecide();
+    this.sgPump();
   }
 
   // manda un fotogramma al thread a parte (l'immagine passa senza copiarla)
@@ -248,7 +263,7 @@ export class Vision {
     }
     if (!this.sgW || this.sgPerson !== 'ready') return;
     // mentre si calcola uno sparo niente fotogrammi in coda davanti: lo sparo ha la precedenza
-    if (this.sgShots.size) return;
+    if (this.sgFly || this.sgQ.length) return;
     if (this.sgBusy && now - this.sgSent > 3000) this.sgBusy = false;
     if (this.sgBusy || now - this.sgSent < 66) return;
     this.sgBusy = true;
@@ -377,8 +392,15 @@ export class Vision {
   // Risposta: { aim, ageMs, map, ... } se colpisce, { stale } se non si può dire subito o lì non c'è
   // nessuno ('none').
   quickHit(px, py) {
+    return this.quickAt(px, py, null);
+  }
+
+  // Lo stesso per l'istante T0 (vedi shotTarget: uno sparo in coda, deciso quando arrivano sagome
+  // più nuove). Se lì non c'è nessuno, clear dice che non c'è nessuna persona nemmeno vicino (le
+  // sagome sono di un attimo prima o dopo e nessun riquadro è lì): lo sparo in coda è a vuoto
+  quickAt(px, py, T0) {
     if (this.mode !== 'sagoma' || NO_QUICK) return { stale: 'off' };
-    const V = this.liveView(true);
+    const V = this.liveView(true, T0);
     if (!V) return { stale: 'nomap' };
     let stale = null;
     // prima le persone più grandi (più vicine), come allo sparo
@@ -387,10 +409,23 @@ export class Vision {
       const c = Math.floor(x / m.step), r = Math.floor(y / m.step);
       return c < 0 || r < 0 || c >= m.cols || r >= m.rows ? 0 : m.data[r * m.cols + c];
     };
+    const at = it => ({ x: V.C.x + (px - V.C.x) * it.z - it.dx - it.m.x0, y: V.C.y + (py - V.C.y) * it.z - it.dy - it.m.y0 });
+    // dove sono le persone in questa immagine secondo il confronto delle miniature: il calcolo
+    // preciso dello sparo cerca lo scheletro lì (il telefono può essersi spostato di molto)
+    if (!T0) this.hint = { at: performance.now(), list: V.list.filter(it => (it.reg != null || it.body != null) && Math.abs(it.z - 1) < 0.01 && it.u < Math.max(it.m.box.w, it.m.box.h)).map(it => {
+      const b = it.m.box, h = it.m.head;
+      return { id: it.m.id, u: it.u, box: { x: b.x + it.dx, y: b.y + it.dy, w: b.w, h: b.h }, head: h ? { x: h.x + it.dx, y: h.y + it.dy } : null };
+    }) };
+    // una mappa vecchia di una persona che ha anche una mappa molto più nuova (stessa persona seguita
+    // due volte, o ritrovata): vale quella nuova
+    const box = it => ({ x: it.m.box.x + it.dx, y: it.m.box.y + it.dy, w: it.m.box.w, h: it.m.box.h });
+    const iou = (a, b) => { const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y); return w > 0 && h > 0 ? w * h / (a.w * a.h + b.w * b.h - w * h) : 0; };
+    const old = new Set(list.filter(it => list.some(o => o !== it && Math.abs(o.age) + 300 < Math.abs(it.age) && iou(box(o), box(it)) > 0.3)));
     for (const it of list) {
+      if (old.has(it)) continue;
       const { m, dx, dy, u, z } = it;
       // il punto nell'immagine della mappa (con il suo zoom), meno lo spostamento fino ad adesso
-      const x = V.C.x + (px - V.C.x) * z - dx - m.x0, y = V.C.y + (py - V.C.y) * z - dy - m.y0;
+      const { x, y } = at(it);
       const v = cell(m, x, y);
       if (!v) continue;
       // una persona più vicina copre il punto ma non si può dire subito: decide il calcolo preciso
@@ -399,59 +434,105 @@ export class Vision {
       // incertezza (persona che si muove, errore del confronto, sagoma di riserva): vale solo se
       // anche a quella distanza tutto intorno è corpo; sul bordo decide il calcolo preciso
       if (u > 1 && ![[u, 0], [-u, 0], [0, u], [0, -u]].every(([ex, ey]) => cell(m, x + ex, y + ey))) { stale = 'edge'; break; }
-      return { aim: { pid: null, track: m.id, head: v === 2, player: m.player, verdict: m.verdict, r: m.r, labs: m.labs, how: 'quick' }, ageMs: Math.round(it.age), map: m, dx, dy, z, u, reg: it.reg, seg: it.seg, still: it.still, why: it.why };
+      // uno sparo in coda si decide con la mappa solo se lì ha guardato anche il secondo parere
+      // (mappa di un'immagine di sparo): se no niente colpo immediato di riserva, decide il calcolo
+      if (T0 && !m.ver) { stale = 'unver'; break; }
+      return { aim: { pid: null, track: m.id, head: v === 2, player: m.player, verdict: m.verdict, r: m.r, labs: m.labs, how: 'quick' }, ageMs: Math.round(it.age), map: m, dx, dy, z, u, reg: it.reg, body: it.body, seg: it.seg, still: it.still, why: it.why };
     }
-    return { stale: stale || 'none', ageMs: Math.round(V.age0), why: V.list.map(it => it.why).join(' ') };
+    let clear = false;
+    if (T0 && !stale && Math.abs(V.age0) < 600) {
+      // a vuoto se ogni sagoma è lontana dal punto (più della sua incertezza e di un margine) e nessun
+      // riquadro di persona trovata è lì (anche senza sagoma)
+      clear = list.every(it => {
+        if (it.stale && it.stale !== 'old') return false;
+        const { x, y } = at(it), m = it.m;
+        const D = Math.max(24, 2 * it.u + 0.1 * Math.min(m.box.w, m.box.h)), st = m.step;
+        if (x < -D || y < -D || x > m.cols * st + D || y > m.rows * st + D) return true;
+        for (let yy = y - D; yy <= y + D; yy += st) for (let xx = x - D; xx <= x + D; xx += st) if (cell(m, xx, yy)) return false;
+        return true;
+      }) && !(this.snap || []).some(t => { const b = t.box, mx = b.w * 0.2 + 20, my = b.h * 0.1 + 20; return px > b.x - mx && px < b.x + b.w + mx && py > b.y - my && py < b.y + b.h + my; });
+    }
+    return { stale: stale || 'none', clear, ageMs: Math.round(V.age0), why: V.list.map(it => it.why).join(' ') };
   }
 
-  // Le mappe dei colpi come sono adesso: per ognuna età (ms dall'immagine da cui viene), zoom (z:
-  // il punto dello schermo di adesso va portato nell'immagine della mappa), spostamento fino ad
-  // adesso (dx, dy: scena più persona), incertezza u (pixel) e se non vale più (stale: 'old'
-  // troppo vecchia, 'turn' telefono girato e immagine non ritrovata, 'moving' la persona si muove
-  // troppo per prevederlo, 'zoom' telefono capovolto).
+  // Le mappe si guardano per l'istante di adesso (lo schermo di adesso, allo sparo o per il disegno)...
+  nowTarget(now) {
+    const g = this.cam.geom(), thumbs = new Map();
+    return { cap: now, k: g.k, rot: g.rot, rv: g.rv || null, turn: g.turn || 0, g, key: null,
+      thumb: k => { if (!thumbs.has(k)) thumbs.set(k, this.thumbNow(g, k)); return thumbs.get(k); } };
+  }
+
+  // ...o per l'immagine presa allo sparo R (sparo in coda), con la sua miniatura
+  shotTarget(R) {
+    const F = R.F;
+    return { cap: F.cap, k: F.k, rot: F.rot, rv: F.rv, turn: F.turn, g: R.g, key: 's' + F.cap,
+      thumb: k => F.T && Math.abs(k - F.k) <= F.k * 0.01 ? F.T : null };
+  }
+
+  // Dove è finito il corpo della persona della mappa m dalla miniatura A (immagine della mappa) alla
+  // B: confronto solo i pixel del suo corpo. { dx, dy, c } in pixel dello schermo, o { fail }
+  regBody(A, B, m) {
+    const { W, n } = bodyOnly(A, m, A.s);
+    if (n < 60) return { fail: 'small', n };
+    // (da vicino il telefono che si muove sposta la persona di molto, e una parte esce dallo schermo)
+    const r = regImg({ ...A, W }, B, { minW: 0, min: 0.75, rx: 9, ry: 8, minN: 0.3 });
+    return r.fail ? r : { dx: r.dx / A.s, dy: r.dy / A.s, c: r.c, n };
+  }
+
+  // Le mappe dei colpi come sono adesso (o all'istante T0): per ognuna età (ms dall'immagine da cui
+  // viene; negativa se l'immagine è dopo T0), zoom (z: il punto dello schermo va portato
+  // nell'immagine della mappa), spostamento fino a T0 (dx, dy: scena più persona), incertezza u
+  // (pixel) e se non vale più (stale: 'old' troppo vecchia, 'turn' telefono girato e immagine non
+  // ritrovata, 'moving' la persona si muove troppo per prevederlo, 'zoom' telefono capovolto).
+  // Tre modi di prevedere dove è la persona, vale quello più sicuro: (a) come si muoveva sullo
+  // schermo, (b) la scena spostata (confronto dello sfondo) più quanto si muove lei rispetto alla
+  // scena, (c) il suo corpo ritrovato nella miniatura (confronto solo del corpo: telefono e persona
+  // insieme, anche da vicino quando lo sfondo quasi non si vede).
   // fresh: confronto con l'immagine di adesso (allo sparo); se no va bene quello di poco fa (disegno)
-  liveView(fresh = false) {
+  liveView(fresh = false, T0 = null) {
     const L = this.live;
     if (!L || !L.list) return null;
-    const g = this.cam.geom(), now = performance.now();
+    const now = performance.now();
+    T0 = T0 || this.nowTarget(now);
+    const g = T0.g;
     const C = { x: g.W / 2, y: g.H / 2 };
     const f = Math.max(g.vw, g.vh) * 0.74 * g.k;
-    const thumbs = new Map();
-    const thumbK = k => { if (!thumbs.has(k)) thumbs.set(k, this.thumbNow(g, k)); return thumbs.get(k); };
     const regNow = this.regNow || (this.regNow = new Map());
-    for (const [k, r] of regNow) if (now - r.at > 1000) regNow.delete(k);
+    for (const [k, r] of regNow) if (now - r.at > 3000) regNow.delete(k);
+    // confronti delle miniature: allo sparo una volta sola per immagine (più mappe vengono spesso
+    // dalla stessa); per il disegno va bene quello di poco fa; un'immagine tenuta non cambia
+    const memo = (key, make) => {
+      const c = regNow.get(key);
+      if (c && (T0.key || (fresh ? c.at === now : now - c.at < 120))) return c.v;
+      const v = make();
+      regNow.set(key, { v, at: now });
+      return v;
+    };
     const list = L.list.map(m => {
       const mc = m.cap != null ? m.cap : L.cap - (m.age || 0);
       const F = this.frameAt(mc) || { cap: mc, T: null, k: L.k, rot: L.rot, turn: L.turn || 0, rv: L.rv || null };
-      const age = now - F.cap, bw = m.box.w, bh = m.box.h;
-      if (F.rot !== g.rot) return { m, age, dx: 0, dy: 0, z: 1, u: 0, stale: 'zoom', why: 'verso' };
-      const z = F.k / g.k;
+      const age = T0.cap - F.cap, aage = Math.abs(age), bw = m.box.w, bh = m.box.h;
+      if (F.rot !== T0.rot) return { m, age, dx: 0, dy: 0, z: 1, u: 0, stale: 'zoom', why: 'verso' };
+      const z = F.k / T0.k;
       // quanto si muove la persona rispetto alla scena (misurata tra le immagini); se non si sa
       // ancora, ferma ma con l'incertezza della sua velocità sullo schermo
       const o = this.trk.get(m.id);
       const vr = o && o.vr && now - o.vrAt < 1500 ? o.vr : null;
-      // quanto si è spostata la scena dall'immagine della mappa ad adesso
+      // quanto si è spostata la scena dall'immagine della mappa a T0
       let S = null;
-      // senza i corpi delle persone: dove erano e dove possono essere adesso
+      // senza i corpi delle persone: dove erano e dove possono essere a T0
       const items = F.T ? L.list.map(q => {
         const qo = this.trk.get(q.id), qv = qo && qo.vr && now - qo.vrAt < 1500 ? qo.vr : { x: q.vx || 0, y: q.vy || 0 };
-        const qa = now - (q.cap != null ? q.cap : L.cap);
-        return { m: q, pad: 1.5 / F.T.s + 0.5 * Math.hypot(qv.x, qv.y) * qa, offs: [{ dx: 0, dy: 0 }, { dx: qv.x * qa, dy: qv.y * qa }] };
+        const qa = T0.cap - (q.cap != null ? q.cap : L.cap);
+        return { m: q, pad: 1.5 / F.T.s + 0.5 * Math.hypot(qv.x, qv.y) * Math.abs(qa), offs: [{ dx: 0, dy: 0 }, { dx: qv.x * qa, dy: qv.y * qa }] };
       }) : null;
-      if (F.T) {
-        const key = F.cap + '|' + F.k;
-        const c = regNow.get(key);
-        // (allo sparo una volta sola per immagine: più mappe vengono spesso dalla stessa)
-        if (c && (fresh ? c.at === now : now - c.at < 120)) S = c.S;
-        else {
-          const T = thumbK(F.k);
-          if (T) {
-            S = this.reg(F.T, T, items);
-            regNow.set(key, { S, at: now });
-          }
-        }
-      }
+      const T = F.T ? T0.thumb(F.k) : null;
+      const kb = `${T0.key || 'now'}|${L.cap}|${F.cap}|${F.k}`;
+      if (T) S = memo(kb, () => this.reg(F.T, T, items));
       const reg = S && !S.fail ? S : null;
+      // (c) il corpo della persona ritrovato nella miniatura di T0
+      const Bd = T && !NO_BODY ? memo(kb + '|b' + m.id, () => this.regBody(F.T, T, m)) : null;
+      const body = Bd && !Bd.fail ? Bd : null;
       // (a) come prima: la persona continua a muoversi sullo schermo come quando è stata vista
       // (velocità del suo riquadro), al massimo mezza persona, sotto il tremolio del rilevatore niente
       const lim = Math.max(bw, bh) * 0.5, vs = { x: m.vx || 0, y: m.vy || 0 };
@@ -460,13 +541,21 @@ export class Vision {
       if (la > lim) { ax *= lim / la; ay *= lim / la; }
       if (Math.abs(ax) < Math.max(4, bw * 0.12)) ax = 0;
       if (Math.abs(ay) < Math.max(8, bh * 0.12)) ay = 0;
-      const ua = Math.hypot(vs.x, vs.y) * age * 0.35;
+      const ua = Math.hypot(vs.x, vs.y) * aage * 0.35;
       // quanti pixel si è spostata l'immagine per il telefono che gira (giroscopio: rotazione netta,
       // se c'è; se no quanto ha girato in tutto)
-      const gyro = !!(F.rv && g.rv);
-      const dg = gyro ? Math.hypot(g.rv[0] - F.rv[0], g.rv[1] - F.rv[1], (g.rv[2] - F.rv[2]) * 0.6) : Math.max(0, (g.turn || 0) - (F.turn || 0));
+      const gyro = !!(F.rv && T0.rv);
+      const dg = gyro ? Math.hypot(T0.rv[0] - F.rv[0], T0.rv[1] - F.rv[1], (T0.rv[2] - F.rv[2]) * 0.6) : Math.abs((T0.turn || 0) - (F.turn || 0));
       const turnPx = f * dg * Math.PI / 180;
-      let dx = ax, dy = ay, u = ua + turnPx * 0.5, sp = Math.hypot(vs.x, vs.y);
+      let dx = ax, dy = ay, u = ua + turnPx * 0.5, sp = Math.hypot(vs.x, vs.y), by = 'a';
+      // (c) il corpo ritrovato: sbaglia di quanto la persona cambia forma nel frattempo (braccia e
+      // gambe che si muovono, si avvicina o si allontana): tanto più quanto più si è spostata
+      // (e un confronto che combacia meno può aver trovato il posto sbagliato)
+      // (chi sta fermo cambia poco forma in un attimo: il margine per la forma cresce col tempo)
+      const uC = body ? regErr(body.c) / F.T.s + 0.12 * Math.hypot(body.dx, body.dy) + (0.005 + 0.015 * Math.min(1, aage / 700) + 0.3 * (1 - body.c)) * Math.min(bw, bh) : Infinity;
+      // una previsione che il corpo ritrovato smentisce (la persona si è mossa in un altro modo) non vale
+      const against = (x, y, uu) => body && Math.hypot(x - body.dx, y - body.dy) > uu + uC + 6;
+      if (body && against(ax, ay, u)) u = Infinity;
       if (reg) {
         const er = regErr(reg.c) / F.T.s;
         // quanto si muoveva il telefono quando è stata presa l'immagine della mappa
@@ -474,7 +563,7 @@ export class Vision {
         // (a) "come sullo schermo" (chi corre seguito col telefono, o telefono e persona fermi):
         // sbaglia di quanto il telefono si è mosso in modo diverso da allora (misurato)
         // (meno l'errore delle misure: quella di adesso e quella della velocità, allungata fino ad adesso)
-        const eCam = vc ? Math.max(0, Math.hypot(reg.dx - vc.x * age, reg.dy - vc.y * age) - er - regErr(vc.c) / F.T.s * (1 + age / vc.dt)) : null;
+        const eCam = vc ? Math.max(0, Math.hypot(reg.dx - vc.x * age, reg.dy - vc.y * age) - er - regErr(vc.c) / F.T.s * (1 + aage / vc.dt)) : null;
         // (b) "rispetto alla scena" (chi è fermo o cammina e il telefono si muove): la scena si è
         // spostata di reg (misurato), la persona di quanto si muove lei: velocità misurata tra
         // le immagini, o quella sullo schermo meno quella del telefono
@@ -494,15 +583,23 @@ export class Vision {
         // sotto il tremolio del rilevatore: ferma
         if (Math.abs(px2) < Math.max(4, bw * 0.12)) px2 = 0;
         if (Math.abs(py2) < Math.max(8, bh * 0.12)) py2 = 0;
-        const bx = reg.dx + px2, by = reg.dy + py2, dis = Math.hypot(bx - ax, by - ay);
-        const uA = cutX || cutY ? Infinity : ua + (eCam != null ? eCam : dis) + er;
-        const uB = (known ? Math.hypot(pv.x, pv.y) * age * 0.3 : ua + dis) + er;
+        const bx = reg.dx + px2, byy = reg.dy + py2, dis = Math.hypot(bx - ax, byy - ay);
+        let uA = cutX || cutY ? Infinity : ua + (eCam != null ? eCam : dis) + er;
+        // (chi era fermo può essersi mosso: un ventesimo della sua larghezza al secondo dopo il primo
+        // quarto di secondo; se non si sa come si muove, può camminare: un quarto. Se il suo corpo
+        // ritrovato nella miniatura è proprio lì, non si è mosso in modo diverso: niente margine in più)
+        const grow = (known ? 0.05 : 0.25) * Math.min(bw, bh) * Math.max(0, aage - 250) / 1000;
+        const sure = body && Math.hypot(bx - body.dx, byy - body.dy) <= uC * 0.5 + 2;
+        let uB = (known ? Math.hypot(pv.x, pv.y) * aage * 0.3 : ua + dis) + (sure ? 0 : grow) + er;
+        if (against(ax, ay, uA)) uA = Infinity;
+        if (against(bx, byy, uB)) uB = Infinity;
         if (uA < uB) u = uA;
-        else { dx = bx; dy = by; u = uB; sp = Math.hypot(pv.x, pv.y); }
+        else { dx = bx; dy = byy; u = uB; sp = Math.hypot(pv.x, pv.y); by = 'b'; }
       }
+      if (uC < u) { dx = body.dx; dy = body.dy; u = uC; by = 'c'; }
       // né confronto né giroscopio: non si sa quanto si è mosso il telefono; conto una mano che si
       // muove piano (30 pixel al secondo)
-      if (!reg && !gyro) u += 0.03 * age;
+      if (!reg && !body && !gyro) u += 0.03 * aage;
       // la sagoma calcolata su un'immagine e su quella dopo non combacia mai al pixel (lo scheletro
       // tremola): un piccolo margine dal bordo; la sagoma di riserva (segmentatore, senza scheletro)
       // può sbordare un po' su quello che la persona tocca: un margine più grande
@@ -510,17 +607,17 @@ export class Vision {
       u += seg ? Math.max(2, 0.05 * Math.min(bw, bh)) : Math.max(1.5, 0.03 * Math.min(bw, bh));
       // immagine non ritrovata: il telefono si è mosso molto (o la scena è cambiata); quanto lo dice
       // il giroscopio, se c'è; senza decide il calcolo preciso
-      const lost = S && S.fail === 'lost' && !gyro;
+      const lost = !body && S && S.fail === 'lost' && !gyro;
       // senza confronto delle miniature vale solo una sagoma di una persona vista da poco quando
       // la mappa è stata fatta (come prima): una più vecchia può essere di prima di un movimento
       // del telefono che il giroscopio non ha visto
-      const late = !reg && L.cap - Math.max(m.boxCap != null ? m.boxCap : -1e9, mc) > 400;
-      const maxAge = reg ? REG_MAX_AGE_MS : MAX_MAP_AGE_MS;
-      const stale = age > maxAge || late ? 'old' : lost && age > 120 ? 'turn' : u > Math.max(4, Math.min(bw, bh) * 0.25) ? (!reg && turnPx * 0.5 > ua ? 'turn' : 'moving') : null;
-      return { m, age, dx, dy, z, u, stale, seg, reg: reg ? +reg.c.toFixed(2) : null, still: !!vr && !vr.x && !vr.y,
-        why: `${m.id}:${Math.round(age)}ms ${reg ? 'reg' + reg.c.toFixed(2) + ' ' + Math.round(reg.dx) + ',' + Math.round(reg.dy) : S ? S.fail + (S.tw != null ? ' w' + S.tw.toFixed(2) : S.sd != null ? ' sd' + S.sd.toFixed(1) : '') : F.T ? '?' : 'noT'} v${vr ? 'r' : 's'}${(sp * 1000).toFixed(0)}${!reg ? ' g' + (gyro ? dg.toFixed(1) : '-') : ''} u${u.toFixed(1)}${stale ? ' ' + stale : ''}` };
+      const late = !reg && !body && L.cap - Math.max(m.boxCap != null ? m.boxCap : -1e9, mc) > 400;
+      const maxAge = reg || body ? REG_MAX_AGE_MS : MAX_MAP_AGE_MS;
+      const stale = aage > maxAge || late ? 'old' : lost && aage > 120 ? 'turn' : u > Math.max(4, Math.min(bw, bh) * 0.25) ? (!reg && !body && turnPx * 0.5 > ua ? 'turn' : 'moving') : null;
+      return { m, age, dx, dy, z, u, stale, seg, reg: reg ? +reg.c.toFixed(2) : null, body: body ? +body.c.toFixed(2) : null, still: !!vr && !vr.x && !vr.y,
+        why: `${m.id}:${Math.round(age)}ms ${reg ? 'reg' + reg.c.toFixed(2) + ' ' + Math.round(reg.dx) + ',' + Math.round(reg.dy) : S ? S.fail + (S.tw != null ? ' w' + S.tw.toFixed(2) : S.sd != null ? ' sd' + S.sd.toFixed(1) : '') : F.T ? '?' : 'noT'} ${body ? 'c' + body.c.toFixed(2) + ' ' + Math.round(body.dx) + ',' + Math.round(body.dy) : Bd ? 'c:' + Bd.fail : ''} v${vr ? 'r' : 's'}${(sp * 1000).toFixed(0)}${!reg && !body ? ' g' + (gyro ? dg.toFixed(1) : '-') : ''} ${by} u${u.toFixed(1)}${stale ? ' ' + stale : ''}` };
     });
-    const age0 = now - L.cap;
+    const age0 = T0.cap - L.cap;
     return { age0, C, list };
   }
 
@@ -547,20 +644,77 @@ export class Vision {
       }, 0)));
     }
     return new Promise(res => {
-      const id = ++this.reqId;
-      const done = d => {
+      // l'immagine di questo istante (e la sua miniatura): il calcolo preciso guarda questa
+      const g = this.cam.geom(), cap = performance.now();
+      this.keepFrame(cap, g);
+      const F = this.frames[this.frames.length - 1];
+      let bmpP;
+      try { bmpP = createImageBitmap(this.cam.video).catch(() => null); } catch (e) { bmpP = Promise.resolve(null); }
+      const hint = this.hint && cap - this.hint.at < 60 ? this.hint.list : null;
+      const R = { id: ++this.reqId, px, py, tol, info, cap, F, g, bmpP, t0, xray: !!info.xray, end: false, fut: false, hint };
+      R.drop = () => R.bmpP.then(b => { try { b && b.close(); } catch (e) {} });
+      // by: chi l'ha deciso ('calcolo' su questa immagine, 'mappa' con le sagome calcolate nel frattempo)
+      R.finish = d => {
+        if (R.end) return;
+        R.end = true;
         info.ms = performance.now() - t0;
         info.inferMs = d ? d.ms : null;
         info.diag = d ? d.diag : 'timeout';
         info.grid = d ? d.xray : null;
+        info.by = d ? d.by : null;
         res(d ? d.shot : null);
       };
-      this.sgShots.set(id, done);
-      this.sgPost({ t: 'shoot', id, px, py, tol, xray: !!info.xray }).then(ok => {
-        if (!ok && this.sgShots.has(id)) { this.sgShots.delete(id); info.diag = 'nocam'; res(null); }
-      });
+      this.sgQ.push(R);
+      this.sgPump();
       // su un telefono lento il calcolo può metterci un po': aspetto fino a 4 secondi
-      setTimeout(() => { if (this.sgShots.has(id)) { this.sgShots.delete(id); done(null); } }, 4000);
+      setTimeout(() => {
+        if (R.end) return;
+        this.sgQ = this.sgQ.filter(q => q !== R);
+        R.drop();
+        R.finish(null);
+        if (this.sgFly === R) { this.sgFly = null; this.sgPump(); }
+      }, 4000);
+    });
+  }
+
+  // Manda al thread a parte il prossimo sparo da calcolare: uno solo alla volta (sul telefono lento
+  // uno sparo da vicino può volerci mezzo secondo: una raffica in fila arrivava dopo secondi).
+  // Va il più nuovo, con la sua immagine: le sagome che tornano (di un'immagine più nuova) decidono
+  // subito quelli prima. Uno che neanche così si decide (sul bordo della sagoma) va col suo turno.
+  sgPump() {
+    if (this.sgFly || !this.sgQ.length || !this.sgW) return;
+    const hard = NO_COALESCE ? this.sgQ[0] : this.sgQ.find(q => q.fut);
+    const R = hard || this.sgQ[this.sgQ.length - 1];
+    this.sgQ = this.sgQ.filter(q => q !== R);
+    this.sgFly = R;
+    R.bmpP.then(bmp => {
+      if (this.sgFly !== R) { try { bmp && bmp.close(); } catch (e) {} return; }
+      if (!bmp || !this.sgW) {
+        this.sgFly = null;
+        R.finish({ shot: null, diag: 'nocam', ms: null, by: 'calcolo' });
+        this.sgPump();
+        return;
+      }
+      this.sgW.postMessage({ t: 'shoot', id: R.id, px: R.px, py: R.py, tol: R.tol, xray: R.xray, hint: R.hint, cap: R.cap, bmp, g: R.g }, [bmp]);
+    });
+  }
+
+  // Gli spari che aspettano il calcolo: con le sagome appena arrivate (di un'immagine di un attimo
+  // prima o dopo lo sparo, portate dove erano allo sparo) si decidono adesso, senza aspettare
+  sgRedecide() {
+    if (!this.sgQ.length || !this.live || NO_QUICK || NO_COALESCE) return;
+    this.sgQ = this.sgQ.filter(R => {
+      if (R.end) return false;
+      const q = this.quickAt(R.px, R.py, this.shotTarget(R));
+      if (q.aim) R.finish({ shot: { ...q.aim, how: 'mappa' }, diag: 'hit', ms: null, by: 'mappa' });
+      else if (q.clear) R.finish({ shot: null, diag: 'noperson', ms: null, by: 'mappa' });
+      else {
+        // non deciso neanche con sagome di un'immagine presa dopo di lui: lo calcola il thread a parte
+        if (this.live.cap > R.cap) R.fut = true;
+        return true;
+      }
+      R.drop();
+      return false;
     });
   }
 
