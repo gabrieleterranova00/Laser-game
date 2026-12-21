@@ -37,6 +37,9 @@ const SCAN_MS = 120; // ogni quanto cerco le persone
 // Lente sul mirino: oltre all'immagine intera, il rilevatore guarda ingrandita la zona dove si spara
 // (lati in frazioni del lato corto dello schermo). Chi è lontano nell'immagine intera è alto pochi
 // pixel e il modello non lo vede; ingrandito sì.
+// per le prove (solo senza il thread a parte): ?nomv=1 niente posizione prevista, ?noshift=1 sagome
+// mai spostate
+const DBG_NOMV = VER_Q.has('nomv'), DBG_NOSHIFT = VER_Q.has('noshift');
 const DBG_NOBLACK = typeof location !== 'undefined' && new URLSearchParams(location.search).has('noblack');
 const ZOOMS = typeof location !== 'undefined' && new URLSearchParams(location.search).has('nolens') ? [] : [1, 0.4];
 const ZIN = 320; // l'immagine che il rilevatore guarda (efficientdet lite0)
@@ -114,9 +117,11 @@ export function mergeDets(list) {
       if (o.c !== d.c) continue;
       const i = inter(o, d);
       const small = Math.min(area(o), area(d)), big = Math.max(area(o), area(d));
-      // stesso riquadro, o uno tagliato dal bordo della lente dentro l'altro, o (da due
-      // ingrandimenti diversi) uno quasi tutto dentro l'altro e grande almeno la metà
-      if (i / (area(o) + area(d) - i) > 0.5 || (d.cut && i > area(d) * 0.7) || (o.cut && i > area(o) * 0.7) ||
+      // stesso riquadro, o uno tagliato dal bordo della lente dentro l'altro (largo almeno un terzo
+      // dell'altro: un omino lontano tagliato dalla lente dentro una "persona" finta grande quanto lo
+      // schermo, come un divano visto da vicino, resta lui), o (da due ingrandimenti diversi) uno
+      // quasi tutto dentro l'altro e grande almeno la metà
+      if (i / (area(o) + area(d) - i) > 0.5 || (d.cut && i > area(d) * 0.7 && d.w > o.w * 0.3) || (o.cut && i > area(o) * 0.7 && o.w > d.w * 0.3) ||
         (o.z !== d.z && i > small * 0.75 && small > big * 0.45)) { tw = o; break; }
     }
     if (!tw) { out.push({ ...d }); continue; }
@@ -197,6 +202,36 @@ export function skeletonBody(lm, fr, pt, slack) {
 }
 
 // La sagoma copre il punto (x, y) dello schermo, con tolleranza r pixel?
+// La stessa sagoma (con lo scheletro) spostata di (dx, dy): chi si muove, se in questo fotogramma lo
+// scheletro non si trova, ha la sagoma di un attimo fa portata dove il suo riquadro è adesso.
+// moved = quanto è stata spostata in tutto (oltre un certo spostamento le braccia e le gambe non
+// sono più dove erano: non vale più)
+export function shiftPose(P, dx, dy) {
+  const sh = q => ({ ...q, x: q.x + dx, y: q.y + dy });
+  return {
+    ...P, lm: P.lm.map(sh), fr: { ...P.fr, S: sh(P.fr.S), Hp: sh(P.fr.Hp), head: sh(P.fr.head) },
+    x0: P.x0 + dx, y0: P.y0 + dy, bb: P.bb && sh(P.bb), roi: P.roi && { ...P.roi, cx: P.roi.cx + dx, cy: P.roi.cy + dy },
+    box: P.box && sh(P.box), moved: (P.moved || 0) + Math.hypot(dx, dy),
+  };
+}
+// di quanto si è spostata la persona dal riquadro a al riquadro b. Se il riquadro ha cambiato
+// grandezza (tagliato dal bordo, gambe coperte, solo il busto) il centro si sposta anche se lui è
+// fermo: allora vale il lato che è rimasto al suo posto (il più fermo dei due); in verticale la testa.
+// Il riquadro del rilevatore trema da solo di qualche pixel anche se la persona è ferma (fino a
+// 6-8 pixel, più in verticale, anche su una persona alta 25 pixel): sotto quella soglia non è un
+// movimento vero e in quella direzione non sposto niente
+export function boxShift(a, b) {
+  if (DBG_NOSHIFT) return { dx: 0, dy: 0 };
+  const same = (p, q) => Math.abs(p - q) < Math.max(p, q) * 0.15;
+  const dL = b.x - a.x, dR = b.x + b.w - a.x - a.w, dT = b.y - a.y, dB = b.y + b.h - a.y - a.h;
+  const dx = same(a.w, b.w) ? (dL + dR) / 2 : Math.abs(dL) < Math.abs(dR) ? dL : dR;
+  const dy = same(a.h, b.h) ? (dT + dB) / 2 : dT;
+  return {
+    dx: Math.abs(dx) < Math.max(4, 0.12 * b.w) ? 0 : dx,
+    dy: Math.abs(dy) < Math.max(8, 0.12 * b.h) ? 0 : dy,
+  };
+}
+
 export function onMask(P, x, y, r) {
   const m = P.mask;
   if (!m) return null;
@@ -607,7 +642,14 @@ export class SagomaEngine {
         // grandezza in pixel della fotocamera (mirando l'immagine si ingrandisce, la persona no)
         const area = (b.w * b.h) / (k * k), oArea = (o.w * o.h) / (tr.k * tr.k);
         if (area > oArea * 3 || area < oArea / 3) continue;
-        const d = Math.hypot(o.x + o.w / 2 - cx, o.y + o.h / 2 - cy) / Math.max(b.w, b.h, o.w, o.h);
+        // dove dovrebbe essere adesso se continua a muoversi così (chi corre fa più di mezzo corpo
+        // tra un controllo e l'altro); vale la più vicina tra la posizione di prima e quella prevista
+        const lim = Math.max(o.w, o.h), dtp = now - tr.seenAt;
+        let mx = DBG_NOMV ? 0 : (tr.vx || 0) * dtp, my = DBG_NOMV ? 0 : (tr.vy || 0) * dtp;
+        const ml = Math.hypot(mx, my);
+        if (ml > lim) { mx *= lim / ml; my *= lim / ml; }
+        const ocx = o.x + o.w / 2, ocy = o.y + o.h / 2;
+        const d = Math.min(Math.hypot(ocx - cx, ocy - cy), Math.hypot(ocx + mx - cx, ocy + my - cy)) / Math.max(b.w, b.h, o.w, o.h);
         if (d >= 0.6) continue;
         const r = area > oArea ? area / oArea : oArea / area;
         pairs.push({ b, tr, c: d + (r - 1) * 0.15 + (b.cut ? 0.15 : 0) });
@@ -620,6 +662,13 @@ export class SagomaEngine {
     for (const b of [...this.persons].sort((x, y) => y.s - x.s)) {
       const best = got.get(b) || null;
       if (best) {
+        // velocità (pixel per ms), solo se lo zoom non è cambiato
+        const dt = now - best.seenAt, ob = best.box;
+        if (dt > 0 && dt < 700 && best.k === k) {
+          const vx = (b.x + b.w / 2 - ob.x - ob.w / 2) / dt, vy = (b.y + b.h / 2 - ob.y - ob.h / 2) / dt;
+          best.vx = best.vx == null ? vx : best.vx * 0.4 + vx * 0.6;
+          best.vy = best.vy == null ? vy : best.vy * 0.4 + vy * 0.6;
+        } else { best.vx = 0; best.vy = 0; }
         best.box = b;
         best.seenAt = now;
         best.turnAt = turn;
@@ -699,7 +748,9 @@ export class SagomaEngine {
     const b = tr.box;
     const boxRoi = { cx: b.x + b.w / 2, cy: b.y + b.h / 2, side: Math.max(b.w, b.h) * 1.22 };
     // guardo dove era il corpo un attimo fa (così lo seguo anche se si gira), altrimenti il riquadro
-    const last = tr.pose && now - tr.pose.at < 450 ? tr.pose : null;
+    // (spostato di quanto si è spostato il suo riquadro: chi corre è già più in là)
+    let last = tr.pose && now - tr.pose.at < 450 ? tr.pose : null;
+    if (last && last.box) { const d = boxShift(last.box, b); last = shiftPose(last, d.dx, d.dy); }
     const boxHead = { x: b.x + b.w / 2, y: b.y + Math.min(b.h, b.w * 2.6) * 0.1 };
     let P = this.poseIn(last ? last.roi : boxRoi, now, last ? last.fr.head : boxHead, tr);
     if (!P && last) P = this.poseIn(boxRoi, now, boxHead, tr);
@@ -712,8 +763,14 @@ export class SagomaEngine {
       if (!inBox(P.fr.head) && !inBox(P.fr.S)) P = null;
     }
     if (!P) {
-      // un fotogramma storto capita (persona mezza coperta): tengo per un attimo l'ultima sagoma buona
+      // un fotogramma storto capita (persona mezza coperta): tengo per un attimo l'ultima sagoma buona,
+      // portata dove è adesso il suo riquadro (se si è spostato di poco)
       if (!tr.pose || now - tr.pose.at > 350) tr.pose = null;
+      else if (tr.pose.box) {
+        const d = boxShift(tr.pose.box, b);
+        if (Math.hypot(d.dx, d.dy) > Math.max(b.w, b.h) * 0.5) tr.pose = null;
+        else if (Math.hypot(d.dx, d.dy) > 0.5) tr.pose = shiftPose(tr.pose, d.dx, d.dy);
+      }
       tr.noPose++;
       // niente scheletro (da vicino, testa fuori, mosso): la sagoma la dà il segmentatore, ma solo
       // per una persona trovata con sicurezza e non già coperta da un'altra con lo scheletro; e la
@@ -740,6 +797,7 @@ export class SagomaEngine {
       if (r > 1.9 || r < 0.52) { tr.hist = []; tr.phoneAt = -1e9; tr.phoneSeen = []; tr.look = null; tr.lookAt = -1e9; tr.neg = 0; }
     }
     P.k = this.g.k || 1;
+    P.box = { x: b.x, y: b.y, w: b.w, h: b.h };
     tr.pose = P;
     // giocatore solo se lo vedo col telefono in mano in almeno 2 delle ultime 4 volte
     // (un gesto veloce, come indicare, non basta)
@@ -833,7 +891,8 @@ export class SagomaEngine {
         const cx = o.box.x + o.box.w / 2, cy = o.box.y + o.box.h / 2, bb = q.bb;
         if (now - o.seenAt > 300 || cx < bb.x || cx > bb.x + bb.w || cy < bb.y || cy > bb.y + bb.h) return false;
       }
-      return !(q.x0 > x0 + side || q.x0 + q.side < x0 || q.y0 > y0 + side || q.y0 + q.side < y0);
+      const { dx, dy } = q.box ? boxShift(q.box, o.box) : { dx: 0, dy: 0 };
+      return !(q.x0 + dx > x0 + side || q.x0 + dx + q.side < x0 || q.y0 + dy > y0 + side || q.y0 + dy + q.side < y0);
     });
     if (!others.length) return { x0, y0, side };
     // le sagome degli altri, tolta la sagoma di questa persona di un attimo fa: la sagoma del vicino
@@ -841,13 +900,15 @@ export class SagomaEngine {
     const own = tr && tr.pose && tr.pose.mask && now - tr.pose.at < MASK_KEEP ? tr.pose : null;
     const o2 = own ? this.octx : c;
     if (own) { o2.setTransform(1, 0, 0, 1, 0, 0); o2.globalCompositeOperation = 'source-over'; o2.clearRect(0, 0, CROP, CROP); }
+    // (ognuna spostata dove è adesso il riquadro di quella persona: chi corre è già più in là)
     for (const o of others) {
-      const q = o.pose;
-      o2.drawImage(this.maskCanvas(q.mask), (q.x0 - x0) * s2, (q.y0 - y0) * s2, q.side * s2, q.side * s2);
+      const q = o.pose, { dx, dy } = q.box ? boxShift(q.box, o.box) : { dx: 0, dy: 0 };
+      o2.drawImage(this.maskCanvas(q.mask), (q.x0 + dx - x0) * s2, (q.y0 + dy - y0) * s2, q.side * s2, q.side * s2);
     }
     if (own) {
+      const { dx, dy } = own.box && tr ? boxShift(own.box, tr.box) : { dx: 0, dy: 0 };
       o2.globalCompositeOperation = 'destination-out';
-      o2.drawImage(this.maskCanvas(own.mask), (own.x0 - x0) * s2, (own.y0 - y0) * s2, own.side * s2, own.side * s2);
+      o2.drawImage(this.maskCanvas(own.mask), (own.x0 + dx - x0) * s2, (own.y0 + dy - y0) * s2, own.side * s2, own.side * s2);
       o2.globalCompositeOperation = 'source-over';
       c.drawImage(this.ocan, 0, 0);
     }
@@ -945,6 +1006,10 @@ export class SagomaEngine {
     const G = this.g;
     const inB = (q, m) => px > q.x - q.w * m && px < q.x + q.w * (1 + m) && py > q.y - q.h * m && py < q.y + q.h * (1 + m);
     if (!inB(b, 0.06) && !(P.fits && b.h < G.H * 0.6 && inB(P.bb, 0.02))) return null;
+    // riquadro molto più largo (o alto) dello scheletro trovato dentro: è una "persona" finta grande
+    // (un divano visto da vicino) con dentro una persona vera; vale solo la zona dello scheletro
+    // (la sagoma calcolata nel riquadro grande può allargarsi sul divano)
+    if (P.bb && (b.w > P.bb.w * 2.5 || b.h > P.bb.h * 2.5) && !inB(P.bb, 0.1)) return null;
     const { lm, fr, mask } = P;
     const T = fr.T;
     const pt = { x: px, y: py };
@@ -955,7 +1020,10 @@ export class SagomaEngine {
       on = onMask(P, px, py, slack);
     } else {
       // niente sagoma (raro): la ricostruisco dallo scheletro con lo spessore vero di un corpo
-      // (busto pieno tra spalle e fianchi, braccia e gambe come tubi), solo dove il modello vede bene
+      // (busto pieno tra spalle e fianchi, braccia e gambe come tubi), solo dove il modello vede bene.
+      // Uno scheletro alto più di due schermi e mezzo è inventato (il modello ha visto solo un pezzo
+      // di chi corre lì vicino e se lo è immaginato enorme): non vale
+      if (P.bb && P.bb.h > G.H * 2.5) return null;
       on = skeletonBody(lm, fr, pt, slack);
     }
     if (!on) return null;
@@ -1106,6 +1174,7 @@ export class SagomaEngine {
       .sort((a, b) => b.box.w * b.box.h - a.box.w * a.box.h);
     // perché non è entrato (per la prova con la hitbox visibile)
     this.diag = cands.length ? 'noshape' : 'noperson';
+    this.shotDbg = [];
     const tried = new Set();
     // era un doppione di una persona già seguita: continuo con quella (con la sua storia)
     const follow = t => { for (let i = 0; i < 8 && t.mergedInto; i++) t = t.mergedInto; return t; };
@@ -1121,6 +1190,15 @@ export class SagomaEngine {
       tr = follow(tr);
       if (!this.tracks.includes(tr)) continue;
       if (!tr.pose && !tr.seg && !this.solid(tr)) continue;
+      // per le prove: chi ho guardato allo sparo e com'era (età della sagoma, quanto spostata)
+      this.shotDbg.push({ id: tr.id, box: tr.box, here: this.hereNow(tr, now), seen: tr.seenAt === this.personsAt, pAge: tr.pose ? now - tr.pose.at : null, moved: tr.pose ? tr.pose.moved || 0 : null, mask: !!(tr.pose && tr.pose.mask), bb: tr.pose && tr.pose.bb, x0: tr.pose && tr.pose.x0, y0: tr.pose && tr.pose.y0, side: tr.pose && tr.pose.side, seg: !!tr.seg, px, py });
+      if (!this.hereNow(tr, now)) continue;
+      // sagoma solo dal segmentatore in un riquadro grande (es. un divano preso per una persona),
+      // ma lì dentro c'è una persona più piccola con lo scheletro: decide lei (il segmentatore nel
+      // riquadro grande sborda tra le gambe e le braccia di chi corre)
+      const tb = tr.box, inO = o => px > o.box.x && px < o.box.x + o.box.w && py > o.box.y && py < o.box.y + o.box.h;
+      if (tr.seg && (!tr.pose || tr.pose.at < tr.seg.at) &&
+        cands.some(o => o !== tr && o.pose && now - o.pose.at < 450 && o.box.w * o.box.h < tb.w * tb.h * 0.6 && inO(o))) continue;
       if (tr.pose || tr.seg) this.diag = 'outside';
       const h = this.bodyHit(tr, px, py, tol);
       if (!h) continue;
@@ -1140,7 +1218,7 @@ export class SagomaEngine {
     if (this.diag === 'outside' && this.segState === 'ready' && this.verState === 'ready') {
       for (const tr of [...tried]) {
         const P = tr.pose, b = tr.box;
-        if (!P || !this.tracks.includes(tr)) continue;
+        if (!P || !this.tracks.includes(tr) || !this.hereNow(tr, now)) continue;
         if (px < b.x - b.w * 0.06 || px > b.x + b.w * 1.06 || py < b.y - b.h * 0.06 || py > b.y + b.h * 1.06) continue;
         // non sulla sagoma di un'altra persona
         if (this.tracks.some(o => o !== tr && o.pose && o.pose.mask && now - o.pose.at < 500 && onMask(o.pose, px, py, 0))) continue;
@@ -1154,6 +1232,16 @@ export class SagomaEngine {
       }
     }
     return null;
+  }
+
+  // La persona è dove la vedo adesso? Il suo riquadro è stato trovato nell'ultimo controllo, oppure
+  // la sua sagoma è stata calcolata adesso (t). Una persona vista solo prima (chi correva è già
+  // altrove) no; e nemmeno la sagoma di un attimo fa spostata troppo (braccia e gambe non sono più lì)
+  hereNow(tr, t) {
+    const fresh = (tr.pose && tr.pose.at >= t) || (tr.seg && tr.seg.at >= t);
+    if (tr.seenAt !== this.personsAt && !fresh) return false;
+    if (tr.pose && tr.pose.at < t && (tr.pose.moved || 0) > tr.box.h * 0.25 && !(tr.seg && tr.seg.at >= t)) return false;
+    return true;
   }
 
   // Giocatore: telefono in mano visto da poco, oppure riconosciuto prima e seguito da allora
@@ -1179,7 +1267,7 @@ export class SagomaEngine {
     const cols = Math.ceil(g.W / step), rows = Math.ceil(g.H / step);
     const data = new Uint8Array(cols * rows);
     for (const tr of this.tracks) {
-      if (now - tr.seenAt > 400) continue;
+      if (now - tr.seenAt > 400 || !this.hereNow(tr, this.personsAt)) continue;
       const v = this.verdict(tr, now);
       const base = v === 'yes' ? 2 : v === 'no' ? 0 : 4;
       const bs = [tr.box, tr.pose ? tr.pose.bb : null].filter(Boolean);

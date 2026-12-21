@@ -1,8 +1,8 @@
 // Thread a parte per il riconoscimento delle persone: mentre qui si calcola, il gioco
 // (animazioni, tocchi, suoni) continua fluido.
 // Messaggi: { t: 'load', opts } · { t: 'frame' | 'shoot', id, bmp, g, px, py, tol } · { t: 'reset' }
-// Risposte: { t: 'state', person, pose, delegate } · { t: 'done', id, kind, ms, shot, diag, xray, snap }
-import { SagomaEngine } from './sagoma.js?v=29';
+// Risposte: { t: 'state', person, pose, delegate } · { t: 'done', id, kind, ms, shot, diag, xray, snap, dbg }
+import { SagomaEngine } from './sagoma.js?v=30';
 
 let eng = null;
 
@@ -44,5 +44,5 @@ self.onmessage = e => {
   }
   try { d.bmp && d.bmp.close(); } catch (err) {}
   const t1 = performance.now();
-  self.postMessage({ t: 'done', id: d.id, kind: d.t, ms: t1 - t0, shot, diag, xray, snap: eng ? eng.snapshot(t1) : [] }, xray ? [xray.data.buffer] : []);
+  self.postMessage({ t: 'done', id: d.id, kind: d.t, ms: t1 - t0, shot, diag, xray, snap: eng ? eng.snapshot(t1) : [], dbg: d.t === 'shoot' && eng ? eng.shotDbg : undefined }, xray ? [xray.data.buffer] : []);
 };
