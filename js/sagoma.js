@@ -28,6 +28,11 @@ const VER_HEAD = VER_Q.has('verhead') ? +VER_Q.get('verhead') : 0.005;
 // seconda possibilità (fuori dalla sagoma dello scheletro): quanto deve essere sicuro il secondo parere
 const VER_TWO = +VER_Q.get('vertwo') || 0.5;
 const VER_MIN = VER_Q.has('vermin') ? +VER_Q.get('vermin') : 0;
+// se il secondo modello vede "persona" in meno di questa parte del riquadro, non la sta vedendo
+// affatto (immagine buia, rumorosa, persona minuscola): allora il suo parere non conta
+const VER_BLIND = VER_Q.has('verblind') ? +VER_Q.get('verblind') : 0.12;
+const VER_FURN = [9, 11, 18];
+const VER_LEV = VER_Q.has('verlev') ? +VER_Q.get('verlev') : 0;
 const SCAN_MS = 120; // ogni quanto cerco le persone
 // Lente sul mirino: oltre all'immagine intera, il rilevatore guarda ingrandita la zona dove si spara
 // (lati in frazioni del lato corto dello schermo). Chi è lontano nell'immagine intera è alto pochi
@@ -969,12 +974,26 @@ export class SagomaEngine {
     // senza coprire gli altri: qui conta solo se in quel punto c'è una persona, chiunque sia
     // (e una "persona doppia" coprirebbe proprio lui)
     const { x0, y0, side } = this.drawCrop(roi, now, tr, true);
+    if (VER_LEV) this.levels();
     let res = null;
     try {
       res = this.verModel.segment(this.ccan);
       const m = res.confidenceMasks && res.confidenceMasks[VER_PERSON];
       if (!m) { this.verErr = 'no mask ' + (res.confidenceMasks ? res.confidenceMasks.length : 'none'); return null; }
       tr.ver = { d: m.getAsFloat32Array().slice(), w: m.width, h: m.height, x0, y0, side, n: this.srcN };
+      tr.ver.seen = this.verSeen(tr.ver, b);
+      // mobili (sedia, tavolo, divano): se il secondo modello lì vede un mobile,
+      // il colpo è sul mobile anche quando la persona non la vede bene
+      if (tr.ver.seen < VER_BLIND) {
+        const f = new Float32Array(m.width * m.height);
+        for (const k of VER_FURN) {
+          const q = res.confidenceMasks[k];
+          if (!q) continue;
+          const a = q.getAsFloat32Array();
+          for (let i = 0; i < f.length; i++) if (a[i] > f[i]) f[i] = a[i];
+        }
+        tr.ver.furn = f;
+      }
       if (this.o.verDbg) this.o.verDbg(this.ccan, tr.ver, tr);
       return tr.ver;
     } catch (e) {
@@ -983,6 +1002,29 @@ export class SagomaEngine {
     } finally {
       try { res && res.close && res.close(); } catch (e) {}
     }
+  }
+
+  // immagine buia o slavata: stendo i livelli (dal più scuro al più chiaro) prima del secondo parere
+  levels() {
+    const c = this.cctx, im = c.getImageData(0, 0, CROP, CROP), d = im.data, hist = new Uint32Array(256);
+    for (let i = 0; i < d.length; i += 4) hist[(d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8]++;
+    const n = d.length / 4;
+    let lo = 0, hi = 255, a = 0;
+    while (lo < 255 && (a += hist[lo]) < n * 0.01) lo++;
+    a = 0; while (hi > 0 && (a += hist[hi]) < n * 0.01) hi--;
+    if (hi - lo < 20 || (lo < 8 && hi > 247)) return;
+    const k = 255 / (hi - lo);
+    for (let i = 0; i < d.length; i += 4) { d[i] = (d[i] - lo) * k; d[i + 1] = (d[i + 1] - lo) * k; d[i + 2] = (d[i + 2] - lo) * k; }
+    c.putImageData(im, 0, 0);
+  }
+
+  // quanta parte del riquadro della persona il secondo modello chiama "persona"
+  verSeen(V, b) {
+    const u0 = Math.max(0, Math.floor((b.x - V.x0) / V.side * V.w)), u1 = Math.min(V.w, Math.ceil((b.x + b.w - V.x0) / V.side * V.w));
+    const w0 = Math.max(0, Math.floor((b.y - V.y0) / V.side * V.h)), w1 = Math.min(V.h, Math.ceil((b.y + b.h - V.y0) / V.side * V.h));
+    let n = 0, k = 0;
+    for (let y = w0; y < w1; y++) for (let x = u0; x < u1; x++) { n++; if (V.d[y * V.w + x] > 0.5) k++; }
+    return n ? k / n : 0;
   }
 
   // il valore più alto nel punto e subito intorno (bordi sfumati)
@@ -1003,7 +1045,7 @@ export class SagomaEngine {
   }
 
   // il colpo è confermato dal secondo parere? (sì anche quando il secondo modello non c'è)
-  verOk(tr, px, py, now, head = false, cachedOnly = false) {
+  verOk(tr, px, py, now, head = false, cachedOnly = false, seg = false) {
     // il secondo modello conosce le persone in piedi o sedute: una persona sdraiata o vista storta
     // (busto lontano dalla verticale) la riconosce male, lì decide la sagoma da sola
     const P = tr.pose;
@@ -1013,7 +1055,14 @@ export class SagomaEngine {
     if (cachedOnly && !(tr.ver && tr.ver.n === this.srcN)) return true;
     const V = this.verMask(tr, now);
     this.lastVer = V ? +this.verAt(V, px, py).toFixed(3) : null;
-    return !V || this.lastVer >= (head ? VER_HEAD : VER_THR);
+    this.lastSeen = V ? +V.seen.toFixed(3) : null;
+    this.lastFurn = null;
+    // se non vede la persona per niente (immagine buia o rumorosa) decide la sagoma dello
+    // scheletro; non il segmentatore di riserva, che da solo prende anche ombre e pavimento
+    if (!V || this.lastVer >= (head ? VER_HEAD : VER_THR)) return true;
+    if (V.seen >= VER_BLIND || seg || !V.furn) return false;
+    this.lastFurn = +this.verAt({ ...V, d: V.furn }, px, py).toFixed(3);
+    return this.lastFurn < 0.3;
   }
 
   // Colore dei vestiti sul busto (per capire chi è tra più avversari)
@@ -1072,7 +1121,7 @@ export class SagomaEngine {
       if (!h) continue;
       // il secondo parere: lì c'è davvero una persona? (il telefono in mano no: lo trova già il
       // modello degli oggetti)
-      if (!h.phone && !this.verOk(tr, px, py, now, h.head || this.nearHead(tr, px, py))) { this.diag = 'covered'; continue; }
+      if (!h.phone && !this.verOk(tr, px, py, now, h.head || this.nearHead(tr, px, py), false, !!h.seg)) { this.diag = 'covered'; continue; }
       this.diag = 'hit';
       // se lo scheletro non si può calcolare (modello non caricato), non posso controllare il telefono
       const player = this.poseState === 'failed' || this.isPlayer(tr, now);
@@ -1137,7 +1186,7 @@ export class SagomaEngine {
           if (data[i]) continue;
           const h = this.bodyHit(tr, (c + 0.5) * step, (r + 0.5) * step, 1);
           const qx = (c + 0.5) * step, qy = (r + 0.5) * step;
-          if (h && (h.phone || this.verOk(tr, qx, qy, now, h.head || this.nearHead(tr, qx, qy), true))) data[i] = (h.head ? 2 : 1) + base;
+          if (h && (h.phone || this.verOk(tr, qx, qy, now, h.head || this.nearHead(tr, qx, qy), true, !!h.seg))) data[i] = (h.head ? 2 : 1) + base;
         }
       }
     }

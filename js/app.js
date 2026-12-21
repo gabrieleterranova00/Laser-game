@@ -1,17 +1,17 @@
-import { Net } from './net.js?v=26';
-import { Host, loadSavedHost, clearSavedHost } from './host.js?v=26';
-import { Camera } from './camera.js?v=26';
-import { Vision, chroma, colorDist } from './detect.js?v=26';
-import { Drones } from './drones.js?v=26';
-import { WeaponView } from './weapon.js?v=26';
-import { Geo, makeKeys, seal } from './geo.js?v=26';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=26';
-import { Defuser } from './defuser.js?v=26';
-import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=26';
+import { Net } from './net.js?v=27';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=27';
+import { Camera } from './camera.js?v=27';
+import { Vision, chroma, colorDist } from './detect.js?v=27';
+import { Drones } from './drones.js?v=27';
+import { WeaponView } from './weapon.js?v=27';
+import { Geo, makeKeys, seal } from './geo.js?v=27';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=27';
+import { Defuser } from './defuser.js?v=27';
+import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=27';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, teamMode,
   HEAD_MULT, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js?v=26';
+} from './data.js?v=27';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -2599,7 +2599,7 @@ window.addEventListener('beforeunload', () => {
 // ---------------------------------------------------------------- versione
 // Il telefono tiene in memoria la pagina per un po': se online c'è una versione più nuova, la
 // ricarico con un indirizzo diverso, così arriva quella giusta. Mai durante una partita.
-const APP_VERSION = 26;
+const APP_VERSION = 27;
 async function checkUpdate() {
   if (A.camMode || A.room) return;
   try {
