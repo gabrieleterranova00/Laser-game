@@ -25,6 +25,8 @@ const VER_THR = +VER_Q.get('verthr') || 0.1;
 const VER_HEAD = VER_Q.has('verhead') ? +VER_Q.get('verhead') : 0.005;
 // da lontano il ritaglio stretto sulla persona viene ingrandito e sfocato: meglio guardare un po' di
 // ambiente intorno (lato minimo del ritaglio, in frazione dell'altezza dello schermo)
+// seconda possibilità (fuori dalla sagoma dello scheletro): quanto deve essere sicuro il secondo parere
+const VER_TWO = +VER_Q.get('vertwo') || 0.5;
 const VER_MIN = VER_Q.has('vermin') ? +VER_Q.get('vermin') : 0;
 const SCAN_MS = 120; // ogni quanto cerco le persone
 // Lente sul mirino: oltre all'immagine intera, il rilevatore guarda ingrandita la zona dove si spara
@@ -1077,6 +1079,25 @@ export class SagomaEngine {
       // how: con cosa si è deciso (sagoma del modello, scheletro, segmentatore, riquadro)
       const how = h.phone ? 'phone' : h.seg ? 'seg' : tr.pose ? (tr.pose.mask ? 'mask' : 'skel') : 'box';
       return { pid: null, track: tr.id, head: h.head, player, verdict: this.verdict(tr, now), r: (tr.box.h / g.H) * 0.4, labs: this.torsoColors(tr), how };
+    }
+    // seconda possibilità, per chi si vede poco (si sporge da una porta, dietro una tenda leggera):
+    // la sagoma dello scheletro non arriva al punto, ma altri due modelli diversi (il segmentatore
+    // di persone e il secondo parere) dicono tutti e due che lì c'è una persona
+    if (this.diag === 'outside' && this.segState === 'ready' && this.verState === 'ready') {
+      for (const tr of [...tried]) {
+        const P = tr.pose, b = tr.box;
+        if (!P || !this.tracks.includes(tr)) continue;
+        if (px < b.x - b.w * 0.06 || px > b.x + b.w * 1.06 || py < b.y - b.h * 0.06 || py > b.y + b.h * 1.06) continue;
+        // non sulla sagoma di un'altra persona
+        if (this.tracks.some(o => o !== tr && o.pose && o.pose.mask && now - o.pose.at < 500 && onMask(o.pose, px, py, 0))) continue;
+        const sg = this.segIn({ cx: P.x0 + P.side / 2, cy: P.y0 + P.side / 2, side: P.side }, now, tr);
+        if (!sg || !onMask(sg, px, py, 0)) continue;
+        const V = this.verMask(tr, now);
+        if (!V || this.verAt(V, px, py) < VER_TWO) continue;
+        this.diag = 'hit';
+        const player = this.isPlayer(tr, now);
+        return { pid: null, track: tr.id, head: dist({ x: px, y: py }, P.fr.head) < P.fr.head.r * 1.05, player, verdict: this.verdict(tr, now), r: (tr.box.h / g.H) * 0.4, labs: this.torsoColors(tr), how: 'two' };
+      }
     }
     return null;
   }

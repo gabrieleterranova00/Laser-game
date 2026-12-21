@@ -1,8 +1,8 @@
 // Arma in prima persona: posizione (fianco / mira), rinculo, fiammata,
 // bossoli, scintille, fumo, traccianti e animazione di ricarica.
-import { ART, MAG } from './weapon-art.js?v=25';
-import { sfx } from './audio.js?v=25';
-import { WEAPONS } from './data.js?v=25';
+import { ART, MAG } from './weapon-art.js?v=26';
+import { sfx } from './audio.js?v=26';
+import { WEAPONS } from './data.js?v=26';
 
 let uidc = 0;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
