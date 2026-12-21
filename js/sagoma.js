@@ -27,6 +27,9 @@ const VER_HEAD = VER_Q.has('verhead') ? +VER_Q.get('verhead') : 0.005;
 // ambiente intorno (lato minimo del ritaglio, in frazione dell'altezza dello schermo)
 // seconda possibilità (fuori dalla sagoma dello scheletro): quanto deve essere sicuro il secondo parere
 const VER_TWO = +VER_Q.get('vertwo') || 0.5;
+// persona trovata ma senza sagoma (se ne vede un pezzo): il secondo parere da solo, ma sicuro
+const VER_BOX = +VER_Q.get('verbox') || 0.75;
+const VER_BOX_SCORE = 0.35;
 const VER_MIN = VER_Q.has('vermin') ? +VER_Q.get('vermin') : 0;
 // se il secondo modello vede "persona" in meno di questa parte del riquadro, non la sta vedendo
 // affatto (immagine buia, rumorosa, persona minuscola): allora il suo parere non conta
@@ -50,7 +53,7 @@ const POSE_MS = 100; // ogni quanto aggiorno lo scheletro di ognuno
 const MASK_KEEP = 1600;
 // mappe del colpo immediato: una sagoma calcolata fino a tanto fa vale ancora se il riquadro della
 // persona trovato adesso è grande uguale e quasi nello stesso posto
-const POSE_CARRY_MS = +VER_Q.get('carry') || 1200;
+const POSE_CARRY_MS = +VER_Q.get('carry') || 6000;
 
 const mpCache = new Map();
 // module = true nel thread a parte (lì il codice di MediaPipe si carica come modulo)
@@ -433,38 +436,49 @@ export class SagomaEngine {
       return n ? { x0, y0, step, cols, rows, data } : null;
     };
     for (const tr of this.tracks) {
-      if (now - tr.seenAt > 400 || !this.hereNow(tr, this.personsAt)) continue;
-      let P = tr.pose;
-      const Sg = tr.seg;
+      let P = tr.pose, Sg = tr.seg;
+      // vista da poco: trovata dalla ricerca, o con lo scheletro o la sagoma appena calcolati (dopo
+      // uno sparo la ricerca non si rifà, lo scheletro sì)
+      const last = Math.max(tr.seenAt, P ? P.at : -1e9, Sg ? Sg.at : -1e9);
+      // (su un telefono lento l'ultima ricerca può essere di un po' fa: quanto è vecchia la mappa lo
+      // giudica il colpo immediato)
+      if (now - last > 2500 || !this.hereNow(tr, this.personsAt)) continue;
       if (!P && !Sg && this.poseState !== 'failed') continue;
       const segOnly = !!(Sg && (!P || P.at < Sg.at));
       let at = segOnly ? Sg.at : P ? P.at : tr.seenAt;
       // sagoma calcolata qualche fotogramma fa, ma il riquadro trovato adesso è grande uguale e
       // quasi nello stesso posto: è ancora lei (chi sta fermo o si sposta poco), portata dove è
       // il riquadro adesso; vale come vista adesso
-      if (P && !segOnly && P.box && tr.seenAt > P.at && now - P.at < POSE_CARRY_MS) {
-        const b = tr.box, d = boxShift(P.box, b), l = Math.hypot(d.dx, d.dy);
-        const same = Math.abs(b.h - P.box.h) < P.box.h * 0.15 && Math.abs(b.w - P.box.w) < P.box.w * 0.2;
-        if (same && (P.moved || 0) + l <= b.h * 0.25) {
-          if (l > 0.5) P = shiftPose(P, d.dx, d.dy);
+      const Q = segOnly ? Sg : P;
+      if (Q && Q.box && tr.seenAt > Q.at && now - Q.at < POSE_CARRY_MS) {
+        const b = tr.box, d = boxShift(Q.box, b), l = Math.hypot(d.dx, d.dy);
+        const same = Math.abs(b.h - Q.box.h) < Q.box.h * 0.15 && Math.abs(b.w - Q.box.w) < Q.box.w * 0.2;
+        if (same && (Q.moved || 0) + l <= b.h * 0.25) {
+          if (l > 0.5) {
+            if (segOnly) Sg = { ...Sg, x0: Sg.x0 + d.dx, y0: Sg.y0 + d.dy, moved: (Sg.moved || 0) + l };
+            else P = shiftPose(P, d.dx, d.dy);
+          }
           at = tr.seenAt;
         }
       }
       const bs = [tr.box, P ? P.bb : null].filter(Boolean);
-      const keep = tr.pose;
+      const keepP = tr.pose, keepS = tr.seg;
       tr.pose = P;
+      tr.seg = Sg;
       let m;
       try {
         m = grid(Math.min(...bs.map(q => q.x - q.w * 0.12)), Math.min(...bs.map(q => q.y - q.h * 0.06)),
           Math.max(...bs.map(q => q.x + q.w * 1.12)), Math.max(...bs.map(q => q.y + q.h * 1.06)),
           (x, y) => { const h = this.bodyHit(tr, x, y, 1); return h ? (h.head ? 2 : 1) : 0; });
       } finally {
-        tr.pose = keep;
+        tr.pose = keepP;
+        tr.seg = keepS;
       }
       if (!m) continue;
+      // seen: età del riquadro (per misurare quanto si muove la persona tra una mappa e l'altra)
       out.push({ ...m, id: tr.id, box: { x: tr.box.x, y: tr.box.y, w: tr.box.w, h: tr.box.h }, posed: !!P && !segOnly,
         head: P && !segOnly ? { x: P.fr.head.x, y: P.fr.head.y, r: P.fr.head.r } : null,
-        vx: tr.vx || 0, vy: tr.vy || 0, age: Math.max(0, now - at),
+        vx: tr.vx || 0, vy: tr.vy || 0, age: Math.max(0, now - at), seen: Math.max(0, now - tr.seenAt),
         verdict: this.verdict(tr, now), player: this.poseState === 'failed' || this.isPlayer(tr, now),
         r: (tr.box.h / g.H) * 0.4, labs: P ? this.torsoColors(tr) : null });
     }
@@ -675,6 +689,8 @@ export class SagomaEngine {
     const all2 = mergeDets(dets);
     this.persons = all2.filter(d => d.c !== 'cell phone');
     this.phones = all2.filter(d => d.c === 'cell phone' && d.s >= 0.18);
+    // ogni quanto si cercano le persone davvero (su un telefono lento molto più di SCAN_MS)
+    if (this.personsAt && now > this.personsAt) this.scanGap = Math.min(3000, (this.scanGap || SCAN_MS) * 0.7 + (now - this.personsAt) * 0.3);
     this.personsAt = now;
     this.matchTracks(now);
   }
@@ -854,7 +870,7 @@ export class SagomaEngine {
       // sagoma deve riempire una buona parte del riquadro (un manifesto o un riflesso no)
       if (tr.score >= 0.4 && !this.dupOf(tr)) {
         const sg = this.segIn(boxRoi, now, tr);
-        if (sg && this.segCover(sg, b) >= 0.2) tr.seg = sg;
+        if (sg && this.segCover(sg, b) >= 0.2) { sg.box = { x: b.x, y: b.y, w: b.w, h: b.h }; tr.seg = sg; }
       }
       // sempre gli stessi vestiti di quando giocava?
       if (tr.look && now - tr.phoneAt < PLAYER_KEEP && sameLook(tr.look, this.torsoColors(tr))) tr.lookAt = now;
@@ -1262,9 +1278,12 @@ export class SagomaEngine {
   // in questa immagine quasi dove era (se no è un'altra persona, o è scappato: decide la via completa)
   shootIn(px, py, tol, now, fast) {
     const g = this.g;
+    // "visto da poco" per la via veloce: su un telefono lento le persone si cercano più di rado
+    // (lo scheletro ricalcolato adesso controlla comunque che la persona sia lì)
+    const recent = Math.min(1200, Math.max(450, (this.scanGap || 0) * 1.6));
     const ready = this.poseState === 'ready';
     const cands = this.tracks
-      .filter(tr => fast ? tr.pose && now - tr.pose.at < 2500 && (now - tr.seenAt < 450 || now - tr.pose.at < 450) : now - tr.seenAt < 260 && (ready || tr.score >= 0.35))
+      .filter(tr => fast ? tr.pose && now - tr.pose.at < 2500 && (now - tr.seenAt < recent || now - tr.pose.at < recent) : now - tr.seenAt < 260 && (ready || tr.score >= 0.35))
       .filter(tr => [tr.box, tr.pose && now - tr.pose.at < 450 ? tr.pose.bb : null].some(b => b && px > b.x - b.w * 0.12 && px < b.x + b.w * 1.12 && py > b.y - b.h * 0.05 && py < b.y + b.h * 1.03))
       .sort((a, b) => b.box.w * b.box.h - a.box.w * a.box.h);
     // perché non è entrato (per la prova con la hitbox visibile)
@@ -1324,6 +1343,25 @@ export class SagomaEngine {
       return { pid: null, track: tr.id, head: h.head, player, verdict: this.verdict(tr, now), r: (tr.box.h / g.H) * 0.4, labs: this.torsoColors(tr), how, fast };
     }
     if (fast) return null;
+    // la persona c'è (il rilevatore l'ha trovata con sicurezza) ma non se ne calcola né lo scheletro
+    // né la sagoma (se ne vede solo un pezzo, da una porta socchiusa, da lontano al buio): vale se
+    // il punto è dentro il suo riquadro e il secondo parere dice con sicurezza che proprio lì c'è
+    // una persona (e la vede in una parte del riquadro, non in un puntino)
+    if (this.diag === 'noshape' && this.verState === 'ready') {
+      for (let tr of cands) {
+        tr = follow(tr);
+        if (!this.tracks.includes(tr) || tr.pose || tr.seg || tr.score < VER_BOX_SCORE || this.dupOf(tr) || !this.hereNow(tr, now)) continue;
+        const b = tr.box;
+        if (px < b.x || px > b.x + b.w || py < b.y || py > b.y + b.h) continue;
+        // non chi riempie lo schermo (troppo vicino: lì il secondo modello prende per persona anche
+        // la sedia o il divano su cui sta)
+        if (b.w * b.h > g.W * g.H * 0.3 || b.h > g.H * 0.8) continue;
+        const V = this.verMask(tr, now);
+        if (!V || V.seen < 0.2 || this.verAt(V, px, py) < VER_BOX) continue;
+        this.diag = 'hit';
+        return { pid: null, track: tr.id, head: false, player: this.isPlayer(tr, now), verdict: this.verdict(tr, now), r: (b.h / g.H) * 0.4, labs: null, how: 'ver' };
+      }
+    }
     // seconda possibilità, per chi si vede poco (si sporge da una porta, dietro una tenda leggera):
     // la sagoma dello scheletro non arriva al punto, ma altri due modelli diversi (il segmentatore
     // di persone e il secondo parere) dicono tutti e due che lì c'è una persona

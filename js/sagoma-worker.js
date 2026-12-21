@@ -3,7 +3,7 @@
 // Messaggi: { t: 'load', opts } · { t: 'frame' | 'shoot', id, bmp, g, px, py, tol } · { t: 'reset' }
 // Risposte: { t: 'state', person, pose, delegate } · { t: 'done', id, kind, ms, shot, diag, xray, snap, dbg, live }
 // live: mappe dei colpi di ogni persona (per il colpo immediato nel thread principale)
-import { SagomaEngine } from './sagoma.js?v=32';
+import { SagomaEngine } from './sagoma.js?v=33';
 
 let eng = null;
 
@@ -35,6 +35,12 @@ self.onmessage = e => {
 
 const queue = [];
 let busy = false;
+// per le prove: telefono lento (ogni calcolo dura almeno lag ms in più)
+const LAG = +new URL(import.meta.url).searchParams.get('lag') || 0;
+// istante in cui il motore ha preso in carico ogni immagine (t0) → ora della sua cattura nel thread
+// principale (cap): ogni mappa dice da quale immagine viene la sagoma e da quale il riquadro
+const caps = [];
+const capOf = t => { for (let i = caps.length - 1; i >= 0; i--) if (Math.abs(caps[i].t0 - t) < 3) return caps[i].cap; return null; };
 // lascia arrivare i messaggi in attesa (uno sparo appena toccato) tra un pezzo di calcolo e l'altro
 const breathe = () => new Promise(r => setTimeout(r, 0));
 const shotWaiting = () => queue.some(q => q.t === 'shoot');
@@ -56,7 +62,9 @@ async function pump() {
 
 async function run(d) {
   if (d.t === 'reset') { if (eng) eng.reset(); return; }
+  if (LAG && d.t !== 'reset') await new Promise(r => setTimeout(r, LAG));
   const t0 = performance.now();
+  if (d.cap != null) { caps.push({ t0, cap: d.cap }); if (caps.length > 40) caps.shift(); }
   let shot = null, diag = null, xray = null, steps = 0, cut = false, maps = null, mapMs = 0;
   try {
     if (eng) {
@@ -86,9 +94,11 @@ async function run(d) {
     console.warn('sagoma', err);
   }
   try { d.bmp && d.bmp.close(); } catch (err) {}
+  // da quale immagine viene la sagoma (cap) e da quale il riquadro (boxCap) di ogni mappa
+  if (maps) for (const m of maps) { m.cap = capOf(t0 - m.age); m.boxCap = capOf(t0 - m.seen); }
   const t1 = performance.now();
   // le mappe valgono per l'immagine catturata in cap (ora del thread principale), con quella
   // rotazione del telefono (turn), quello zoom (k) e quel verso (rot)
-  const live = maps ? { list: maps, cap: d.cap, turn: d.g.turn || 0, k: d.g.k, rot: d.g.rot, at: t1 } : null;
+  const live = maps ? { list: maps, cap: d.cap, turn: d.g.turn || 0, rv: d.g.rv, k: d.g.k, rot: d.g.rot, at: t1 } : null;
   self.postMessage({ t: 'done', id: d.id, kind: d.t, ms: t1 - t0, mapMs, steps, cut, live, shot, diag, xray, snap: eng ? eng.snapshot(t1) : [], dbg: d.t === 'shoot' && eng ? eng.shotDbg : undefined, fastWhy: d.t === 'shoot' && eng ? eng.fastWhy : undefined }, xray ? [xray.data.buffer] : []);
 }

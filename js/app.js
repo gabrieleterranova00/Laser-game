@@ -1,17 +1,17 @@
-import { Net } from './net.js?v=32';
-import { Host, loadSavedHost, clearSavedHost } from './host.js?v=32';
-import { Camera } from './camera.js?v=32';
-import { Vision, chroma, colorDist } from './detect.js?v=32';
-import { Drones } from './drones.js?v=32';
-import { WeaponView } from './weapon.js?v=32';
-import { Geo, makeKeys, seal } from './geo.js?v=32';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=32';
-import { Defuser } from './defuser.js?v=32';
-import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=32';
+import { Net } from './net.js?v=33';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=33';
+import { Camera } from './camera.js?v=33';
+import { Vision, chroma, colorDist } from './detect.js?v=33';
+import { Drones } from './drones.js?v=33';
+import { WeaponView } from './weapon.js?v=33';
+import { Geo, makeKeys, seal } from './geo.js?v=33';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=33';
+import { Defuser } from './defuser.js?v=33';
+import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=33';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, teamMode,
   HEAD_MULT, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js?v=32';
+} from './data.js?v=33';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -1140,6 +1140,10 @@ window.addEventListener('devicemotion', e => {
   const dt = motionT ? Math.min(0.1, (t - motionT) / 1000) : 0;
   motionT = t;
   cam.turn = (cam.turn || 0) + Math.hypot(rr.alpha || 0, rr.beta, rr.gamma) * dt;
+  // e quanto ha girato davvero (con il segno, attorno ai tre assi): il tremolio della mano va
+  // avanti e indietro e qui si annulla
+  const rv = cam.rv || (cam.rv = [0, 0, 0]);
+  rv[0] += (rr.alpha || 0) * dt; rv[1] += rr.beta * dt; rv[2] += rr.gamma * dt;
   let s = 0;
   if (A.rot) s = A.rot === 90 ? 1 : -1;
   else {
@@ -1706,8 +1710,13 @@ function sagomaResult(aim, s) {
   // è fuori dalla sua sagoma, o lì davanti c'è un oggetto; oppure non c'è nessuno e la sagoma usata
   // era vecchia (la persona può essersi spostata). Altrimenti (rilevatore che sull'immagine dello
   // sparo non vede, calcolo troppo lento) il colpo immediato resta
-  const old = s.q && s.q.ageMs > STALE_KEEP_MS;
-  if (diag === 'outside' || diag === 'covered' || (diag === 'noperson' && old)) {
+  // (una sagoma di una persona ferma, ritrovata nell'immagine di adesso col confronto delle
+  // miniature, resta buona più a lungo)
+  const q = s.q || {};
+  const old = q.ageMs > (q.reg != null && q.still ? STILL_KEEP_MS : STALE_KEEP_MS);
+  // la sagoma di riserva (senza scheletro) vale solo se il calcolo preciso non la smentisce: se
+  // trova la persona ma non riesce a darle una sagoma lì, si annulla
+  if (diag === 'outside' || diag === 'covered' || (q.seg && diag === 'noshape') || (diag === 'noperson' && old)) {
     if (hitRetract(sh, diag)) { s.final = 'undone'; return; }
   }
   s.final = 'hit';
@@ -1715,6 +1724,7 @@ function sagomaResult(aim, s) {
 }
 // sagoma usata dal colpo immediato più vecchia di così: se poi lì non si trova nessuno, si annulla
 const STALE_KEEP_MS = 350;
+const STILL_KEEP_MS = 1500;
 
 // danno di un colpo come lo calcola l'host (in partita anche con potenziamenti e vita rimasta)
 function predictDmg(t, wk, aim, skip) {
@@ -1874,7 +1884,7 @@ const shotHist = [];
 function shotLog(a, info, s) {
   const T = shotTimes(s, info);
   const q = s.q || {};
-  const row = { ...T, quick: q.aim ? (q.aim.head ? 'testa' : 'corpo') : q.stale ? 'attesa:' + q.stale : 'nessuno', final: s.final || '-', late: !!s.late, diag: info.diag || null, how: a ? a.how : null };
+  const row = { ...T, quick: q.aim ? (q.aim.head ? 'testa' : 'corpo') : q.stale && q.stale !== 'none' ? 'attesa:' + q.stale : 'nessuno', why: q.why || null, reg: q.reg != null ? q.reg : null, final: s.final || '-', late: !!s.late, diag: info.diag || null, how: a ? a.how : null };
   shotHist.push(row);
   if (shotHist.length > 50) shotHist.shift();
   window.fotoneShots = shotHist;
@@ -1887,7 +1897,7 @@ function shotLog(a, info, s) {
 function hitboxOn() {
   return vision.mode === 'sagoma' && ((A.xrayOn && A.camMode === 'practice') || (DBG_HITBOX && A.camMode === 'game'));
 }
-const STALE_TXT = { old: 'immagine vecchia', turn: 'telefono girato', moving: 'si muove', edge: 'sul bordo', seg: 'sagoma di riserva', zoom: 'zoom cambiato', nomap: 'nessuna sagoma ancora', off: 'spento' };
+const STALE_TXT = { old: 'immagine vecchia', turn: 'telefono girato', moving: 'si muove', edge: 'sul bordo', seg: 'sagoma di riserva', zoom: 'telefono capovolto', nomap: 'nessuna sagoma ancora', none: 'nessuna sagoma lì', off: 'spento' };
 
 // Modalità Hitbox: le sagome esatte che usa il colpo immediato, ognuna dove si prevede che sia
 // adesso (spostata di quanto la persona si muove): celle (verde corpo, giallo testa; nella prova
@@ -1924,6 +1934,9 @@ function drawLive() {
   ctx.lineWidth = 1.5;
   for (const it of V.list) {
     const m = it.m, ox = it.dx, oy = it.dy, b = m.box;
+    // la mappa è nell'immagine da cui viene (con il suo zoom): la porto allo zoom di adesso
+    ctx.save();
+    if (it.z !== 1) { ctx.translate(V.C.x, V.C.y); ctx.scale(1 / it.z, 1 / it.z); ctx.translate(-V.C.x, -V.C.y); }
     ctx.globalAlpha = it.stale ? 0.16 : 0.42;
     ctx.drawImage(liveImg(m), m.x0 + ox, m.y0 + oy, m.cols * m.step, m.rows * m.step);
     ctx.globalAlpha = it.stale ? 0.45 : 0.95;
@@ -1940,8 +1953,9 @@ function drawLive() {
       ctx.stroke();
     }
     ctx.fillStyle = it.stale ? '#c9d2dc' : '#fff';
-    const lab = `${m.posed ? 'sagoma' : 'riserva'} ${Math.round(it.age)} ms${ox || oy ? ' · prevista' : ''}${it.stale ? ' · ' + STALE_TXT[it.stale] : ''}`;
+    const lab = `${m.posed ? 'sagoma' : 'riserva'} ${Math.round(it.age)} ms${it.reg != null ? ' · ritrovata' : ox || oy ? ' · prevista' : ''}${it.stale ? ' · ' + STALE_TXT[it.stale] : ''}`;
     ctx.fillText(lab, b.x + ox, Math.max(10, b.y + oy - 4));
+    ctx.restore();
   }
   ctx.restore();
 }
@@ -2913,7 +2927,7 @@ window.addEventListener('beforeunload', () => {
 // ---------------------------------------------------------------- versione
 // Il telefono tiene in memoria la pagina per un po': se online c'è una versione più nuova, la
 // ricarico con un indirizzo diverso, così arriva quella giusta. Mai durante una partita.
-const APP_VERSION = 32;
+const APP_VERSION = 33;
 async function checkUpdate() {
   if (A.camMode || A.room) return;
   try {

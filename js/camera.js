@@ -107,8 +107,9 @@ export class Camera {
     const vh = v.videoHeight || 1;
     const k = Math.max(ew / vw, eh / vh) * this.zoom;
     const rot = this.rot;
-    // turn: quanti gradi ha girato il telefono finora (dal giroscopio), per capire i cambi di scena
-    return { W: rot ? eh : ew, H: rot ? ew : eh, vw, vh, k, rot, turn: this.turn || 0 };
+    // turn: quanti gradi ha girato il telefono finora (dal giroscopio), per capire i cambi di scena;
+    // rv: la rotazione con il segno attorno ai tre assi (gradi)
+    return { W: rot ? eh : ew, H: rot ? ew : eh, vw, vh, k, rot, turn: this.turn || 0, rv: this.rv ? [...this.rv] : null };
   }
 
   toScreen(x, y, g = this.geom()) {
