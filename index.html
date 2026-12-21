@@ -16,7 +16,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Chakra+Petch:wght@500;600;700&display=swap">
-<link rel="stylesheet" href="css/style.css?v=30">
+<link rel="stylesheet" href="css/style.css?v=31">
 </head>
 <body data-view="home">
 <div id="vp-probe" aria-hidden="true"></div>
@@ -120,6 +120,7 @@
       <button class="btn primary big" data-act="create">Crea una partita</button>
       <button class="btn big" data-act="go-join">Entra con un codice</button>
       <button class="btn big ghost-accent" data-act="solo"><svg><use href="#i-drone"/></svg>Allenati contro i droni</button>
+      <button class="btn big" data-act="hbtest"><svg><use href="#i-mira"/></svg>Test hitbox</button>
       <div class="row-help">
         <button class="btn" data-act="help">Come si gioca</button>
         <button class="btn ghost-accent" data-act="fullscreen" id="btn-full" hidden><svg><use href="#i-full"/></svg>Schermo intero</button>
@@ -316,6 +317,7 @@
       <li><b>Zombie</b>: uno parte zombie, chi viene eliminato si trasforma. Gli umani vincono se resistono fino alla fine.</li>
       <li><b>Assalto</b> (2 contro 2, 3 contro 3…): prima di iniziare l’host scansiona le stanze della casa, camminando per ognuna per 12 secondi. A ogni partita esce a caso la stanza da difendere: i difensori hanno 10 secondi per arrivarci (intanto nessuno spara). Un attaccante ha il <b>disinnescatore</b>: entra nella stanza e tiene premuto <b>PIAZZA</b> per 3 secondi. Da lì i difensori hanno 20 secondi per distruggerlo: quando sono nella stanza lo vedono sullo schermo e ci sparano. Una vita a testa. Se viene eliminato chi porta il disinnescatore, questo resta a terra nella stanza dove si trovava: un compagno deve andarci, inquadrarlo e tenere premuto <b>RACCOGLI</b>. A ogni partita le squadre si scambiano i ruoli.</li>
       <li><b>Allenamento</b>: da solo contro i droni. Girati per trovarli prima che ti colpiscano.</li>
+      <li><b>Test hitbox</b>: spara a chiunque (anche a chi passa per strada) per provare quanto è precisa la sagoma. Qui vale ogni persona, senza il controllo del telefono; in alto vedi quanti colpi sono entrati e in quanto tempo, e se un colpo non entra il perché. Con <b>Hitbox</b> vedi per un attimo dove entravano i colpi (verde corpo, giallo testa).</li>
     </ul>
     <h3>Gadget e rifornimenti</h3>
     <ul class="modes-list">
@@ -355,6 +357,6 @@
 <script src="vendor/cv.js"></script>
 <script src="vendor/aruco.js"></script>
 <script src="js/markers.js"></script>
-<script type="module" src="js/app.js?v=30"></script>
+<script type="module" src="js/app.js?v=31"></script>
 </body>
 </html>

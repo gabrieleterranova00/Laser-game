@@ -37,9 +37,9 @@ const SCAN_MS = 120; // ogni quanto cerco le persone
 // Lente sul mirino: oltre all'immagine intera, il rilevatore guarda ingrandita la zona dove si spara
 // (lati in frazioni del lato corto dello schermo). Chi è lontano nell'immagine intera è alto pochi
 // pixel e il modello non lo vede; ingrandito sì.
-// per le prove (solo senza il thread a parte): ?nomv=1 niente posizione prevista, ?noshift=1 sagome
-// mai spostate
-const DBG_NOMV = VER_Q.has('nomv'), DBG_NOSHIFT = VER_Q.has('noshift');
+// per le prove: ?nomv=1 niente posizione prevista, ?noshift=1 sagome mai spostate, ?nofast=1 allo
+// sparo sempre la ricerca completa (senza la via veloce)
+const DBG_NOMV = VER_Q.has('nomv'), DBG_NOSHIFT = VER_Q.has('noshift'), DBG_NOFAST = VER_Q.has('nofast');
 const DBG_NOBLACK = typeof location !== 'undefined' && new URLSearchParams(location.search).has('noblack');
 const ZOOMS = typeof location !== 'undefined' && new URLSearchParams(location.search).has('nolens') ? [] : [1, 0.4];
 const ZIN = 320; // l'immagine che il rilevatore guarda (efficientdet lite0)
@@ -532,27 +532,36 @@ export class SagomaEngine {
   // Un fotogramma: cerca le persone (ogni tanto) e aggiorna lo scheletro di chi è più indietro.
   // max = quanti calcoli al massimo (nel thread principale 1, così il gioco non si blocca).
   frame(src, g, now, max = 2) {
+    let n = 0;
+    for (const k of this.frameSteps(src, g, now, max)) n = k;
+    return n;
+  }
+
+  // Lo stesso, un pezzo alla volta (ricerca delle persone, poi uno scheletro): tra un pezzo e
+  // l'altro il thread a parte guarda se è arrivato uno sparo, che passa avanti (e il resto del
+  // fotogramma si salta: lo sparo ha appena guardato un'immagine più nuova)
+  *frameSteps(src, g, now, max = 2) {
     this.src = src;
     this.g = g;
     this.srcN++;
     let n = 0;
-    if (this.personState !== 'ready') return 0;
+    if (this.personState !== 'ready') return;
     // con un calcolo solo per volta (thread principale) alterno ricerca e scheletro: se la ricerca
     // dura più del suo intervallo, lo scheletro non toccherebbe mai
     const needPose = this.poseState === 'ready' && this.tracks.some(tr => now - tr.poseAt > this.poseEvery(tr) && now - tr.seenAt < 300);
     // nel thread principale (telefoni vecchi, lenti) niente lente tra uno sparo e l'altro: la si usa
     // allo sparo, e il tempo resta allo scheletro di chi è già trovato
-    if (now - this.personsAt > SCAN_MS && !(max === 1 && this.lastScan && needPose)) { this.scanPersons(now, false, undefined, undefined, max > 1); n++; this.lastScan = true; }
+    if (now - this.personsAt > SCAN_MS && !(max === 1 && this.lastScan && needPose)) { this.scanPersons(now, false, undefined, undefined, max > 1); n++; this.lastScan = true; yield n; }
     else this.lastScan = false;
-    if (this.poseState !== 'ready') return n;
+    if (this.poseState !== 'ready') return;
     while (n < max) {
       let t = null;
       for (const tr of this.tracks) if (now - tr.poseAt > this.poseEvery(tr) && now - tr.seenAt < 300 && (!t || tr.poseAt < t.poseAt)) t = tr;
       if (!t) break;
       this.poseTrack(t, now);
       n++;
+      yield n;
     }
-    return n;
   }
 
   // Ogni quanto ricalcolare lo scheletro di questa persona: un riquadro dove lo scheletro non si
@@ -1164,35 +1173,69 @@ export class SagomaEngine {
     this.g = g;
     this.srcN++;
     this.diag = 'loading';
+    this.shotDbg = [];
+    this.fastWhy = null;
     if (this.personState !== 'ready' || this.loading) return null;
-    // al momento dello sparo guardo di nuovo, con tutte le lenti puntate dove arriva il colpo
-    if (!(now - this.allAt <= 40)) { this.scanPersons(now, true, px, py); this.allAt = now; }
+    const again = now - this.allAt <= 40;
+    // prima la via veloce: chi è già seguito sotto il mirino, con scheletro e sagoma ricalcolati su
+    // questa immagine, senza cercare di nuovo le persone (il rilevatore di persone con tutte le
+    // lenti è la parte più lenta dello sparo: due terzi del tempo)
+    if (!again && this.poseState === 'ready' && !DBG_NOFAST) {
+      const r = this.shootIn(px, py, tol, now, true);
+      if (r) return r;
+    }
+    // non è entrato: guardo di nuovo, con tutte le lenti puntate dove arriva il colpo
+    if (!again) { this.scanPersons(now, true, px, py); this.allAt = now; }
+    return this.shootIn(px, py, tol, now, false);
+  }
+
+  // fast = la via veloce: solo persone già seguite con lo scheletro, viste da poco (dalla ricerca o
+  // con lo scheletro: durante una raffica le ricerche si fermano), il cui scheletro deve ritrovarsi
+  // in questa immagine quasi dove era (se no è un'altra persona, o è scappato: decide la via completa)
+  shootIn(px, py, tol, now, fast) {
+    const g = this.g;
     const ready = this.poseState === 'ready';
     const cands = this.tracks
-      .filter(tr => now - tr.seenAt < 260 && (ready || tr.score >= 0.35))
+      .filter(tr => fast ? tr.pose && now - tr.pose.at < 2500 && (now - tr.seenAt < 450 || now - tr.pose.at < 450) : now - tr.seenAt < 260 && (ready || tr.score >= 0.35))
       .filter(tr => [tr.box, tr.pose && now - tr.pose.at < 450 ? tr.pose.bb : null].some(b => b && px > b.x - b.w * 0.12 && px < b.x + b.w * 1.12 && py > b.y - b.h * 0.05 && py < b.y + b.h * 1.03))
       .sort((a, b) => b.box.w * b.box.h - a.box.w * a.box.h);
     // perché non è entrato (per la prova con la hitbox visibile)
     this.diag = cands.length ? 'noshape' : 'noperson';
-    this.shotDbg = [];
+    // perché la via veloce non è bastata (per le prove)
+    if (fast) this.fastWhy = cands.length ? [] : ['nessuno ' + this.tracks.map(t => (t.pose ? Math.round(now - t.pose.at) : '-') + '/' + Math.round(now - t.seenAt)).join(' ')];
     const tried = new Set();
     // era un doppione di una persona già seguita: continuo con quella (con la sua storia)
     const follow = t => { for (let i = 0; i < 8 && t.mergedInto; i++) t = t.mergedInto; return t; };
     for (let tr of cands) {
       tr = follow(tr);
       if (tried.has(tr) || !this.tracks.includes(tr)) continue;
-      if (ready && now - tr.poseAt > 40) this.poseTrack(tr, now);
+      const before = tr.pose;
+      // (dopo la via veloce lo scheletro si ricalcola se lì non si era ritrovato: adesso il riquadro
+      // è quello appena trovato)
+      if (ready && (now - tr.poseAt > 40 || (!fast && tr.fastBad === now))) this.poseTrack(tr, now);
       tr = follow(tr);
       if (tried.has(tr) || !this.tracks.includes(tr)) continue;
       tried.add(tr);
-      // appena comparso: guardo un'altra volta per decidere se ha il telefono in mano
+      // appena comparso: guardo un'altra volta (col ritaglio centrato sullo scheletro appena trovato,
+      // più preciso) per decidere se ha il telefono in mano
       if (ready && tr.pose && tr.hist.length < 2) this.poseTrack(tr, now + 1);
       tr = follow(tr);
       if (!this.tracks.includes(tr)) continue;
+      if (fast) {
+        // via veloce: scheletro di questa immagine, nel riquadro della persona (lo controlla già il
+        // calcolo dello scheletro) e, se l'avevo visto da poco, con la testa vicino a dove era
+        const P = tr.pose;
+        const far = P && before && now - before.at < 600 && dist(P.fr.head, before.fr.head) > Math.max(before.fr.T, 12);
+        if (!P || P.at < now || far) {
+          tr.fastBad = now;
+          this.fastWhy.push(!P || P.at < now ? 'perso' : 'spostato ' + Math.round(dist(P.fr.head, before.fr.head)) + '/' + Math.round(before.fr.T));
+          continue;
+        }
+      }
       if (!tr.pose && !tr.seg && !this.solid(tr)) continue;
       // per le prove: chi ho guardato allo sparo e com'era (età della sagoma, quanto spostata)
       this.shotDbg.push({ id: tr.id, box: tr.box, here: this.hereNow(tr, now), seen: tr.seenAt === this.personsAt, pAge: tr.pose ? now - tr.pose.at : null, moved: tr.pose ? tr.pose.moved || 0 : null, mask: !!(tr.pose && tr.pose.mask), bb: tr.pose && tr.pose.bb, x0: tr.pose && tr.pose.x0, y0: tr.pose && tr.pose.y0, side: tr.pose && tr.pose.side, seg: !!tr.seg, px, py });
-      if (!this.hereNow(tr, now)) continue;
+      if (!this.hereNow(tr, now)) { if (fast) this.fastWhy.push('qui'); continue; }
       // sagoma solo dal segmentatore in un riquadro grande (es. un divano preso per una persona),
       // ma lì dentro c'è una persona più piccola con lo scheletro: decide lei (il segmentatore nel
       // riquadro grande sborda tra le gambe e le braccia di chi corre)
@@ -1201,17 +1244,18 @@ export class SagomaEngine {
         cands.some(o => o !== tr && o.pose && now - o.pose.at < 450 && o.box.w * o.box.h < tb.w * tb.h * 0.6 && inO(o))) continue;
       if (tr.pose || tr.seg) this.diag = 'outside';
       const h = this.bodyHit(tr, px, py, tol);
-      if (!h) continue;
+      if (!h) { if (fast) this.fastWhy.push('fuori'); continue; }
       // il secondo parere: lì c'è davvero una persona? (il telefono in mano no: lo trova già il
       // modello degli oggetti)
-      if (!h.phone && !this.verOk(tr, px, py, now, h.head || this.nearHead(tr, px, py), false, !!h.seg)) { this.diag = 'covered'; continue; }
+      if (!h.phone && !this.verOk(tr, px, py, now, h.head || this.nearHead(tr, px, py), false, !!h.seg)) { this.diag = 'covered'; if (fast) this.fastWhy.push('coperto'); continue; }
       this.diag = 'hit';
       // se lo scheletro non si può calcolare (modello non caricato), non posso controllare il telefono
       const player = this.poseState === 'failed' || this.isPlayer(tr, now);
       // how: con cosa si è deciso (sagoma del modello, scheletro, segmentatore, riquadro)
       const how = h.phone ? 'phone' : h.seg ? 'seg' : tr.pose ? (tr.pose.mask ? 'mask' : 'skel') : 'box';
-      return { pid: null, track: tr.id, head: h.head, player, verdict: this.verdict(tr, now), r: (tr.box.h / g.H) * 0.4, labs: this.torsoColors(tr), how };
+      return { pid: null, track: tr.id, head: h.head, player, verdict: this.verdict(tr, now), r: (tr.box.h / g.H) * 0.4, labs: this.torsoColors(tr), how, fast };
     }
+    if (fast) return null;
     // seconda possibilità, per chi si vede poco (si sporge da una porta, dietro una tenda leggera):
     // la sagoma dello scheletro non arriva al punto, ma altri due modelli diversi (il segmentatore
     // di persone e il secondo parere) dicono tutti e due che lì c'è una persona
