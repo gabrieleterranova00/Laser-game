@@ -713,7 +713,11 @@ export class SagomaEngine {
     this.found = dets;
     yield 'det';
     const side0 = Math.min(g.W, g.H);
-    let zs = all || !ZOOMS.length ? ZOOMS : lens ? [ZOOMS[this.zTurn++ % ZOOMS.length]] : [];
+    // finché non c'è nessuno da seguire si cerca uno appena sbucato: quasi sempre solo l'immagine
+    // intera (una passata invece di due, lo trova prima), e la lente, per chi è lontano, un giro su tre
+    const empty = !all && !this.tracks.some(tr => now - tr.seenAt < 600);
+    if (lens && !all) this.idle = empty ? (this.idle || 0) + 1 : 0;
+    let zs = all || !ZOOMS.length ? ZOOMS : lens && (!empty || this.idle % 3 === 0) ? [ZOOMS[this.zTurn++ % ZOOMS.length]] : [];
     // se nel punto (il mirino, o dove arriva lo sparo) c'è già una persona grande (vicina) trovata con
     // sicurezza, le lenti (per chi è piccolo e lontano) non servono: lì dietro di lei non si vede
     // nessuno, e il calcolo finisce prima. Deve essere una persona vera, seguita da poco con la sua
