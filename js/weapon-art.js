@@ -146,7 +146,33 @@ function pistolPhotoSide(k) {
   </svg>`;
 }
 
-// ---------------------------------------------------------------- MITRA
+// ---------------------------------------------------------------- MITRA (foto)
+// Stesso sistema della pistola. La foto da dietro (1024x1024) serve sia a fianco sia in mira: il
+// centro del vetro del mirino (512,262) finisce su (200,52), dove si disegna il puntino rosso.
+const SR = { w: 1024, h: 1024, sx: 512, sy: 262, u: 0.6 };
+function smgPhotoRear(k, pc) {
+  return `<svg viewBox="0 0 400 400" class="rear photo">${defs(k, pc)}
+  ${placed('hipimg', 'img/mitra-dietro.webp', SR)}
+  <circle cx="200" cy="52" r="6" fill="#ff2d55" opacity=".35"/><circle cx="200" cy="52" r="2.4" fill="#ff5a77"/>
+  ${flash(k, 200, 66, 0.7)}
+  </svg>`;
+}
+// Di lato: la foto è scalata perché il fondo dell'impugnatura cada dove sta quello della pistola,
+// così caricatore, ritaglio e mano sono gli stessi. La mano tiene il caricatore del mitra, che è
+// disegnato sopra quello della pistola.
+function smgPhotoSide(k) {
+  const smag = '<image href="img/mitra-caricatore.webp" y="-339" width="360" height="840"/>';
+  return `<svg viewBox="0 0 900 594" class="side photo">
+  <defs><clipPath id="${k}cl" clipPathUnits="userSpaceOnUse"><path clip-rule="evenodd" d="M-3000-3000H4000V4000H-3000Z M497 419 L634 384 L660 -600 L470 -600Z"/></clipPath></defs>
+  <image href="img/mitra-lato.webp" x="-178.2" y="-130" width="1284.8" height="889.8"/>
+  <g clip-path="url(#${k}cl)">
+    <g class="mag"><g transform="${MAGT}">${smag}</g></g>
+    <g class="handl"><g transform="${HANDT}"><image href="img/pistola-mano.webp" x="-300" width="872" height="960"/></g><g transform="${MAGT}">${smag}</g></g>
+  </g>
+  </svg>`;
+}
+
+// ---------------------------------------------------------------- MITRA (disegnato, riserva)
 function smgRear(k, pc) {
   return `<svg viewBox="0 0 400 400" class="rear">${defs(k, pc)}
   <!-- canna e silenziatore lontani -->
@@ -314,7 +340,12 @@ export const ART = {
   },
   // la pistola disegnata resta come riserva
   impulsoSvg: { rear: pistolRear, side: pistolSide, muzzle: [200, 36], port: [252, 100], mag: [-0.17, 1], inMag: [-0.17, 1], slide: [-34, 0] },
-  raffica: { rear: smgRear, side: smgSide, muzzle: [200, 44], port: [272, 150], mag: [0.25, 1], inMag: [0.25, 1], slide: [-40, 0] },
+  raffica: {
+    rear: smgPhotoRear, side: smgPhotoSide, photo: true, sideVB: [900, 594],
+    muzzle: [200, 66], port: [236, 142],
+    cfg: { hx: 0.16, hy: 0.6, hs: 0.78, as: 0.92, hr: -4 },
+  },
+  rafficaSvg: { rear: smgRear, side: smgSide, muzzle: [200, 44], port: [272, 150], mag: [0.25, 1], inMag: [0.25, 1], slide: [-40, 0] },
   cecchino: { rear: sniperRear, side: sniperSide, muzzle: [200, 118], port: [256, 150], mag: [0, 1], inMag: [0, 1], slide: [-40, 0] },
   pompa: { rear: shotgunRear, side: shotgunSide, muzzle: [200, 46], port: [266, 150], mag: [0.3, 1], inMag: [0, 1], slide: [-60, 0], shells: true },
 };
