@@ -4,7 +4,7 @@
 // non deve aspettare l'altro.
 // Messaggi: { t: 'load', opts } · { t: 'look', id, bmp, g, cap, q } (q: vedi SagomaEngine.refresh)
 // Risposte: { t: 'state', seg } · { t: 'look', id, cap, ms, map }
-import { SagomaEngine } from './sagoma.js?v=36';
+import { SagomaEngine } from './sagoma.js?v=37';
 
 let eng = null;
 const queue = [];

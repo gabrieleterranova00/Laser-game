@@ -78,7 +78,7 @@ export class Camera {
   }
 
   // Il gioco può essere girato di 90° (schermo bloccato in verticale, telefono tenuto in orizzontale):
-  // l'immagine della fotocamera invece resta ferma, come una finestra, quindi la giriamo al contrario.
+  // l'immagine della fotocamera invece sta fuori dal gioco e resta ferma, come una finestra.
   setRot(r) {
     if (r === this.rot) return;
     this.rot = r;
@@ -92,7 +92,6 @@ export class Camera {
 
   apply() {
     const t = [];
-    if (this.rot) t.push(`rotate(${-this.rot}deg)`);
     if (this.zoom !== 1) t.push(`scale(${this.zoom})`);
     this.video.style.transform = t.join(' ');
   }

@@ -16,7 +16,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Chakra+Petch:wght@500;600;700&display=swap">
-<link rel="stylesheet" href="css/style.css?v=36">
+<link rel="stylesheet" href="css/style.css?v=37">
 </head>
 <body data-view="home">
 <div id="vp-probe" aria-hidden="true"></div>
@@ -187,8 +187,9 @@
 </section>
 
 <!-- ============ PARTITA ============ -->
+<!-- la fotocamera sta FUORI dal gioco: così non viene mai girata (Safari la disegnava piccola) -->
+<video id="cam" playsinline muted autoplay></video>
 <section class="view" id="v-game">
-  <video id="cam" playsinline muted autoplay></video>
   <div id="nocam" class="nocam"></div>
   <canvas id="overlay"></canvas>
   <div id="adsvig"></div>
@@ -206,6 +207,7 @@
         <span class="score" id="score"></span>
       </div>
       <div class="top-right">
+        <button class="xray-btn" id="btn-tgun" hidden></button>
         <button class="xray-btn" id="btn-xray" hidden aria-pressed="false">Hitbox</button>
         <button class="icon-btn glass" id="btn-board" aria-label="Classifica"><svg><use href="#i-board"/></svg></button>
         <button class="icon-btn glass" id="btn-exit" aria-label="Esci"><svg><use href="#i-x"/></svg></button>
@@ -317,7 +319,7 @@
       <li><b>Zombie</b>: uno parte zombie, chi viene eliminato si trasforma. Gli umani vincono se resistono fino alla fine.</li>
       <li><b>Assalto</b> (2 contro 2, 3 contro 3…): prima di iniziare l’host scansiona le stanze della casa, camminando per ognuna per 12 secondi. A ogni partita esce a caso la stanza da difendere: i difensori hanno 10 secondi per arrivarci (intanto nessuno spara). Un attaccante ha il <b>disinnescatore</b>: entra nella stanza e tiene premuto <b>PIAZZA</b> per 3 secondi. Da lì i difensori hanno 20 secondi per distruggerlo: quando sono nella stanza lo vedono sullo schermo e ci sparano. Una vita a testa. Se viene eliminato chi porta il disinnescatore, questo resta a terra nella stanza dove si trovava: un compagno deve andarci, inquadrarlo e tenere premuto <b>RACCOGLI</b>. A ogni partita le squadre si scambiano i ruoli.</li>
       <li><b>Allenamento</b>: da solo contro i droni. Girati per trovarli prima che ti colpiscano.</li>
-      <li><b>Test hitbox</b>: spara a chiunque (anche a chi passa per strada) per provare quanto è precisa la sagoma. Qui vale ogni persona, senza il controllo del telefono; in alto vedi quanti colpi sono entrati e in quanto tempo, e se un colpo non entra il perché. Con <b>Hitbox</b> vedi per un attimo dove entravano i colpi (verde corpo, giallo testa).</li>
+      <li><b>Test hitbox</b> (in alto tocchi il nome dell'arma per passare da Pistola a Mitra): spara a chiunque (anche a chi passa per strada) per provare quanto è precisa la sagoma. Qui vale ogni persona, senza il controllo del telefono; in alto vedi quanti colpi sono entrati e in quanto tempo, e se un colpo non entra il perché. Con <b>Hitbox</b> vedi per un attimo dove entravano i colpi (verde corpo, giallo testa).</li>
     </ul>
     <h3>Gadget e rifornimenti</h3>
     <ul class="modes-list">
@@ -357,6 +359,6 @@
 <script src="vendor/cv.js"></script>
 <script src="vendor/aruco.js"></script>
 <script src="js/markers.js"></script>
-<script type="module" src="js/app.js?v=36"></script>
+<script type="module" src="js/app.js?v=37"></script>
 </body>
 </html>

@@ -1,17 +1,17 @@
-import { Net } from './net.js?v=36';
-import { Host, loadSavedHost, clearSavedHost } from './host.js?v=36';
-import { Camera } from './camera.js?v=36';
-import { Vision, chroma, colorDist } from './detect.js?v=36';
-import { Drones } from './drones.js?v=36';
-import { WeaponView } from './weapon.js?v=36';
-import { Geo, makeKeys, seal } from './geo.js?v=36';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=36';
-import { Defuser } from './defuser.js?v=36';
-import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=36';
+import { Net } from './net.js?v=37';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=37';
+import { Camera } from './camera.js?v=37';
+import { Vision, chroma, colorDist } from './detect.js?v=37';
+import { Drones } from './drones.js?v=37';
+import { WeaponView } from './weapon.js?v=37';
+import { Geo, makeKeys, seal } from './geo.js?v=37';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=37';
+import { Defuser } from './defuser.js?v=37';
+import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=37';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, teamMode,
   HEAD_MULT, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js?v=36';
+} from './data.js?v=37';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -860,7 +860,7 @@ async function mainButton() {
 // ---------------------------------------------------------------- fotocamera e partita
 function curWeapon() {
   if (A.camMode === 'game') return me()?.lo.w || 'impulso';
-  return A.lo.w;
+  return A.test ? A.testW || 'impulso' : A.lo.w;
 }
 function curGadgets() {
   if (A.camMode === 'game') return me()?.lo.g || [];
@@ -884,6 +884,8 @@ async function enterCamera(mode) {
   A.xray = null;
   A.xs = { n: 0, hit: 0, ms: 0 };
   $('#btn-xray').hidden = mode !== 'practice';
+  $('#btn-tgun').hidden = !A.test;
+  $('#btn-tgun').textContent = WEAPONS[curWeapon()].name;
   $('#btn-xray').classList.toggle('on', !!A.xrayOn);
   $('#btn-xray').setAttribute('aria-pressed', String(!!A.xrayOn));
   gameTip();
@@ -1082,13 +1084,10 @@ function updateRot() {
     document.documentElement.style.setProperty('--sh', sh + 'px');
   }
   const rot = A.view === 'game' && sh > sw ? wantRot : 0;
-  const v = $('#cam');
-  if (rot) Object.assign(v.style, { width: sw + 'px', height: sh + 'px', left: (sh - sw) / 2 + 'px', top: (sw - sh) / 2 + 'px', right: 'auto', bottom: 'auto' });
   if (rot === A.rot) return;
   A.rot = rot;
   document.body.classList.toggle('rot90', rot === 90);
   document.body.classList.toggle('rotm90', rot === -90);
-  if (!rot) Object.assign(v.style, { width: '', height: '', left: '', top: '', right: '', bottom: '' });
   cam.setRot(rot);
 }
 window.addEventListener('resize', updateRot);
@@ -2808,6 +2807,14 @@ async function exitGameButton() {
 
 $('#btn-exit').addEventListener('click', exitGameButton);
 $('#btn-board').addEventListener('click', () => openBoard(!A.boardOpen));
+// Test hitbox: si passa da Pistola a Mitra e viceversa (l'equipaggiamento scelto non cambia)
+$('#btn-tgun').addEventListener('click', () => {
+  A.testW = A.testW === 'raffica' ? 'impulso' : 'raffica';
+  A.firing = false;
+  syncWeapon();
+  $('#btn-tgun').textContent = WEAPONS[A.testW].name;
+  renderHud();
+});
 A.xrayOn = !!store.get('xray', false);
 $('#btn-xray').addEventListener('click', () => {
   A.xrayOn = !A.xrayOn;
@@ -2940,7 +2947,7 @@ window.addEventListener('beforeunload', () => {
 // ---------------------------------------------------------------- versione
 // Il telefono tiene in memoria la pagina per un po': se online c'è una versione più nuova, la
 // ricarico con un indirizzo diverso, così arriva quella giusta. Mai durante una partita.
-const APP_VERSION = 36;
+const APP_VERSION = 37;
 async function checkUpdate() {
   if (A.camMode || A.room) return;
   try {

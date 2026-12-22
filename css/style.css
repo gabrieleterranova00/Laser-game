@@ -187,13 +187,14 @@ input[type=text], input:not([type]), .field input {
 body.is-host .host-only { display: block; }
 
 /* ---------- partita ---------- */
-#v-game { position: fixed; inset: 0; background: #000; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+#v-game { position: fixed; inset: 0; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 /* niente zoom col doppio tocco sui pulsanti */
 html, body, button, a, input, label { touch-action: manipulation; }
 #v-game.on { display: block; }
-#cam { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform-origin: 50% 50%; transition: transform .18s cubic-bezier(.65, 0, .35, 1), filter .3s; }
-#v-game.dead #cam { filter: grayscale(1) brightness(.55); }
-#v-game.zombie #cam { filter: hue-rotate(60deg) saturate(1.4); }
+#cam { position: fixed; visibility: hidden; background: #000; inset: 0; width: 100%; height: 100%; object-fit: cover; transform-origin: 50% 50%; transition: transform .18s cubic-bezier(.65, 0, .35, 1), filter .3s; }
+#cam:has(+ #v-game.on) { visibility: visible; }
+#cam:has(+ #v-game.dead) { filter: grayscale(1) brightness(.55); }
+#cam:has(+ #v-game.zombie) { filter: hue-rotate(60deg) saturate(1.4); }
 .nocam { position: absolute; inset: 0; display: none; background:
   linear-gradient(rgba(51, 225, 193, .08) 1px, transparent 1px) 0 0 / 40px 40px,
   linear-gradient(90deg, rgba(51, 225, 193, .08) 1px, transparent 1px) 0 0 / 40px 40px,
@@ -538,7 +539,6 @@ body.rotm90 #v-game, body.rotm90 .rot-layer {
   transform: translateY(var(--sh)) rotate(-90deg);
   --safe-l: env(safe-area-inset-bottom, 0px); --safe-r: env(safe-area-inset-top, 0px); --safe-t: env(safe-area-inset-left, 0px); --safe-b: env(safe-area-inset-right, 0px);
 }
-body.rot90 #cam, body.rotm90 #cam { position: absolute; }
 body.rot90, body.rotm90 { overflow: hidden; }
 
 /* ---- modalità Assalto ---- */
