@@ -6,7 +6,7 @@
 // Risposte: { t: 'state', person, pose, delegate } · { t: 'done', id, kind, ms, shot, diag, xray, snap, dbg, live }
 // { t: 'early', id, aim, ms } risposta rapida, solo se è un sì
 // live: mappe dei colpi di ogni persona (per il colpo immediato nel thread principale)
-import { SagomaEngine } from './sagoma.js?v=38';
+import { SagomaEngine } from './sagoma.js?v=39';
 
 let eng = null;
 
@@ -63,6 +63,8 @@ function look(d, dets) {
   self.postMessage({ t: 'early', id: d.id, aim, ms: performance.now() - t });
 }
 function doLooks() { while (looks.length) look(looks.pop(), null); }
+// per le prove: senza la sagoma subito per chi è appena comparso
+const NO_EARLY = new URL(import.meta.url).searchParams.has('noearly');
 // per le prove: telefono lento (ogni calcolo dura almeno lag ms in più)
 const LAG = +new URL(import.meta.url).searchParams.get('lag') || 0;
 // istante in cui il motore ha preso in carico ogni immagine (t0) → ora della sua cattura nel thread
@@ -103,8 +105,14 @@ async function run(d) {
     if (eng) {
       if (d.t === 'frame') {
         const it = eng.frameSteps(d.bmp, d.g, t0, 2);
-        while (!it.next().done) {
+        for (let r = it.next(); !r.done; r = it.next()) {
           steps++;
+          // dopo ogni passata di ricerca (immagine intera, lente): chi è appena comparso ha la sagoma subito
+          if (r.value === 'det' && !NO_EARLY) {
+            const E = eng.earlyMaps(t0);
+            for (const m of E) { m.cap = capOf(t0 - m.age); m.boxCap = capOf(t0 - m.seen); }
+            if (E.length) self.postMessage({ t: 'live', live: { list: E, cap: d.cap, turn: d.g.turn || 0, rv: d.g.rv, k: d.g.k, rot: d.g.rot, at: performance.now() } });
+          }
           await breathe();
           doLooks();
           // è arrivato uno sparo: il resto del fotogramma si salta (lo sparo guarda un'immagine
