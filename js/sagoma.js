@@ -37,7 +37,6 @@ const VER_BLIND = VER_Q.has('verblind') ? +VER_Q.get('verblind') : 0.12;
 const VER_FURN = [9, 11, 18];
 const VER_LEV = VER_Q.has('verlev') ? +VER_Q.get('verlev') : 0;
 const SCAN_MS = 120; // ogni quanto cerco le persone
-const EARLY_SCORE = 0.5; // quanto deve essere sicuro il rilevatore per la sagoma subito (earlyMaps)
 // Lente sul mirino: oltre all'immagine intera, il rilevatore guarda ingrandita la zona dove si spara
 // (lati in frazioni del lato corto dello schermo). Chi è lontano nell'immagine intera è alto pochi
 // pixel e il modello non lo vede; ingrandito sì.
@@ -433,7 +432,7 @@ export class SagomaEngine {
   // nel thread principale: lì il punto del mirino si guarda in questa mappa (spostata di quanto la
   // persona si muove) senza aspettare il calcolo sull'immagine dello sparo, che poi lo conferma.
   // Senza il secondo parere (quello gira solo allo sparo).
-  hitMaps(now, only = null) {
+  hitMaps(now) {
     const g = this.g;
     if (!g || this.personState !== 'ready') return [];
     const out = [];
@@ -452,7 +451,7 @@ export class SagomaEngine {
     };
     // appena trovate dalla ricerca, scheletro non ancora calcolato (un telefono lento ci mette un po'):
     // intanto la sagoma del segmentatore, per le due più vicine al mirino
-    if (this.segState === 'ready' && !only) {
+    if (this.segState === 'ready') {
       const far = tr => Math.hypot(tr.box.x + tr.box.w / 2 - g.W / 2, tr.box.y + tr.box.h / 2 - g.H / 2) - tr.box.w / 2;
       const bare = this.tracks.filter(tr => tr.seenAt === this.personsAt && now - tr.seenAt < 5 && !tr.pose && !tr.seg && tr.score >= 0.45 && !tr.noPose && !this.dupOf(tr)).sort((a, b) => far(a) - far(b));
       for (const tr of bare.slice(0, 2)) {
@@ -460,7 +459,7 @@ export class SagomaEngine {
         if (sg && this.segCover(sg, b) >= 0.2) { sg.box = { x: b.x, y: b.y, w: b.w, h: b.h }; tr.seg = sg; }
       }
     }
-    for (const tr of only || this.tracks) {
+    for (const tr of this.tracks) {
       let P = tr.pose, Sg = tr.seg;
       // vista da poco: trovata dalla ricerca, o con lo scheletro o la sagoma appena calcolati (dopo
       // uno sparo la ricerca non si rifà, lo scheletro sì)
@@ -518,33 +517,6 @@ export class SagomaEngine {
         r: this.sizeOf(tr) * 0.4, labs: P ? this.torsoColors(tr) : null });
     }
     return out;
-  }
-
-  // Appena sbucato: dopo ogni passata di ricerca chi è nuovo ha subito la sagoma del
-  // segmentatore, senza aspettare lo scheletro (arrivano nello stesso giro e la
-  // sostituiscono). Solo riquadri sicuri, dove non si segue già qualcuno.
-  earlyMaps(now) {
-    if (this.segState !== 'ready' || this.poseState !== 'ready' || !this.found) return [];
-    const g = this.g;
-    const over = (a, b) => {
-      const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
-      // somiglianza (un riquadro enorme sullo sfondo non deve nascondere chi gli sta dentro)
-      return w > 0 && h > 0 && w * h > 0.4 * (a.w * a.h + b.w * b.h - w * h);
-    };
-    const far = b => Math.hypot(b.x + b.w / 2 - g.W / 2, b.y + b.h / 2 - g.H / 2) - b.w / 2;
-    const news = this.found.filter(d => d.c === 'person' && d.s >= EARLY_SCORE && !this.tracks.some(tr => (tr.pose || tr.seg) && over(tr.box, d))).sort((a, b) => far(a) - far(b));
-    const got = [];
-    for (const b of news.slice(0, 2)) {
-      if (got.some(tr => over(tr.box, b))) continue;
-      const tr = { id: ++this.trackN, box: b, seenAt: now, turnAt: g.turn || 0, k: g.k || 1, poseAt: 0, pose: null, phoneAt: -1e9, score: b.s, noPose: 0, hist: [], phoneSeen: [], look: null, lookAt: -1e9, neg: 0, negAt: -1e9 };
-      const sg = this.segIn({ cx: b.x + b.w / 2, cy: b.y + b.h / 2, side: Math.max(b.w, b.h) * 1.22 }, now, tr);
-      if (!sg || this.segCover(sg, b) < 0.2) continue;
-      sg.box = { x: b.x, y: b.y, w: b.w, h: b.h };
-      tr.seg = sg;
-      this.tracks.push(tr);
-      got.push(tr);
-    }
-    return got.length ? this.hitMaps(now, got) : [];
   }
 
   reset() {
