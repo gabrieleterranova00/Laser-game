@@ -1,17 +1,17 @@
-import { Net } from './net.js?v=34';
-import { Host, loadSavedHost, clearSavedHost } from './host.js?v=34';
-import { Camera } from './camera.js?v=34';
-import { Vision, chroma, colorDist } from './detect.js?v=34';
-import { Drones } from './drones.js?v=34';
-import { WeaponView } from './weapon.js?v=34';
-import { Geo, makeKeys, seal } from './geo.js?v=34';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=34';
-import { Defuser } from './defuser.js?v=34';
-import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=34';
+import { Net } from './net.js?v=35';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=35';
+import { Camera } from './camera.js?v=35';
+import { Vision, chroma, colorDist } from './detect.js?v=35';
+import { Drones } from './drones.js?v=35';
+import { WeaponView } from './weapon.js?v=35';
+import { Geo, makeKeys, seal } from './geo.js?v=35';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=35';
+import { Defuser } from './defuser.js?v=35';
+import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=35';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, teamMode,
   HEAD_MULT, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js?v=34';
+} from './data.js?v=35';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -511,7 +511,7 @@ const XRAY_WHY = {
   noshape: 'Persona trovata ma sagoma non calcolata',
   outside: 'Fuori dalla sagoma',
   covered: 'Coperto: lì c’è un oggetto, non il corpo',
-  timeout: 'Calcolo troppo lento (più di 4 s)',
+  timeout: 'Calcolo troppo lento: non deciso',
   loading: 'Riconoscimento non ancora pronto',
   nocam: 'Fotocamera non pronta',
 };
@@ -1513,6 +1513,14 @@ function fire(tap, manual = false) {
     // la griglia del calcolo preciso serve solo nella prova con Hitbox (nel Test basta il disegno dal vivo)
     const info = { xray: A.xrayOn && A.camMode === 'practice' && !A.test };
     shot.info = info;
+    info.shown = !!shot.shown;
+    // risposta rapida (un calcolo piccolo sull'immagine dello sparo): il colpo si vede appena arriva,
+    // poi il calcolo preciso lo conferma o lo annulla come quello immediato
+    info.onEarly = aim => {
+      if (shot.shown || shot.final || A.camMode !== shot.camMode || A.camEpoch !== shot.epoch) return;
+      sagomaFirst(aim, shot);
+      if (shot.shown) { shot.late = true; shot.early = true; }
+    };
     shotTiming(shot);
     // con Hitbox acceso: il punto esatto del colpo e chi l'ha deciso
     if (hitboxOn()) A.xray = { img: null, step: 6, at: now, x: px, y: py, hit: !!shot.shown, how: shot.shown ? 'subito' : q && q.stale ? 'attendo il calcolo (' + (STALE_TXT[q.stale] || q.stale) + ')' : 'attendo il calcolo', shot };
@@ -1713,7 +1721,7 @@ function sagomaResult(aim, s) {
   // (una sagoma di una persona ferma, ritrovata nell'immagine di adesso col confronto delle
   // miniature, resta buona più a lungo)
   const q = s.q || {};
-  const old = q.ageMs > (q.reg != null && q.still ? STILL_KEEP_MS : STALE_KEEP_MS);
+  const old = !s.early && q.ageMs > (q.reg != null && q.still ? STILL_KEEP_MS : STALE_KEEP_MS);
   // la sagoma di riserva (senza scheletro) vale solo se il calcolo preciso non la smentisce: se
   // trova la persona ma non riesce a darle una sagoma lì, si annulla
   if (diag === 'outside' || diag === 'covered' || (q.seg && diag === 'noshape') || (diag === 'noperson' && old)) {
@@ -1858,7 +1866,9 @@ function testStat(a, info, s) {
   A.ts.calc = T.inferenceMs;
   A.ts.why = s.q && s.q.stale ? s.q.stale : null;
   // deciso con le sagome arrivate dopo (sparo in coda) invece che dal calcolo sulla sua immagine
-  A.ts.by = info.by || null;
+  A.ts.by = s.early ? 'rapido' : info.by || null;
+  // quanti calcoli: ricerche di persone + scheletri + secondi pareri
+  A.ts.nc = info.tm ? [info.tm.detN || 0, info.tm.poseN || 0, info.tm.verN || 0].join('+') : null;
   // con Hitbox acceso il perché lo dice già il disegno
   if (s.final === 'miss' && !hitboxOn()) popMsg(`${XRAY_WHY[info.diag] || 'Mancato'} · ${T.totalMs} ms`, '#ffc940');
 }
@@ -1886,7 +1896,7 @@ const shotHist = [];
 function shotLog(a, info, s) {
   const T = shotTimes(s, info);
   const q = s.q || {};
-  const row = { at: Math.round(s.inAt), ...T, quick: q.aim ? (q.aim.head ? 'testa' : 'corpo') : q.stale && q.stale !== 'none' ? 'attesa:' + q.stale : 'nessuno', why: q.why || null, reg: q.reg != null ? q.reg : null, final: s.final || '-', late: !!s.late, diag: info.diag || null, how: a ? a.how : null, by: info.by || null, body: q.body != null ? q.body : null };
+  const row = { at: Math.round(s.inAt), ...T, quick: q.aim ? (q.aim.head ? 'testa' : 'corpo') : q.stale && q.stale !== 'none' ? 'attesa:' + q.stale : 'nessuno', why: q.why || null, reg: q.reg != null ? q.reg : null, final: s.final || '-', late: !!s.late, diag: info.diag || null, how: a ? a.how : null, by: s.early ? 'rapido' : info.by || null, body: q.body != null ? q.body : null };
   shotHist.push(row);
   if (shotHist.length > 50) shotHist.shift();
   window.fotoneShots = shotHist;
@@ -1935,6 +1945,7 @@ function drawLive() {
   ctx.font = '600 10px system-ui, sans-serif';
   ctx.lineWidth = 1.5;
   for (const it of V.list) {
+    if (it.alt) continue;
     const m = it.m, ox = it.dx, oy = it.dy, b = m.box;
     // la mappa è nell'immagine da cui viene (con il suo zoom): la porto allo zoom di adesso
     ctx.save();
@@ -2174,7 +2185,7 @@ function renderHud() {
       if (A._ch !== ch) { A._ch = ch; $('#chips').innerHTML = ch; }
     } else if (A.camMode === 'practice' && A.test) {
       const t = A.ts || { n: 0 };
-      const ch = `<span class="chip xray">Test hitbox: vale chiunque${A.xrayOn ? '<i style="background:#33e178"></i>corpo<i style="background:#ffdc40"></i>testa' : ''}${t.n ? ` · presi ${t.hit}/${t.n} · colpo ${t.ms} ms${t.src === 'subito' ? '' : (t.by === 'mappa' ? ' (sagoma appena arrivata' : ' (dal calcolo') + (t.why ? ': ' + (STALE_TXT[t.why] || t.why) : '') + ')'}${t.img != null ? ` · immagine ${t.img} ms` : ''}${t.calc != null ? ` · calcolo ${t.calc} ms` : ''}` : ''}</span>`;
+      const ch = `<span class="chip xray">Test hitbox: vale chiunque${A.xrayOn ? '<i style="background:#33e178"></i>corpo<i style="background:#ffdc40"></i>testa' : ''}${t.n ? ` · presi ${t.hit}/${t.n} · colpo ${t.ms} ms${t.src === 'subito' ? '' : (t.by === 'rapido' ? ' (controllo rapido' : t.by === 'mappa' ? ' (sagoma appena arrivata' : ' (dal calcolo') + (t.why ? ': ' + (STALE_TXT[t.why] || t.why) : '') + ')'}${t.img != null ? ` · immagine ${t.img} ms` : ''}${t.calc != null ? ` · calcolo ${t.calc} ms${t.nc ? ' (' + t.nc + ')' : ''}` : ''}` : ''}</span>`;
       if (A._ch !== ch) { A._ch = ch; $('#chips').innerHTML = ch; }
     } else if (A.camMode === 'practice' && A.xrayOn) {
       const xs = A.xs || { n: 0 };
@@ -2929,7 +2940,7 @@ window.addEventListener('beforeunload', () => {
 // ---------------------------------------------------------------- versione
 // Il telefono tiene in memoria la pagina per un po': se online c'è una versione più nuova, la
 // ricarico con un indirizzo diverso, così arriva quella giusta. Mai durante una partita.
-const APP_VERSION = 34;
+const APP_VERSION = 35;
 async function checkUpdate() {
   if (A.camMode || A.room) return;
   try {

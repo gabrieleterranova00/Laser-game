@@ -43,6 +43,10 @@ const SCAN_MS = 120; // ogni quanto cerco le persone
 // per le prove: ?nomv=1 niente posizione prevista, ?noshift=1 sagome mai spostate, ?nofast=1 allo
 // sparo sempre la ricerca completa (senza la via veloce)
 const DBG_NOMV = VER_Q.has('nomv'), DBG_NOSHIFT = VER_Q.has('noshift'), DBG_NOFAST = VER_Q.has('nofast');
+// per le prove: telefono lento (ogni modello dura slow volte tanto)
+const DBG_SLOW = +VER_Q.get('slow') || 1;
+// allo sparo al massimo tanti scheletri; agli altri riquadri basta il segmentatore (vedi shotPose)
+const SHOT_POSES = 4;
 const DBG_NOBLACK = typeof location !== 'undefined' && new URLSearchParams(location.search).has('noblack');
 const ZOOMS = typeof location !== 'undefined' && new URLSearchParams(location.search).has('nolens') ? [] : [1, 0.4];
 const ZIN = 320; // l'immagine che il rilevatore guarda (efficientdet lite0)
@@ -400,6 +404,7 @@ export class SagomaEngine {
   }
 
   tick(k, t0) {
+    if (DBG_SLOW > 1) { const end = t0 + (performance.now() - t0) * DBG_SLOW; while (performance.now() < end); }
     this.tm[k] = (this.tm[k] || 0) + performance.now() - t0;
     this.tm[k + 'N'] = (this.tm[k + 'N'] || 0) + 1;
   }
@@ -444,6 +449,16 @@ export class SagomaEngine {
       }
       return n ? { x0, y0, step, cols, rows, data } : null;
     };
+    // appena trovate dalla ricerca, scheletro non ancora calcolato (un telefono lento ci mette un po'):
+    // intanto la sagoma del segmentatore, per le due più vicine al mirino
+    if (this.segState === 'ready') {
+      const far = tr => Math.hypot(tr.box.x + tr.box.w / 2 - g.W / 2, tr.box.y + tr.box.h / 2 - g.H / 2) - tr.box.w / 2;
+      const bare = this.tracks.filter(tr => tr.seenAt === this.personsAt && now - tr.seenAt < 5 && !tr.pose && !tr.seg && tr.score >= 0.45 && !tr.noPose && !this.dupOf(tr)).sort((a, b) => far(a) - far(b));
+      for (const tr of bare.slice(0, 2)) {
+        const b = tr.box, sg = this.segIn({ cx: b.x + b.w / 2, cy: b.y + b.h / 2, side: Math.max(b.w, b.h) * 1.22 }, now, tr);
+        if (sg && this.segCover(sg, b) >= 0.2) { sg.box = { x: b.x, y: b.y, w: b.w, h: b.h }; tr.seg = sg; }
+      }
+    }
     for (const tr of this.tracks) {
       let P = tr.pose, Sg = tr.seg;
       // vista da poco: trovata dalla ricerca, o con lo scheletro o la sagoma appena calcolati (dopo
@@ -499,7 +514,7 @@ export class SagomaEngine {
         head: P && !segOnly ? { x: P.fr.head.x, y: P.fr.head.y, r: P.fr.head.r } : null,
         vx: tr.vx || 0, vy: tr.vy || 0, age: Math.max(0, now - at), seen: Math.max(0, now - tr.seenAt),
         verdict: this.verdict(tr, now), player: this.poseState === 'failed' || this.isPlayer(tr, now),
-        r: (tr.box.h / g.H) * 0.4, labs: P ? this.torsoColors(tr) : null });
+        r: this.sizeOf(tr) * 0.4, labs: P ? this.torsoColors(tr) : null });
     }
     return out;
   }
@@ -652,14 +667,14 @@ export class SagomaEngine {
     const needPose = this.poseState === 'ready' && this.tracks.some(tr => now - tr.poseAt > this.poseEvery(tr) && now - tr.seenAt < 300);
     // nel thread principale (telefoni vecchi, lenti) niente lente tra uno sparo e l'altro: la si usa
     // allo sparo, e il tempo resta allo scheletro di chi è già trovato
-    if (now - this.personsAt > SCAN_MS && !(max === 1 && this.lastScan && needPose)) { this.scanPersons(now, false, undefined, undefined, max > 1); n++; this.lastScan = true; yield n; }
+    if (now - this.personsAt > SCAN_MS && !(max === 1 && this.lastScan && needPose)) { yield* this.scanSteps(now, false, undefined, undefined, max > 1); n++; this.lastScan = true; yield n; }
     else this.lastScan = false;
     if (this.poseState !== 'ready') return;
     while (n < max) {
       let t = null;
       for (const tr of this.tracks) if (now - tr.poseAt > this.poseEvery(tr) && now - tr.seenAt < 300 && (!t || tr.poseAt < t.poseAt)) t = tr;
       if (!t) break;
-      this.poseTrack(t, now);
+      yield* this.poseSteps(t, now);
       n++;
       yield n;
     }
@@ -676,7 +691,13 @@ export class SagomaEngine {
   // Trova le persone nell'immagine (riquadri in coordinate dello schermo di gioco): nell'immagine
   // intera e in una lente sulla zona del mirino (cx, cy), che a ogni giro cambia ingrandimento;
   // all = tutte le lenti (allo sparo)
-  scanPersons(now, all = false, cx = this.g.W / 2, cy = this.g.H / 2, lens = true) {
+  // (un'immagine alla volta: tra una e l'altra il thread a parte può dare la risposta rapida a uno
+  // sparo; in found le persone trovate finora in questa immagine)
+  scanPersons(...a) {
+    for (const _ of this.scanSteps(...a));
+  }
+
+  *scanSteps(now, all = false, cx = this.g.W / 2, cy = this.g.H / 2, lens = true) {
     // il modello vede l'immagine dritta, come la vedi tu sullo schermo (anche se il gioco è girato)
     const g = this.g;
     const sc = Math.min(1, 512 / Math.max(g.W, g.H));
@@ -689,6 +710,8 @@ export class SagomaEngine {
     c.scale(g.k * sc, g.k * sc);
     c.drawImage(this.src, -g.vw / 2, -g.vh / 2, g.vw, g.vh);
     let dets = (this.detectIn(this.pcan, now, 0, 0, 1 / sc, 0) || []).map(d => ({ ...d, z: 0 }));
+    this.found = dets;
+    yield 'det';
     const side0 = Math.min(g.W, g.H);
     let zs = all || !ZOOMS.length ? ZOOMS : lens ? [ZOOMS[this.zTurn++ % ZOOMS.length]] : [];
     // se nel punto (il mirino, o dove arriva lo sparo) c'è già una persona grande (vicina) trovata con
@@ -728,6 +751,8 @@ export class SagomaEngine {
       zc.drawImage(this.src, -g.vw / 2, -g.vh / 2, g.vw, g.vh);
       const zd = this.detectIn(this.zcan, now, x0, y0, 1 / s2, ZIN);
       if (zd) dets = dets.concat(zd.map(d => ({ ...d, z: 1 / z })));
+      this.found = dets;
+      yield 'det';
     }
     const all2 = mergeDets(dets);
     this.persons = all2.filter(d => d.c !== 'cell phone');
@@ -747,6 +772,7 @@ export class SagomaEngine {
     try {
       const res = this.personModel.detectForVideo(img, ts);
       this.tick('det', t0);
+      this.detMs = (this.detMs || 0) * 0.7 + (performance.now() - t0) * 0.3;
       return (res.detections || []).map(d => {
         const bb = d.boundingBox, m = edge * 0.015;
         return {
@@ -821,7 +847,9 @@ export class SagomaEngine {
       }
     }
     if (this.ev) for (const tr of this.tracks) if (!(now - tr.seenAt < 800 && turn - tr.turnAt <= TURN_RESET)) this.ev.push('gone ' + tr.id + ' age' + Math.round(now - tr.seenAt) + ' turn' + (turn - tr.turnAt).toFixed(1));
-    this.tracks = this.tracks.filter(tr => now - tr.seenAt < 800 && turn - tr.turnAt <= TURN_RESET);
+    // (su un telefono lento tra una ricerca e l'altra passa più tempo: la persona è la stessa)
+    const lost = Math.min(2000, Math.max(800, (this.scanGap || 0) * 1.6));
+    this.tracks = this.tracks.filter(tr => now - tr.seenAt < lost && turn - tr.turnAt <= TURN_RESET);
     // telefoni in mano: in orizzontale, nella parte alta del corpo, verso il centro
     for (const tr of this.tracks) {
       if (tr.seenAt !== now) continue;
@@ -881,6 +909,11 @@ export class SagomaEngine {
 
   // Scheletro e sagoma di una persona: ritaglio la sua zona alla risoluzione piena della fotocamera.
   poseTrack(tr, now) {
+    for (const _ of this.poseSteps(tr, now));
+  }
+
+  // (uno scheletro alla volta)
+  *poseSteps(tr, now) {
     tr.poseAt = now;
     tr.seg = null;
     // allo sparo: dove il colpo immediato ha ritrovato la persona in questa immagine (il telefono può
@@ -895,10 +928,10 @@ export class SagomaEngine {
     else if (last && last.box) { const d = boxShift(last.box, b); last = shiftPose(last, d.dx, d.dy); }
     const boxHead = { x: b.x + b.w / 2, y: b.y + Math.min(b.h, b.w * 2.6) * 0.1 };
     let P = this.poseIn(last ? last.roi : boxRoi, now, last ? last.fr.head : boxHead, tr);
-    if (!P && last) P = this.poseIn(boxRoi, now, boxHead, tr);
+    if (!P && last) { yield 'pose'; P = this.poseIn(boxRoi, now, boxHead, tr); }
     // il ritaglio non conteneva tutto il corpo (es. riquadro solo sulla testa): riprovo su tutto il corpo.
     // Se lì non c'è nessuno, lo scheletro di prima era inventato.
-    if (P && !P.fits) P = this.poseIn(P.roi, now, P.fr.head, tr);
+    if (P && !P.fits) { yield 'pose'; P = this.poseIn(P.roi, now, P.fr.head, tr); }
     // deve essere la persona di questa traccia, non quella accanto: la testa o il busto nel riquadro
     if (P) {
       const inBox = q => q.x > b.x - b.w * 0.25 && q.x < b.x + b.w * 1.25 && q.y > b.y - b.h * 0.25 && q.y < b.y + b.h * 1.25;
@@ -1058,9 +1091,9 @@ export class SagomaEngine {
   }
 
   // La sagoma dal segmentatore nel ritaglio roi: { mask, x0, y0, side, at } o null
-  segIn(roi, now, tr) {
+  segIn(roi, now, tr, bare = false) {
     if (this.segState !== 'ready') return null;
-    const { x0, y0, side } = this.drawCrop(roi, now, tr);
+    const { x0, y0, side } = this.drawCrop(roi, now, tr, bare);
     let res = null;
     try {
       const t0 = performance.now();
@@ -1082,6 +1115,7 @@ export class SagomaEngine {
   }
 
   poseIn(roi, now, want, tr) {
+    this.poseC = (this.poseC || 0) + 1;
     const { x0, y0, side } = this.drawCrop(roi, now, tr);
     let res = null;
     try {
@@ -1328,7 +1362,15 @@ export class SagomaEngine {
   }
 
   // Chi colpisce un proiettile che arriva nel punto (px, py) dello schermo di gioco, nell'immagine src?
-  shoot(src, g, px, py, tol, now) {
+  shoot(...a) {
+    const it = this.shootSteps(...a);
+    for (;;) { const r = it.next(); if (r.done) return r.value || null; }
+  }
+
+  // Lo stesso, un calcolo alla volta (vedi peek: la risposta rapida)
+  *shootSteps(src, g, px, py, tol, now) {
+    this.found = null;
+    this.poseC = 0;
     this.src = src;
     this.g = g;
     this.srcN++;
@@ -1341,18 +1383,124 @@ export class SagomaEngine {
     // questa immagine, senza cercare di nuovo le persone (il rilevatore di persone con tutte le
     // lenti è la parte più lenta dello sparo: due terzi del tempo)
     if (!again && this.poseState === 'ready' && !DBG_NOFAST) {
-      const r = this.shootIn(px, py, tol, now, true);
+      const r = yield* this.shootIn(px, py, tol, now, true);
       if (r) return r;
     }
     // non è entrato: guardo di nuovo, con tutte le lenti puntate dove arriva il colpo
-    if (!again) { this.scanPersons(now, 'auto', px, py); this.allAt = now; }
-    return this.shootIn(px, py, tol, now, false);
+    if (!again) { yield* this.scanSteps(now, 'auto', px, py); this.allAt = now; }
+    return yield* this.shootIn(px, py, tol, now, false);
+  }
+
+  // Scheletro di una persona allo sparo. Con tanti riquadri uno sopra l'altro (mobili, vestiti
+  // appesi, pezzi della stessa persona) uno sparo poteva calcolarne una dozzina, più di un secondo su
+  // un telefono: dopo i primi agli altri basta la sagoma del segmentatore, molto più leggera
+  *shotPose(tr, now) {
+    if (this.poseC < SHOT_POSES || this.segState !== 'ready') { yield* this.poseSteps(tr, now); return; }
+    tr.poseAt = now;
+    tr.seg = null;
+    if (tr.pose && now - tr.pose.at > 350) tr.pose = null;
+    if (tr.score < 0.4 || this.dupOf(tr)) return;
+    const b = tr.box, sg = this.segIn({ cx: b.x + b.w / 2, cy: b.y + b.h / 2, side: Math.max(b.w, b.h) * 1.22 }, now, tr);
+    if (sg && this.segCover(sg, b) >= 0.2) { sg.box = { x: b.x, y: b.y, w: b.w, h: b.h }; tr.seg = sg; }
+  }
+
+  // La sagoma di una persona già trovata, rifatta su un'immagine più nuova col solo segmentatore (vedi
+  // sguardo-worker.js). q: { box: dove dovrebbe essere adesso, head, m: la sua ultima mappa dei colpi
+  // calcolata bene, dx, dy: quanto si è spostata da allora, pad }. La sagoma nuova vale solo dentro
+  // quella di allora portata qui e allargata di pad: il segmentatore da solo a volte prende anche il
+  // mobile accanto. Risposta: la mappa (come hitMaps), o null se lì non la ritrova
+  refresh(src, g, q) {
+    if (this.segState !== 'ready') return null;
+    this.src = src;
+    this.g = g;
+    const b = q.box, m = q.m;
+    const sg = this.segIn({ cx: b.x + b.w / 2, cy: b.y + b.h / 2, side: Math.max(b.w, b.h) * 1.22 }, 0, null, true);
+    if (!sg) return null;
+    // la mappa di allora allargata di pad (prima le righe, poi le colonne)
+    const st = m.step, p = Math.max(1, Math.round(q.pad / st)), cols = m.cols + 2 * p, rows = m.rows + 2 * p;
+    const A = new Uint8Array(cols * rows), B = new Uint8Array(cols * rows);
+    let was = 0;
+    for (let r = 0; r < m.rows; r++) for (let c = 0; c < m.cols; c++) if (m.data[r * m.cols + c]) { A.fill(1, (r + p) * cols + c, (r + p) * cols + c + 2 * p + 1); was++; }
+    for (let c = 0; c < cols; c++) {
+      let n = 0;
+      for (let r = -p; r < rows; r++) {
+        if (r + p < rows) n += A[(r + p) * cols + c];
+        if (r - p - 1 >= 0) n -= A[(r - p - 1) * cols + c];
+        if (r >= 0 && n > 0) B[r * cols + c] = 1;
+      }
+    }
+    const x0 = m.x0 + q.dx - p * st, y0 = m.y0 + q.dy - p * st, h = q.head;
+    const data = new Uint8Array(cols * rows);
+    let n = 0, out = 0;
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+      const i = r * cols + c;
+      if (!B[i]) continue;
+      const x = x0 + (c + 0.5) * st, y = y0 + (r + 0.5) * st;
+      const old = r >= p && c >= p && r < p + m.rows && c < p + m.cols ? m.data[(r - p) * m.cols + c - p] : 0;
+      if (x < 0 || y < 0 || x >= g.W || y >= g.H) { if (old) out++; continue; }
+      if (!onMask(sg, x, y, 0)) continue;
+      data[i] = old === 2 || (h && dist({ x, y }, h) < h.r * 1.05) ? 2 : 1;
+      n++;
+    }
+    // deve essere proprio lei: buona parte della sagoma di allora (quella ancora sullo schermo)
+    if (n < (was - out) * 0.5 || n < 12) return null;
+    return { x0, y0, step: st, cols, rows, data };
+  }
+
+  // Risposta rapida a uno sparo (un calcolo piccolo invece di cinque-dieci grandi): nel punto (px, py)
+  // dell'immagine src c'è il corpo di una persona già seguita (o appena trovata in quell'immagine:
+  // dets)? Guarda solo il segmentatore nel suo riquadro. Dice solo di sì, e solo se lì tutto intorno è
+  // corpo; il calcolo preciso arriva dopo e conferma o annulla. Non tocca niente di quello che sta
+  // facendo il motore (si può chiamare tra un passo e l'altro di un altro calcolo).
+  // cap: ora della cattura, più o meno, sull'orologio di now (per sapere se un riquadro è di allora)
+  peek(src, g, px, py, now, hint = null, dets = null) {
+    if (this.segState !== 'ready' || this.personState !== 'ready') return null;
+    const keep = [this.src, this.g];
+    this.src = src;
+    this.g = g;
+    try {
+      const has = b => px > b.x - b.w * 0.04 && px < b.x + b.w * 1.04 && py > b.y - b.h * 0.04 && py < b.y + b.h * 1.04;
+      const C = [];
+      if (!dets) {
+        for (const tr of this.tracks) {
+          const hn = hint && hint.get(tr.id);
+          if (!hn && Math.abs(now - tr.seenAt) > 400) continue;
+          const b = hn ? hn.box : tr.box;
+          if (!has(b) || (!tr.pose && tr.score < 0.4) || this.dupOf(tr)) continue;
+          C.push({ tr, b, hn });
+        }
+      } else {
+        for (const d of dets) {
+          if (d.c !== 'person' || d.s < 0.45 || !has(d)) continue;
+          C.push({ tr: null, b: d, hn: null });
+        }
+      }
+      // prima chi ha già lo scheletro (una persona vera), poi i più grandi (più vicini)
+      C.sort((a, b) => (b.tr && b.tr.pose ? 1 : 0) - (a.tr && a.tr.pose ? 1 : 0) || b.b.w * b.b.h - a.b.w * a.b.h);
+      for (const { tr, b, hn } of C.slice(0, 2)) {
+        const sg = this.segIn({ cx: b.x + b.w / 2, cy: b.y + b.h / 2, side: Math.max(b.w, b.h) * 1.22 }, now, tr, !tr);
+        if (!sg || this.segCover(sg, b) < 0.2) continue;
+        const e = Math.max(2, 0.03 * Math.min(b.w, b.h));
+        if (![[0, 0], [e, 0], [-e, 0], [0, e], [0, -e]].every(([x, y]) => onMask(sg, px + x, py + y, 0))) continue;
+        // testa: se lo scheletro di un attimo fa, portato qui, dice che il punto è sulla testa
+        let head = false;
+        const P = tr && tr.pose;
+        if (P) {
+          const d = P.box ? boxShift(P.box, b) : { dx: 0, dy: 0 }, h = P.fr.head;
+          head = dist({ x: px, y: py }, hn && hn.head ? hn.head : { x: h.x + d.dx, y: h.y + d.dy }) < h.r * 0.95;
+        }
+        return { pid: null, track: tr ? tr.id : 0, head, player: tr ? this.isPlayer(tr, now) : false, verdict: tr ? this.verdict(tr, now) : 'unknown', r: (b.h / g.H) * 0.4, labs: P ? this.torsoColors(tr) : null, how: 'peek' };
+      }
+      return null;
+    } finally {
+      [this.src, this.g] = keep;
+    }
   }
 
   // fast = la via veloce: solo persone già seguite con lo scheletro, viste da poco (dalla ricerca o
   // con lo scheletro: durante una raffica le ricerche si fermano), il cui scheletro deve ritrovarsi
   // in questa immagine quasi dove era (se no è un'altra persona, o è scappato: decide la via completa)
-  shootIn(px, py, tol, now, fast) {
+  *shootIn(px, py, tol, now, fast) {
     const g = this.g;
     // "visto da poco" per la via veloce: su un telefono lento le persone si cercano più di rado
     // (lo scheletro ricalcolato adesso controlla comunque che la persona sia lì)
@@ -1375,13 +1523,13 @@ export class SagomaEngine {
       const before = tr.pose;
       // (dopo la via veloce lo scheletro si ricalcola se lì non si era ritrovato: adesso il riquadro
       // è quello appena trovato)
-      if (ready && (now - tr.poseAt > 40 || (!fast && tr.fastBad === now))) this.poseTrack(tr, now);
+      if (ready && (now - tr.poseAt > 40 || (!fast && tr.fastBad === now))) { yield* this.shotPose(tr, now); yield 'pose'; }
       tr = follow(tr);
       if (tried.has(tr) || !this.tracks.includes(tr)) continue;
       tried.add(tr);
       // appena comparso: guardo un'altra volta (col ritaglio centrato sullo scheletro appena trovato,
       // più preciso) per decidere se ha il telefono in mano
-      if (ready && tr.pose && tr.hist.length < 2) this.poseTrack(tr, now + 1);
+      if (ready && tr.pose && tr.hist.length < 2 && this.poseC < SHOT_POSES) { yield* this.poseSteps(tr, now + 1); yield 'pose'; }
       tr = follow(tr);
       if (!this.tracks.includes(tr)) continue;
       if (fast) {
@@ -1419,7 +1567,7 @@ export class SagomaEngine {
       const player = this.poseState === 'failed' || this.isPlayer(tr, now);
       // how: con cosa si è deciso (sagoma del modello, scheletro, segmentatore, riquadro)
       const how = h.phone ? 'phone' : h.seg ? 'seg' : tr.pose ? (tr.pose.mask ? 'mask' : 'skel') : 'box';
-      return { pid: null, track: tr.id, head: h.head, player, verdict: this.verdict(tr, now), r: (tr.box.h / g.H) * 0.4, labs: this.torsoColors(tr), how, fast };
+      return { pid: null, track: tr.id, head: h.head, player, verdict: this.verdict(tr, now), r: this.sizeOf(tr) * 0.4, labs: this.torsoColors(tr), how, fast };
     }
     if (fast) return null;
     // la persona c'è (il rilevatore l'ha trovata con sicurezza) ma non se ne calcola né lo scheletro
@@ -1457,10 +1605,17 @@ export class SagomaEngine {
         if (!V || this.verAt(V, px, py) < VER_TWO) continue;
         this.diag = 'hit';
         const player = this.isPlayer(tr, now);
-        return { pid: null, track: tr.id, head: dist({ x: px, y: py }, P.fr.head) < P.fr.head.r * 1.05, player, verdict: this.verdict(tr, now), r: (tr.box.h / g.H) * 0.4, labs: this.torsoColors(tr), how: 'two' };
+        return { pid: null, track: tr.id, head: dist({ x: px, y: py }, P.fr.head) < P.fr.head.r * 1.05, player, verdict: this.verdict(tr, now), r: this.sizeOf(tr) * 0.4, labs: this.torsoColors(tr), how: 'two' };
       }
     }
     return null;
+  }
+
+  // Altezza della persona in frazioni dello schermo (dice quanto è lontana, per il danno): il riquadro a
+  // volte prende solo un pezzo (la testa, trovata dalla lente); con lo scheletro intero si sa quanto è alta
+  sizeOf(tr) {
+    const P = tr.pose, H = this.g.H;
+    return Math.max(tr.box.h, P && P.fits && P.mask && P.bb ? Math.min(P.bb.h, H * 1.2) : 0) / H;
   }
 
   // La persona è dove la vedo adesso? Il suo riquadro è stato trovato nell'ultimo controllo, oppure
