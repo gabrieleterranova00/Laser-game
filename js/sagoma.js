@@ -36,6 +36,14 @@ const VER_MIN = VER_Q.has('vermin') ? +VER_Q.get('vermin') : 0;
 const VER_BLIND = VER_Q.has('verblind') ? +VER_Q.get('verblind') : 0.12;
 const VER_FURN = [9, 11, 18];
 const VER_LEV = VER_Q.has('verlev') ? +VER_Q.get('verlev') : 0;
+// quanto deve essere sicuro il rilevatore per la sentinella (poi servono anche gli altri due)
+const SCOUT_SCORE = +VER_Q.get('scoutmin') || 0.35;
+// ...e per mostrare già il colpo appena anche il segmentatore è d'accordo
+const SCOUT_SURE = 0.45;
+// ...e per fidarsi del solo secondo parere quando il segmentatore non vede il corpo
+const SCOUT_DARK = 0.5, VER_ALONE = 0.85;
+// ...e sotto quanto il secondo parere dice proprio di no
+const SCOUT_NO = 0.1;
 const SCAN_MS = 120; // ogni quanto cerco le persone
 // Lente sul mirino: oltre all'immagine intera, il rilevatore guarda ingrandita la zona dove si spara
 // (lati in frazioni del lato corto dello schermo). Chi è lontano nell'immagine intera è alto pochi
@@ -1449,6 +1457,78 @@ export class SagomaEngine {
     // deve essere proprio lei: buona parte della sagoma di allora (quella ancora sullo schermo)
     if (n < (was - out) * 0.5 || n < 12) return null;
     return { x0, y0, step: st, cols, rows, data };
+  }
+
+  // La sentinella (sguardo-worker.js): c'è una persona proprio nel punto (px, py) dello sparo? Cerca solo
+  // nel quadrato alto come lo schermo lì intorno, senza aspettare il riconoscimento completo. Per un sì
+  // pieno devono essere d'accordo in tre: rilevatore, segmentatore e secondo parere; la sagoma è solo
+  // dove segmentatore e secondo parere coincidono. Dopo i primi due dà già un primo sì (yield { yes }).
+  // Risposta: { yes, … la mappa come hitMaps, senza testa } o null; this.scNo: lì di sicuro nessuno
+  *scoutSteps(src, g, px, py) {
+    if (this.personState !== 'ready' || this.segState !== 'ready' || this.verState !== 'ready') return null;
+    this.src = src;
+    this.g = g;
+    const now = performance.now(), side = Math.min(g.W, g.H), x0 = px - side / 2, y0 = py - side / 2, s2 = ZIN / side;
+    const zc = this.zctx;
+    zc.setTransform(1, 0, 0, 1, 0, 0);
+    zc.fillStyle = '#000';
+    zc.fillRect(0, 0, ZIN, ZIN);
+    zc.translate((g.W / 2 - x0) * s2, (g.H / 2 - y0) * s2);
+    zc.rotate(-g.rot * Math.PI / 180);
+    zc.scale(g.k * s2, g.k * s2);
+    zc.drawImage(src, -g.vw / 2, -g.vh / 2, g.vw, g.vh);
+    const off = b => Math.hypot(Math.max(b.x - px, px - b.x - b.w, 0), Math.max(b.y - py, py - b.y - b.h, 0));
+    this.scNo = false;
+    const D = this.detectIn(this.zcan, now, x0, y0, 1 / s2, ZIN);
+    if (!D) return null;
+    const C = D.filter(d => d.c === 'person' && d.s >= SCOUT_SCORE && off(d) <= d.w * 0.04);
+    // no: lì non c'è nessuno di sicuro (nessuna persona trovata, o il secondo parere dice di no)
+    this.scNo = true;
+    // prima chi ha il punto addosso, poi il più grande (il più vicino)
+    C.sort((a, b) => (off(a) > 0) - (off(b) > 0) || b.w * b.h - a.w * a.h);
+    for (const b of C.slice(0, 2)) {
+      yield 'det';
+      const roi = { cx: b.x + b.w / 2, cy: b.y + b.h / 2, side: Math.max(b.w, b.h) * 1.22 };
+      let sg = this.segIn(roi, now, null, true);
+      if (sg && this.segCover(sg, b) < 0.2) sg = null;
+      // il punto dello sparo: anche tutto intorno deve essere corpo (sul bordo decide il calcolo)
+      const e = Math.max(2, 0.03 * Math.min(b.w, b.h)), P5 = [[0, 0], [e, 0], [-e, 0], [0, e], [0, -e]];
+      const segYes = !!sg && P5.every(([x, y]) => onMask(sg, px + x, py + y, 0));
+      // il segmentatore a volte non vede chi è vestito scuro: se il rilevatore è sicuro, per lo sparo
+      // decide il secondo parere (ma quella sagoma non si tiene)
+      if (!segYes && b.s < SCOUT_DARK) continue;
+      yield segYes && b.s >= SCOUT_SURE ? { yes: b.h / g.H * 0.4 } : 'seg';
+      // secondo parere sullo stesso ritaglio
+      const cr = this.drawCrop(roi, now, null, true);
+      let V = null, res = null;
+      try {
+        res = this.verModel.segment(this.ccan);
+        const m = res.confidenceMasks && res.confidenceMasks[VER_PERSON];
+        if (m) V = { d: m.getAsFloat32Array().slice(), w: m.width, h: m.height, x0: cr.x0, y0: cr.y0, side: cr.side };
+      } catch (e) {
+      } finally {
+        try { res && res.close && res.close(); } catch (e) {}
+      }
+      if (!V) { this.scNo = false; return null; }
+      const yes = P5.every(([x, y]) => this.verAt(V, px + x, py + y) >= VER_TWO), r0 = b.h / g.H * 0.4;
+      if (this.verAt(V, px, py) >= SCOUT_NO) this.scNo = false;
+      if (!segYes) {
+        if (P5.every(([x, y]) => this.verAt(V, px + x, py + y) >= VER_ALONE)) return { yes: r0 };
+        continue;
+      }
+      const X0 = Math.max(0, b.x - b.w * 0.04), Y0 = Math.max(0, b.y - b.h * 0.04), X1 = Math.min(g.W, b.x + b.w * 1.04), Y1 = Math.min(g.H, b.y + b.h * 1.04);
+      const step = Math.max(3, Math.ceil(Math.max(X1 - X0, Y1 - Y0) / 110)), cols = Math.ceil((X1 - X0) / step), rows = Math.ceil((Y1 - Y0) / step);
+      if (cols < 1 || rows < 1) continue;
+      const data = new Uint8Array(cols * rows);
+      let n = 0;
+      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+        const x = X0 + (c + 0.5) * step, y = Y0 + (r + 0.5) * step;
+        if (onMask(sg, x, y, 0) && this.verAt(V, x, y) >= VER_TWO) { data[r * cols + c] = 1; n++; }
+      }
+      if (n < 12 || n < cols * rows * 0.12) continue;
+      return { x0: X0, y0: Y0, step, cols, rows, data, box: { x: b.x, y: b.y, w: b.w, h: b.h }, score: b.s, r: r0, yes: yes ? r0 : 0 };
+    }
+    return null;
   }
 
   // Risposta rapida a uno sparo (un calcolo piccolo invece di cinque-dieci grandi): nel punto (px, py)

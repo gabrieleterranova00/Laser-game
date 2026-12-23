@@ -1,17 +1,17 @@
-import { Net } from './net.js?v=40';
-import { Host, loadSavedHost, clearSavedHost } from './host.js?v=40';
-import { Camera } from './camera.js?v=40';
-import { Vision, chroma, colorDist } from './detect.js?v=40';
-import { Drones } from './drones.js?v=40';
-import { WeaponView } from './weapon.js?v=40';
-import { Geo, makeKeys, seal } from './geo.js?v=40';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=40';
-import { Defuser } from './defuser.js?v=40';
-import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=40';
+import { Net } from './net.js?v=41';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=41';
+import { Camera } from './camera.js?v=41';
+import { Vision, chroma, colorDist } from './detect.js?v=41';
+import { Drones } from './drones.js?v=41';
+import { WeaponView } from './weapon.js?v=41';
+import { Geo, makeKeys, seal } from './geo.js?v=41';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=41';
+import { Defuser } from './defuser.js?v=41';
+import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=41';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, teamMode,
   HEAD_MULT, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js?v=40';
+} from './data.js?v=41';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -1513,6 +1513,7 @@ function fire(tap, manual = false) {
     const info = { xray: A.xrayOn && A.camMode === 'practice' && !A.test };
     shot.info = info;
     info.shown = !!shot.shown;
+    info.aimR = shot.shown ? shot.shown.aim.r : null;
     // risposta rapida (un calcolo piccolo sull'immagine dello sparo): il colpo si vede appena arriva,
     // poi il calcolo preciso lo conferma o lo annulla come quello immediato
     info.onEarly = aim => {
@@ -1685,6 +1686,8 @@ function sagomaResult(aim, s) {
     return;
   }
   if (sh.undone) return;
+  // confermato dalla sentinella, che non distingue la testa: vale quella del colpo già mostrato
+  if (aim && aim.how === 'scout') aim = { ...sh.aim, ...(aim.track ? { track: aim.track, verdict: aim.verdict, player: aim.player } : {}) };
   if (aim) {
     const who = whoIsIt(aim);
     const t = who.t || null;
@@ -2947,7 +2950,7 @@ window.addEventListener('beforeunload', () => {
 // ---------------------------------------------------------------- versione
 // Il telefono tiene in memoria la pagina per un po': se online c'è una versione più nuova, la
 // ricarico con un indirizzo diverso, così arriva quella giusta. Mai durante una partita.
-const APP_VERSION = 40;
+const APP_VERSION = 41;
 async function checkUpdate() {
   if (A.camMode || A.room) return;
   try {
