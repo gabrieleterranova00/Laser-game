@@ -604,6 +604,17 @@ export class SagomaEngine {
     }
   }
 
+  // Un giro a vuoto dei modelli della sentinella: il primo calcolo è sempre il più lento, e non deve
+  // toccare al primo sparo
+  warmScout() {
+    try {
+      this.zctx.fillRect(0, 0, ZIN, ZIN);
+      this.detectIn(this.zcan, performance.now(), 0, 0, 1, ZIN);
+      this.cctx.fillRect(0, 0, CROP, CROP);
+      for (const m of [this.segModel, this.verModel]) { const r = m.segment(this.ccan); r && r.close && r.close(); }
+    } catch (e) {}
+  }
+
   // Il secondo parere (facoltativo): se non si carica, decide la sagoma da sola come prima
   async loadVer() {
     if (this.verState !== 'off' || !this.o.verModel) return;
@@ -1479,7 +1490,10 @@ export class SagomaEngine {
     zc.drawImage(src, -g.vw / 2, -g.vh / 2, g.vw, g.vh);
     const off = b => Math.hypot(Math.max(b.x - px, px - b.x - b.w, 0), Math.max(b.y - py, py - b.y - b.h, 0));
     this.scNo = false;
+    // tempi dei tre passi (rilevatore, segmentatore, secondo parere), per la riga del Test
+    const T = this.scT = [], lap = () => T.push(Math.round(performance.now() - now));
     const D = this.detectIn(this.zcan, now, x0, y0, 1 / s2, ZIN);
+    lap();
     if (!D) return null;
     const C = D.filter(d => d.c === 'person' && d.s >= SCOUT_SCORE && off(d) <= d.w * 0.04);
     // no: lì non c'è nessuno di sicuro (nessuna persona trovata, o il secondo parere dice di no)
@@ -1491,6 +1505,7 @@ export class SagomaEngine {
       const roi = { cx: b.x + b.w / 2, cy: b.y + b.h / 2, side: Math.max(b.w, b.h) * 1.22 };
       let sg = this.segIn(roi, now, null, true);
       if (sg && this.segCover(sg, b) < 0.2) sg = null;
+      lap();
       // il punto dello sparo: anche tutto intorno deve essere corpo (sul bordo decide il calcolo)
       const e = Math.max(2, 0.03 * Math.min(b.w, b.h)), P5 = [[0, 0], [e, 0], [-e, 0], [0, e], [0, -e]];
       const segYes = !!sg && P5.every(([x, y]) => onMask(sg, px + x, py + y, 0));
@@ -1509,6 +1524,7 @@ export class SagomaEngine {
       } finally {
         try { res && res.close && res.close(); } catch (e) {}
       }
+      lap();
       if (!V) { this.scNo = false; return null; }
       const yes = P5.every(([x, y]) => this.verAt(V, px + x, py + y) >= VER_TWO), r0 = b.h / g.H * 0.4;
       if (this.verAt(V, px, py) >= SCOUT_NO) this.scNo = false;

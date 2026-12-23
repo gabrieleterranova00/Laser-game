@@ -7,7 +7,7 @@
 // Messaggi: { t: 'scout', id, bmp, g, cap, px, py, judge } → { t: 'scout', id, cap, map, yes, no, part }
 // Messaggi: { t: 'load', opts } · { t: 'look', id, bmp, g, cap, q } (q: vedi SagomaEngine.refresh)
 // Risposte: { t: 'state', seg } · { t: 'look', id, cap, ms, map }
-import { SagomaEngine } from './sagoma.js?v=41';
+import { SagomaEngine } from './sagoma.js?v=42';
 
 let eng = null;
 const queue = [];
@@ -18,11 +18,13 @@ self.onmessage = e => {
   if (d.t === 'load') {
     try {
       if (!new OffscreenCanvas(4, 4).getContext('2d')) throw new Error('no 2d');
-      eng = new SagomaEngine({ ...d.opts, module: true, canvas: (w, h) => new OffscreenCanvas(w, h) });
+      // (la sentinella sul processore: la scheda grafica è già del riconoscimento completo, e lì i due si
+      // aspetterebbero a vicenda)
+      eng = new SagomaEngine({ ...d.opts, ...(d.scout ? { first: 'CPU' } : {}), module: true, canvas: (w, h) => new OffscreenCanvas(w, h) });
       const st = () => self.postMessage({ t: 'state', seg: eng.segState, scout: eng.segState === 'ready' && eng.personState === 'ready' && eng.verState === 'ready' });
       // (in un thread i modelli vanno creati tutti insieme: dopo il primo il motore non si ricarica.
       // La sentinella è facoltativa: se i suoi non si caricano resta tutto come prima)
-      Promise.all([eng.loadSeg().then(st), ...(d.scout ? [eng.loadPerson(), eng.loadVer()] : [])]).then(st);
+      Promise.all([eng.loadSeg().then(st), ...(d.scout ? [eng.loadPerson(), eng.loadVer()] : [])]).then(() => { if (d.scout && eng.personState === 'ready' && eng.verState === 'ready') eng.warmScout(); st(); });
     } catch (err) {
       self.postMessage({ t: 'state', seg: 'failed' });
     }
@@ -58,12 +60,12 @@ async function run() {
           const r = it.next();
           if (r.done) { map = r.value || null; no = eng.scNo && !(map && map.yes); break; }
           // primo sì per lo sparo (rilevatore e segmentatore): il colpo si può già vedere
-          if (r.value.yes) self.postMessage({ t: 'scout', id: d.id, cap: d.cap, part: true, yes: r.value.yes });
+          if (r.value.yes) self.postMessage({ t: 'scout', id: d.id, cap: d.cap, part: true, yes: r.value.yes, T: eng.scT });
           await new Promise(q => setTimeout(q, 0));
         }
       } catch (err) { console.warn('sentinella', err); }
       try { d.bmp.close(); } catch (err) {}
-      self.postMessage({ t: 'scout', id: d.id, cap: d.cap, map: map && map.data ? map : null, yes: map ? map.yes : 0, no }, map && map.data ? [map.data.buffer] : []);
+      self.postMessage({ t: 'scout', id: d.id, cap: d.cap, map: map && map.data ? map : null, yes: map ? map.yes : 0, no, T: eng.scT }, map && map.data ? [map.data.buffer] : []);
       continue;
     }
     look(d);

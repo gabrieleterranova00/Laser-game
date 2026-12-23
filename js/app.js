@@ -1,17 +1,17 @@
-import { Net } from './net.js?v=41';
-import { Host, loadSavedHost, clearSavedHost } from './host.js?v=41';
-import { Camera } from './camera.js?v=41';
-import { Vision, chroma, colorDist } from './detect.js?v=41';
-import { Drones } from './drones.js?v=41';
-import { WeaponView } from './weapon.js?v=41';
-import { Geo, makeKeys, seal } from './geo.js?v=41';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=41';
-import { Defuser } from './defuser.js?v=41';
-import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=41';
+import { Net } from './net.js?v=42';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=42';
+import { Camera } from './camera.js?v=42';
+import { Vision, chroma, colorDist } from './detect.js?v=42';
+import { Drones } from './drones.js?v=42';
+import { WeaponView } from './weapon.js?v=42';
+import { Geo, makeKeys, seal } from './geo.js?v=42';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=42';
+import { Defuser } from './defuser.js?v=42';
+import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=42';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, teamMode,
   HEAD_MULT, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js?v=41';
+} from './data.js?v=42';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -1875,6 +1875,12 @@ function testStat(a, info, s) {
   if (s.final === 'miss' && !hitboxOn()) popMsg(`${XRAY_WHY[info.diag] || 'Mancato'} · ${T.totalMs} ms`, '#ffc940');
 }
 
+// la sentinella nell'ultimo sparo: dallo sparo alla risposta (rilevatore + segmentatore + secondo parere)
+function scoutTxt() {
+  const c = vision.scLast;
+  return c ? ` · sentinella ${c.ms} ms (${c.T.map((t, i) => t - (c.T[i - 1] || 0)).join('+')})` : '';
+}
+
 // Tempi di uno sparo (ms): inputToShotMs tocco → fotogramma con lo sparo (suono, fiammata, rinculo
 // e, se la sagoma era lì, il colpo); inputToHitMs tocco → colpo a segno visibile; detectorAgeMs età
 // dell'immagine da cui viene la sagoma usata subito; inferenceMs calcolo preciso nel thread a parte;
@@ -2187,7 +2193,7 @@ function renderHud() {
       if (A._ch !== ch) { A._ch = ch; $('#chips').innerHTML = ch; }
     } else if (A.camMode === 'practice' && A.test) {
       const t = A.ts || { n: 0 };
-      const ch = `<span class="chip xray">Test hitbox: vale chiunque${A.xrayOn ? '<i style="background:#33e178"></i>corpo<i style="background:#ffdc40"></i>testa' : ''}${t.n ? ` · presi ${t.hit}/${t.n} · colpo ${t.ms} ms${t.src === 'subito' ? '' : (t.by === 'rapido' ? ' (controllo rapido' : t.by === 'mappa' ? ' (sagoma appena arrivata' : ' (dal calcolo') + (t.why ? ': ' + (STALE_TXT[t.why] || t.why) : '') + ')'}${t.img != null ? ` · immagine ${t.img} ms` : ''}${t.calc != null ? ` · calcolo ${t.calc} ms${t.nc ? ' (' + t.nc + ')' : ''}` : ''}` : ''}</span>`;
+      const ch = `<span class="chip xray">Test v${APP_VERSION}: vale chiunque${A.xrayOn ? '<i style="background:#33e178"></i>corpo<i style="background:#ffdc40"></i>testa' : ''}${t.n ? ` · presi ${t.hit}/${t.n} · colpo ${t.ms} ms${t.src === 'subito' ? '' : (t.by === 'rapido' ? ' (controllo rapido' : t.by === 'mappa' ? ' (sagoma appena arrivata' : ' (dal calcolo') + (t.why ? ': ' + (STALE_TXT[t.why] || t.why) : '') + ')'}${t.img != null ? ` · immagine ${t.img} ms` : ''}${t.calc != null ? ` · calcolo ${t.calc} ms${t.nc ? ' (' + t.nc + ')' : ''}` : ''}${scoutTxt()}` : ''}</span>`;
       if (A._ch !== ch) { A._ch = ch; $('#chips').innerHTML = ch; }
     } else if (A.camMode === 'practice' && A.xrayOn) {
       const xs = A.xs || { n: 0 };
@@ -2950,7 +2956,7 @@ window.addEventListener('beforeunload', () => {
 // ---------------------------------------------------------------- versione
 // Il telefono tiene in memoria la pagina per un po': se online c'è una versione più nuova, la
 // ricarico con un indirizzo diverso, così arriva quella giusta. Mai durante una partita.
-const APP_VERSION = 41;
+const APP_VERSION = 42;
 async function checkUpdate() {
   if (A.camMode || A.room) return;
   try {

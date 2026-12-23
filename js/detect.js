@@ -10,8 +10,8 @@
 //  - "gps": basta colpire una persona; chi sia lo decide l'host con la posizione dei telefoni
 //    (chi non gioca non ha un telefono in partita in quella direzione, quindi non conta).
 
-import { SagomaEngine, mpLoad as mpLoadAt, rgbToLab, colorDist, chroma, median, sampleColor, bodyFrame, holdsPhone, PHONE_GRACE } from './sagoma.js?v=41';
-import { lumaHalf, register as regImg, bodyWeights, bodyOnly } from './register.js?v=41';
+import { SagomaEngine, mpLoad as mpLoadAt, rgbToLab, colorDist, chroma, median, sampleColor, bodyFrame, holdsPhone, PHONE_GRACE } from './sagoma.js?v=42';
+import { lumaHalf, register as regImg, bodyWeights, bodyOnly } from './register.js?v=42';
 
 export { rgbToLab, colorDist, chroma, bodyFrame, holdsPhone, PHONE_GRACE };
 
@@ -203,7 +203,7 @@ export class Vision {
     try {
       // le opzioni per le prove (?nofast, ?nomv, ?noshift) arrivano anche al thread a parte
       const q = new URLSearchParams(location.search), dq = ['nofast', 'nomv', 'noshift', 'slow'].filter(k => q.has(k)).map(k => '&' + k + (q.get(k) ? '=' + q.get(k) : '')).join('');
-      const w = new Worker(new URL('./sagoma-worker.js?v=41' + dq + (q.get('lag') ? '&lag=' + q.get('lag') : ''), import.meta.url), { type: 'module' });
+      const w = new Worker(new URL('./sagoma-worker.js?v=42' + dq + (q.get('lag') ? '&lag=' + q.get('lag') : ''), import.meta.url), { type: 'module' });
       w.onmessage = e => this.onSagoma(e.data);
       w.onerror = e => { console.warn('sagoma worker', e && e.message); this.sagomaHere(); };
       w.postMessage({ t: 'load', opts: SG_OPTS });
@@ -219,7 +219,7 @@ export class Vision {
   startLook() {
     if (this.lkW || NO_LOOK || !SEG_MODEL) return;
     try {
-      const w = new Worker(new URL('./sguardo-worker.js?v=41' + (q.get('slow') ? '&slow=' + q.get('slow') : ''), import.meta.url), { type: 'module' });
+      const w = new Worker(new URL('./sguardo-worker.js?v=42' + (q.get('slow') ? '&slow=' + q.get('slow') : ''), import.meta.url), { type: 'module' });
       w.onmessage = e => this.onLook(e.data);
       w.onerror = () => { this.lkOn = false; };
       w.postMessage({ t: 'load', opts: SG_OPTS });
@@ -233,7 +233,7 @@ export class Vision {
   startScout() {
     if (this.scW || NO_SCOUT || !VER_MODEL) return;
     try {
-      const w = new Worker(new URL('./sguardo-worker.js?v=41&sentinella', import.meta.url), { type: 'module' });
+      const w = new Worker(new URL('./sguardo-worker.js?v=42&sentinella', import.meta.url), { type: 'module' });
       w.onmessage = e => { const d = e.data; if (d.t === 'state') this.scOn = !!d.scout; else this.onLook(d); };
       w.onerror = () => { this.scOn = false; };
       w.postMessage({ t: 'load', opts: SG_OPTS, scout: true });
@@ -321,12 +321,14 @@ export class Vision {
     const id = ++this.reqId, p = R.bmpJ;
     R.bmpJ = null;
     R.scWait = true;
-    this.lkReq.set(id, { scout: true, g: R.g, R });
+    this.lkReq.set(id, { scout: true, g: R.g, R, judge: true });
     p.then(bmp => this.scW.postMessage({ t: 'scout', id, cap: R.cap, bmp, g: R.g, px: R.px, py: R.py, judge: true }, [bmp])).catch(() => { R.over = true; R.finish(R.heldD); });
   }
 
   onScout(d, r) {
     const R = r.R;
+    // per la riga del Test: dallo sparo alla risposta, e i tre passi (quello che manca è attesa)
+    if (d.T) this.scLast = { ms: Math.round(performance.now() - R.t0), T: d.T.slice(), judge: !!r.judge };
     if (d.yes) {
       // rilevatore e segmentatore d'accordo in quel punto dell'immagine dello sparo: il colpo si vede
       if (!R.end && !R.shown) { R.shown = true; R.aimR = d.yes; if (R.info.onEarly) R.info.onEarly(SCOUT_AIM(d.yes), 0); }
