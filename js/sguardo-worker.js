@@ -2,8 +2,8 @@
 // completo (sagoma-worker.js: ricerca, scheletri, secondo parere) su un telefono caldo può metterci
 // anche un secondo; qui gira solo il segmentatore, molto più leggero, sulla persona già trovata, e
 // non deve aspettare l'altro.
-// È anche la sentinella: quando sotto il mirino non c'è nessuna sagoma nota, cerca lì chi è appena
-// comparso (SagomaEngine.scoutSteps), senza aspettare il riconoscimento completo.
+// Un'altra copia (load con scout) fa la sentinella: quando sotto il mirino non c'è nessuna sagoma nota,
+// cerca lì chi è appena comparso (SagomaEngine.scoutSteps), senza aspettare il riconoscimento completo.
 // Messaggi: { t: 'scout', id, bmp, g, cap, px, py, shot } → { t: 'scout', id, cap, ms, map }
 // Messaggi: { t: 'load', opts } · { t: 'look', id, bmp, g, cap, q } (q: vedi SagomaEngine.refresh)
 // Risposte: { t: 'state', seg } · { t: 'look', id, cap, ms, map }
@@ -22,7 +22,7 @@ self.onmessage = e => {
       const st = () => self.postMessage({ t: 'state', seg: eng.segState, scout: eng.segState === 'ready' && eng.personState === 'ready' && eng.verState === 'ready' });
       // (in un thread i modelli vanno creati tutti insieme: dopo il primo il motore non si ricarica.
       // La sentinella è facoltativa: se i suoi non si caricano resta tutto come prima)
-      Promise.all([eng.loadSeg().then(st), ...(d.noScout ? [] : [eng.loadPerson(), eng.loadVer()])]).then(st);
+      Promise.all([eng.loadSeg().then(st), ...(d.scout ? [eng.loadPerson(), eng.loadVer()] : [])]).then(st);
     } catch (err) {
       self.postMessage({ t: 'state', seg: 'failed' });
     }
@@ -61,8 +61,6 @@ async function run() {
           // primo sì per lo sparo (rilevatore e segmentatore): il colpo si può già vedere
           if (d.shot && r.value.yes) self.postMessage({ t: 'scout', id: d.id, cap: d.cap, part: true, yes: r.value.yes });
           await new Promise(q => setTimeout(q, 0));
-          // intanto le sagome note da rinfrescare (pochi millisecondi) non aspettano la fine
-          for (let k = queue.length - 1; k >= 0; k--) if (queue[k].t === 'look') look(queue.splice(k, 1)[0]);
           // è arrivato uno sparo: la ricerca di sempre lascia il posto
           if (!d.shot && queue.some(q => q.shot)) { it.return(); break; }
         }

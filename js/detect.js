@@ -52,6 +52,8 @@ const NO_LOOK = q.has('nolook');
 // ogni quanto la rifà, e per quanto vale la sagoma completa da cui parte
 // ?noscout: senza la sentinella (cerca subito chi compare sotto il mirino)
 const NO_SCOUT = q.has('noscout');
+// ?noscpre: la sentinella guarda solo allo sparo, non di continuo
+const NO_SCPRE = q.has('noscpre');
 // un sì della sentinella: chi è (giocatore o no) lo dice il controllo del telefono, come sempre
 const SCOUT_AIM = r => ({ pid: null, track: 0, head: false, player: false, verdict: 'unknown', r, labs: null, how: 'scout' });
 // quanto si aspetta al massimo il suo parere prima di chiudere un colpo
@@ -138,6 +140,7 @@ export class Vision {
     this.fast = new Map();
     this.lkReq = new Map();
     // sentinella: pronta, ultima sagoma trovata, ultima ricerca
+    this.scW = null;
     this.scOn = false;
     this.scMap = null;
     this.scBusy = false;
@@ -225,8 +228,22 @@ export class Vision {
       const w = new Worker(new URL('./sguardo-worker.js?v=40' + (q.get('slow') ? '&slow=' + q.get('slow') : ''), import.meta.url), { type: 'module' });
       w.onmessage = e => this.onLook(e.data);
       w.onerror = () => { this.lkOn = false; };
-      w.postMessage({ t: 'load', opts: SG_OPTS, noScout: NO_SCOUT || !VER_MODEL });
+      w.postMessage({ t: 'load', opts: SG_OPTS });
       this.lkW = w;
+    } catch (e) {}
+    this.startScout();
+  }
+
+  // Terzo thread: la sentinella (vedi sgScout). Da sola, così chi rinfresca le sagome note non deve
+  // aspettarla. Facoltativa: se non parte resta tutto come prima
+  startScout() {
+    if (this.scW || NO_SCOUT || !VER_MODEL) return;
+    try {
+      const w = new Worker(new URL('./sguardo-worker.js?v=40&sentinella', import.meta.url), { type: 'module' });
+      w.onmessage = e => { const d = e.data; if (d.t === 'state') this.scOn = !!d.scout; else this.onLook(d); };
+      w.onerror = () => { this.scOn = false; };
+      w.postMessage({ t: 'load', opts: SG_OPTS, scout: true });
+      this.scW = w;
     } catch (e) {}
   }
 
@@ -301,6 +318,7 @@ export class Vision {
     if (!this.scOn) return;
     const now = performance.now();
     if (!R) {
+      if (NO_SCPRE) return;
       if (this.scBusy && now - this.scAt < 2000) return;
       if (now - this.scAt < Math.max(SCOUT_MS, this.scMs * 1.5)) return;
       this.scBusy = true;
@@ -310,7 +328,7 @@ export class Vision {
     if (!R) this.keepFrame(cap, g, T0.thumb(g.k));
     const id = ++this.reqId;
     if (R) R.scWait = true;
-    createImageBitmap(this.cam.video).then(bmp => this.lkW.postMessage({ t: 'scout', id, cap, bmp, g, px, py, shot: !!R }, [bmp])).catch(() => { if (!R) this.scBusy = false; else R.scWait = false; });
+    createImageBitmap(this.cam.video).then(bmp => this.scW.postMessage({ t: 'scout', id, cap, bmp, g, px, py, shot: !!R }, [bmp])).catch(() => { if (!R) this.scBusy = false; else R.scWait = false; });
     this.lkReq.set(id, { scout: true, g, R });
     if (this.lkReq.size > 40) this.lkReq.delete(this.lkReq.keys().next().value);
   }
@@ -321,7 +339,7 @@ export class Vision {
     R.bmpJ = null;
     R.scWait = true;
     this.lkReq.set(id, { scout: true, g: R.g, R });
-    p.then(bmp => this.lkW.postMessage({ t: 'scout', id, cap: R.cap, bmp, g: R.g, px: R.px, py: R.py, shot: true, judge: true }, [bmp])).catch(() => { R.over = true; R.finish(R.heldD); });
+    p.then(bmp => this.scW.postMessage({ t: 'scout', id, cap: R.cap, bmp, g: R.g, px: R.px, py: R.py, shot: true, judge: true }, [bmp])).catch(() => { R.over = true; R.finish(R.heldD); });
   }
 
   onScout(d, r) {
@@ -346,7 +364,7 @@ export class Vision {
   }
 
   onLook(d) {
-    if (d.t === 'state') { this.lkOn = d.seg === 'ready'; this.scOn = !!d.scout; return; }
+    if (d.t === 'state') { this.lkOn = d.seg === 'ready'; return; }
     const r = this.lkReq.get(d.id);
     if (!d.part) this.lkReq.delete(d.id);
     if (!r) return;
