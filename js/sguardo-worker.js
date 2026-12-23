@@ -35,6 +35,14 @@ self.onmessage = e => {
   if (!busy) run();
 };
 
+function look(d) {
+  const t0 = performance.now();
+  let map = null;
+  try { map = eng.refresh(d.bmp, d.g, d.q); } catch (err) { console.warn('sguardo', err); }
+  try { d.bmp.close(); } catch (err) {}
+  self.postMessage({ t: 'look', id: d.id, cap: d.cap, ms: performance.now() - t0, map }, map ? [map.data.buffer] : []);
+}
+
 async function run() {
   busy = true;
   while (queue.length) {
@@ -43,27 +51,27 @@ async function run() {
     while (i > 0 && !queue[i].shot) i--;
     const d = queue.splice(i, 1)[0];
     const t0 = performance.now();
-    let map = null;
+    let map = null, no = false;
     if (d.t === 'scout') {
       try {
         const it = eng.scoutSteps(d.bmp, d.g, d.px, d.py, d.shot);
         for (;;) {
           const r = it.next();
-          if (r.done) { map = r.value || null; break; }
+          if (r.done) { map = r.value || null; no = !!d.shot && eng.scNo && !(map && map.yes); break; }
           // primo sì per lo sparo (rilevatore e segmentatore): il colpo si può già vedere
           if (d.shot && r.value.yes) self.postMessage({ t: 'scout', id: d.id, cap: d.cap, part: true, yes: r.value.yes });
           await new Promise(q => setTimeout(q, 0));
+          // intanto le sagome note da rinfrescare (pochi millisecondi) non aspettano la fine
+          for (let k = queue.length - 1; k >= 0; k--) if (queue[k].t === 'look') look(queue.splice(k, 1)[0]);
           // è arrivato uno sparo: la ricerca di sempre lascia il posto
           if (!d.shot && queue.some(q => q.shot)) { it.return(); break; }
         }
       } catch (err) { console.warn('sentinella', err); }
       try { d.bmp.close(); } catch (err) {}
-      self.postMessage({ t: 'scout', id: d.id, cap: d.cap, ms: performance.now() - t0, map, yes: map && map.yes ? map.r : 0, why: eng.scWhy, T: eng.scT }, map ? [map.data.buffer] : []);
+      self.postMessage({ t: 'scout', id: d.id, cap: d.cap, ms: performance.now() - t0, map: map && map.data ? map : null, yes: map ? map.yes : 0, no, why: eng.scWhy, T: eng.scT }, map && map.data ? [map.data.buffer] : []);
       continue;
     }
-    try { map = eng.refresh(d.bmp, d.g, d.q); } catch (err) { console.warn('sguardo', err); }
-    try { d.bmp.close(); } catch (err) {}
-    self.postMessage({ t: 'look', id: d.id, cap: d.cap, ms: performance.now() - t0, map }, map ? [map.data.buffer] : []);
+    look(d);
     // lascia arrivare gli spari appena fatti
     if (queue.length) await new Promise(r => setTimeout(r, 0));
   }

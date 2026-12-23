@@ -56,6 +56,8 @@ const NO_SCOUT = q.has('noscout');
 const SCOUT_AIM = r => ({ pid: null, track: 0, head: false, player: false, verdict: 'unknown', r, labs: null, how: 'scout' });
 // quanto si aspetta al massimo il suo parere prima di chiudere un colpo
 const JUDGE_MS = 700;
+// persona più bassa di un terzo dello schermo (r = altezza × 0,4): la sentinella può non vederla
+const FAR_R = 0.14;
 const SCOUT_MS = 120, SCOUT_KEEP_MS = 1500;
 const LOOK_MS = 100, ANC_MAX_MS = 4000;
 const LOOSE_MS = 350, SETTLE_MS = 700, SHOWN_MS = 1200, GIVEUP_MS = 1500;
@@ -326,10 +328,11 @@ export class Vision {
     const R = r.R;
     if (R && d.yes) {
       // rilevatore e segmentatore d'accordo in quel punto dell'immagine dello sparo: il colpo si vede
-      if (!R.end && !R.shown) { R.shown = true; if (R.info.onEarly) R.info.onEarly(SCOUT_AIM(d.yes), 0); }
+      if (!R.end && !R.shown) { R.shown = true; R.aimR = d.yes; if (R.info.onEarly) R.info.onEarly(SCOUT_AIM(d.yes), 0); }
       if (d.part) return;
       R.sure = SCOUT_AIM(d.yes);
     }
+    if (R && d.no) R.no = true;
     if (R) { R.scWait = false; this.lkReq.delete(d.id); if (R.held && !R.end) { R.over = true; R.finish(R.heldD); } }
     if (!r.R) this.scBusy = false;
     (window.__sc = window.__sc || []).push({ cap: d.cap, at: performance.now(), shot: !!r.R, map: !!d.map, why: d.why, T: d.T && d.T.map(Math.round), ms: Math.round(d.ms) });
@@ -367,7 +370,9 @@ export class Vision {
       let q;
       try { q = this.quickAt(R.px, R.py, this.shotTarget(R), 1, true); } finally { this.live = live; this.fast = fast; }
       if (!q.aim) continue;
+      if (R.no && !(q.aim.r < FAR_R)) continue;
       R.shown = true;
+      R.aimR = q.aim.r;
       if (R.info.onEarly) R.info.onEarly(q.aim, 0);
     }
   }
@@ -397,7 +402,7 @@ export class Vision {
     // risposta rapida a uno sparo: lì c'è una persona (il calcolo preciso arriva dopo)
     if (d.t === 'early') {
       const R = this.sgFly && this.sgFly.id === d.id ? this.sgFly : this.sgQ.find(q => q.id === d.id);
-      if (R && !R.end && !R.shown) { R.shown = true; if (R.info.onEarly) R.info.onEarly(d.aim, d.ms); }
+      if (R && !R.end && !R.shown && !(R.no && !(d.aim.r < FAR_R))) { R.shown = true; R.aimR = d.aim.r; if (R.info.onEarly) R.info.onEarly(d.aim, d.ms); }
       return;
     }
     // sagome a metà di uno sparo (persone trovate, scheletri ancora da fare)
@@ -657,13 +662,13 @@ export class Vision {
       return { aim: { pid: null, track: m.id, head: v === 2, player: m.player, verdict: m.verdict, r: m.r, labs: m.labs, how: 'quick' }, ageMs: Math.round(it.age), map: m, dx, dy, z, u, reg: it.reg, body: it.body, seg: it.seg, still: it.still, why: it.why };
     }
     // le sagome che si conoscono non dicono di sì: la sentinella ha visto qualcuno lì? (per uno sparo
-    // in coda serve solo a mostrare il colpo: la decisione resta al calcolo)
+    // in coda no: lì ha già guardato, o sta guardando, proprio la sua immagine)
     let seen = false;
     for (const it of V.list) {
       if (!it.m.scout || it.alt || it.stale) continue;
       const { x, y } = at(it), m = it.m, u = it.u;
       if (!cell(m, x, y) || (u > 1 && ![[u, 0], [-u, 0], [0, u], [0, -u]].every(([ex, ey]) => cell(m, x + ex, y + ey)))) continue;
-      if (T0 && !early) { seen = true; continue; }
+      if (T0) { seen = true; continue; }
       return { aim: SCOUT_AIM(m.r), ageMs: Math.round(it.age), map: m, dx: it.dx, dy: it.dy, z: it.z, u, reg: it.reg, body: it.body, seg: true, still: it.still, why: it.why };
     }
     let clear = false;
@@ -899,6 +904,7 @@ export class Vision {
       const R = { id: ++this.reqId, px, py, tol, info, cap, F, g, bmpP, t0, xray: !!info.xray, end: false, fut: false, hint };
       // colpo già mostrato (subito sulle mappe, o dalla risposta rapida): resta solo da confermare
       R.shown = !!info.shown;
+      R.aimR = info.aimR;
       // già mostrato: se il calcolo dirà di no, la sentinella riguarda questa immagine
       if (R.shown && this.scOn) try { R.bmpJ = createImageBitmap(this.cam.video).catch(() => null); } catch (e) {}
       R.drop = () => {
@@ -908,23 +914,29 @@ export class Vision {
       // by: chi l'ha deciso ('calcolo' su questa immagine, 'mappa' con le sagome calcolate nel frattempo)
       R.finish = d => {
         if (R.end) return;
-        // il calcolo dice di no: prima di chiudere (o annullare un colpo già mostrato) si sente la
-        // sentinella, che guarda la stessa immagine con altri occhi. Il suo sì (tre modelli
-        // d'accordo proprio in quel punto) vale; se non sa o tarda, resta il no
-        if (!(d && d.shot) && !(d && d.diag === 'hit')) {
-          if (!R.sure && !R.over && this.scOn && (R.scWait || R.bmpJ)) {
+        // La sentinella ha guardato la stessa immagine dello sparo con altri occhi: solo il calcolo
+        // preciso su quell'immagine, se ha preso qualcuno, può fare a meno di lei
+        const hit = !!(d && d.shot);
+        if (!hit || d.by !== 'calcolo') {
+          if (!R.sure && !R.no && !R.over && this.scOn && (R.scWait || (!hit && R.bmpJ))) {
+            // il suo parere sta arrivando: il colpo intanto si vede, si chiude quando lei risponde
+            if (hit && !R.shown) { R.shown = true; R.aimR = d.shot.r; if (info.onEarly) info.onEarly(d.shot, 0); }
             if (!R.held) {
               R.held = true;
-              R.heldD = d;
               if (!R.scWait) this.sgJudge(R);
               setTimeout(() => { R.over = true; R.finish(R.heldD); }, JUDGE_MS);
             }
+            R.heldD = d;
             return;
           }
+          // il suo sì (tre modelli d'accordo proprio in quel punto) vale anche contro un no
           // (se lì c'è una persona già seguita, si sa anche se ha il telefono)
           const who = R.sure && (this.snap || []).find(t => t.box && px > t.box.x && px < t.box.x + t.box.w && py > t.box.y && py < t.box.y + t.box.h);
           if (who) R.sure = { ...R.sure, track: who.id, verdict: who.verdict || 'unknown', player: who.verdict === 'yes' };
-          if (R.sure) d = { ms: null, ...(d || {}), shot: R.sure, diag: 'hit', by: 'sentinella' };
+          if (R.sure && !hit) d = { ms: null, ...(d || {}), shot: R.sure, diag: 'hit', by: 'sentinella' };
+          // il suo no ferma i colpi presi con sagome di altre immagini (non chi è lontano e piccolo:
+          // quello lei può non vederlo)
+          else if (R.no && (hit || R.shown) && !((hit ? d.shot.r : R.aimR) < FAR_R)) d = { ms: null, ...(d || {}), shot: null, diag: 'outside', by: 'sentinella' };
         }
         R.end = true;
         if (R.bmpJ) { R.bmpJ.then(b => { try { b && b.close(); } catch (e) {} }); R.bmpJ = null; }

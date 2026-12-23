@@ -40,6 +40,10 @@ const VER_LEV = VER_Q.has('verlev') ? +VER_Q.get('verlev') : 0;
 const SCOUT_SCORE = +VER_Q.get('scoutmin') || 0.35;
 // ...e per mostrare già il colpo appena anche il segmentatore è d'accordo
 const SCOUT_SURE = 0.45;
+// ...e per fidarsi del solo secondo parere quando il segmentatore non vede il corpo
+const SCOUT_DARK = 0.5, VER_ALONE = 0.85;
+// ...e sotto quanto il secondo parere dice proprio di no
+const SCOUT_NO = 0.1;
 const SCAN_MS = 120; // ogni quanto cerco le persone
 // Lente sul mirino: oltre all'immagine intera, il rilevatore guarda ingrandita la zona dove si spara
 // (lati in frazioni del lato corto dello schermo). Chi è lontano nell'immagine intera è alto pochi
@@ -1476,29 +1480,44 @@ export class SagomaEngine {
     zc.drawImage(src, -g.vw / 2, -g.vh / 2, g.vw, g.vh);
     const off = b => Math.hypot(Math.max(b.x - px, px - b.x - b.w, 0), Math.max(b.y - py, py - b.y - b.h, 0));
     const C = (this.detectIn(this.zcan, now, x0, y0, 1 / s2, ZIN) || []).filter(d => d.c === 'person' && d.s >= SCOUT_SCORE && off(d) <= d.w * (shot ? 0.04 : 0.5));
+    // no: lì non c'è nessuno di sicuro (nessuna persona trovata, o il secondo parere dice di no)
+    this.scNo = true;
     this.scWhy = 'nodet'; const T1 = performance.now(); this.scT = [T1 - now];
     C.sort((a, b) => (off(a) > 0) - (off(b) > 0) || b.w * b.h - a.w * a.h);
     for (const b of C.slice(0, shot ? 2 : 1)) {
       this.scWhy = 'seg' + b.s.toFixed(2);
       yield 'det';
-      const sg = this.segIn({ cx: b.x + b.w / 2, cy: b.y + b.h / 2, side: Math.max(b.w, b.h) * 1.22 }, now, null, true);
-      if (!sg || this.segCover(sg, b) < 0.2) continue;
+      // (tra un passo e l'altro il motore può aver guardato un'altra immagine)
+      this.src = src;
+      this.g = g;
+      const roi = { cx: b.x + b.w / 2, cy: b.y + b.h / 2, side: Math.max(b.w, b.h) * 1.22 };
+      let sg = this.segIn(roi, now, null, true);
+      if (sg && this.segCover(sg, b) < 0.2) sg = null;
       // il punto dello sparo: anche tutto intorno deve essere corpo (sul bordo decide il calcolo)
       const e = Math.max(2, 0.03 * Math.min(b.w, b.h)), P5 = [[0, 0], [e, 0], [-e, 0], [0, e], [0, -e]];
-      if (shot && !P5.every(([x, y]) => onMask(sg, px + x, py + y, 0))) continue;
+      const segYes = !!sg && P5.every(([x, y]) => onMask(sg, px + x, py + y, 0));
+      // il segmentatore a volte non vede chi è vestito scuro: se il rilevatore è sicuro, per lo sparo
+      // decide il secondo parere (ma quella sagoma non si tiene)
+      if (shot ? !segYes && b.s < SCOUT_DARK : !sg) continue;
       this.scWhy = 'ver' + b.s.toFixed(2); this.scT.push(performance.now() - now);
-      yield b.s >= SCOUT_SURE ? { yes: b.h / g.H * 0.4 } : 'seg';
+      yield segYes && b.s >= SCOUT_SURE ? { yes: b.h / g.H * 0.4 } : 'seg';
+      this.src = src;
+      this.g = g;
+      const cr = this.drawCrop(roi, now, null, true);
       // secondo parere sullo stesso ritaglio
       let V = null, res = null;
       try {
         res = this.verModel.segment(this.ccan);
         const m = res.confidenceMasks && res.confidenceMasks[VER_PERSON];
-        if (m) V = { d: m.getAsFloat32Array().slice(), w: m.width, h: m.height, x0: sg.x0, y0: sg.y0, side: sg.side };
+        if (m) V = { d: m.getAsFloat32Array().slice(), w: m.width, h: m.height, x0: cr.x0, y0: cr.y0, side: cr.side };
       } catch (e) {
       } finally {
         try { res && res.close && res.close(); } catch (e) {}
       }
       if (!V) return null;
+      const yes = !!shot && P5.every(([x, y]) => this.verAt(V, px + x, py + y) >= VER_TWO), r0 = b.h / g.H * 0.4;
+      if (shot && !segYes) { this.scWhy = 'scuro' + b.s.toFixed(2) + ' ' + this.verAt(V, px, py).toFixed(2); if (P5.every(([x, y]) => this.verAt(V, px + x, py + y) >= VER_ALONE)) return { yes: r0 }; if (this.verAt(V, px, py) >= SCOUT_NO) this.scNo = false; continue; }
+      if (shot && this.verAt(V, px, py) >= SCOUT_NO) this.scNo = false;
       const X0 = Math.max(0, b.x - b.w * 0.04), Y0 = Math.max(0, b.y - b.h * 0.04), X1 = Math.min(g.W, b.x + b.w * 1.04), Y1 = Math.min(g.H, b.y + b.h * 1.04);
       const step = Math.max(3, Math.ceil(Math.max(X1 - X0, Y1 - Y0) / 110)), cols = Math.ceil((X1 - X0) / step), rows = Math.ceil((Y1 - Y0) / step);
       if (cols < 1 || rows < 1) continue;
@@ -1510,7 +1529,7 @@ export class SagomaEngine {
       }
       this.scWhy = 'n' + (n / cols / rows).toFixed(2) + (shot ? (this.verAt(V, px, py)).toFixed(2) : ''); this.scT.push(performance.now() - now);
       if (n < 12 || n < cols * rows * 0.12) continue;
-      return { x0: X0, y0: Y0, step, cols, rows, data, box: { x: b.x, y: b.y, w: b.w, h: b.h }, score: b.s, r: b.h / g.H * 0.4, yes: !!shot && P5.every(([x, y]) => this.verAt(V, px + x, py + y) >= VER_TWO) };
+      return { x0: X0, y0: Y0, step, cols, rows, data, box: { x: b.x, y: b.y, w: b.w, h: b.h }, score: b.s, r: r0, yes: yes ? r0 : 0 };
     }
     return null;
   }

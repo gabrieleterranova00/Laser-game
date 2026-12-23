@@ -1513,6 +1513,7 @@ function fire(tap, manual = false) {
     const info = { xray: A.xrayOn && A.camMode === 'practice' && !A.test };
     shot.info = info;
     info.shown = !!shot.shown;
+    info.aimR = shot.shown ? shot.shown.aim.r : null;
     // risposta rapida (un calcolo piccolo sull'immagine dello sparo): il colpo si vede appena arriva,
     // poi il calcolo preciso lo conferma o lo annulla come quello immediato
     info.onEarly = aim => {
