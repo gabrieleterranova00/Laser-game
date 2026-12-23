@@ -44,6 +44,13 @@ const SCOUT_SURE = 0.45;
 const SCOUT_DARK = 0.5, VER_ALONE = 0.85;
 // ...e sotto quanto il secondo parere dice proprio di no
 const SCOUT_NO = 0.1;
+// È davvero una persona? Rilevatore, scheletro e segmentatore a volte prendono per persona un peluche, un
+// volante, un vestito appeso: il secondo parere quasi mai. Una sagoma è "provata" se lui ne riconosce
+// almeno HU_PART; contano le ultime HU_N volte (più sì che no), al massimo di HU_KEEP ms fa
+const HU_PART = +VER_Q.get('hupart') || 0.3, HU_N = 5, HU_KEEP = 8000;
+// ogni quanto riguardare: chi non è ancora provato, chi sembra proprio non esserlo, chi lo è già
+const HU_NEW_MS = 150, HU_BAD_MS = 600, HU_OLD_MS = 2500;
+const NO_HU = VER_Q.has('nohu');
 const SCAN_MS = 120; // ogni quanto cerco le persone
 // Lente sul mirino: oltre all'immagine intera, il rilevatore guarda ingrandita la zona dove si spara
 // (lati in frazioni del lato corto dello schermo). Chi è lontano nell'immagine intera è alto pochi
@@ -518,7 +525,7 @@ export class SagomaEngine {
       }
       if (!m) continue;
       // seen: età del riquadro (per misurare quanto si muove la persona tra una mappa e l'altra)
-      out.push({ ...m, id: tr.id, box: { x: tr.box.x, y: tr.box.y, w: tr.box.w, h: tr.box.h }, posed: !!P && !segOnly, ver,
+      out.push({ ...m, id: tr.id, hu: this.human(tr, now), box: { x: tr.box.x, y: tr.box.y, w: tr.box.w, h: tr.box.h }, posed: !!P && !segOnly, ver,
         head: P && !segOnly ? { x: P.fr.head.x, y: P.fr.head.y, r: P.fr.head.r } : null,
         vx: tr.vx || 0, vy: tr.vy || 0, age: Math.max(0, now - at), seen: Math.max(0, now - tr.seenAt),
         verdict: this.verdict(tr, now), player: this.poseState === 'failed' || this.isPlayer(tr, now),
@@ -697,6 +704,82 @@ export class SagomaEngine {
       n++;
       yield n;
     }
+    if (this.proveOne(now)) yield n;
+  }
+
+  // Prova (secondo parere) una sola persona a fotogramma: prima chi non è ancora provato e chi è più
+  // vicino al mirino. Così quando arriva lo sparo di solito si sa già se è una persona
+  proveOne(now) {
+    if (this.verState !== 'ready' || NO_HU) return false;
+    const g = this.g;
+    let best = null;
+    for (const tr of this.tracks) {
+      if (now - tr.seenAt > 60 && !(tr.pose && tr.pose.at >= now)) continue;
+      if ((!tr.pose && !tr.seg) || !this.hereNow(tr, this.personsAt) || this.dupOf(tr)) continue;
+      const H = tr.hu || [], last = H.length ? H[H.length - 1].at : -1e9, ok = this.human(tr, now);
+      const every = ok ? HU_OLD_MS : H.length >= 3 ? HU_BAD_MS : HU_NEW_MS;
+      if (now - last < every) continue;
+      const b = tr.box, k = (ok ? 1e5 : 0) + Math.hypot(Math.max(b.x - g.W / 2, g.W / 2 - b.x - b.w, 0), Math.max(b.y - g.H / 2, g.H / 2 - b.y - b.h, 0));
+      if (!best || k < best.k) best = { k, tr };
+    }
+    if (!best) return false;
+    this.prove(best.tr, now);
+    return true;
+  }
+
+  // Quanta parte della sua sagoma è una persona anche per il secondo parere?
+  prove(tr, now) {
+    const V = this.verMask(tr, now);
+    if (!V) return;
+    const b = tr.box, x0 = Math.max(0, b.x), y0 = Math.max(0, b.y), w = Math.min(this.g.W, b.x + b.w) - x0, h = Math.min(this.g.H, b.y + b.h) - y0, N = 20;
+    let n = 0, k = 0;
+    for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
+      const x = x0 + (c + 0.5) * w / N, y = y0 + (r + 0.5) * h / N;
+      if (!this.bodyHit(tr, x, y, 1)) continue;
+      n++;
+      if (this.verAt(V, x, y) >= VER_TWO) k++;
+    }
+    if (n >= 8) this.noteHuman(tr, now, k / n >= HU_PART);
+  }
+
+  noteHuman(tr, now, ok) {
+    const H = tr.hu || (tr.hu = []);
+    if (H.length && now - H[H.length - 1].at < 30) { if (ok) H[H.length - 1].ok = true; return; }
+    H.push({ at: now, ok });
+    if (H.length > HU_N) H.shift();
+  }
+
+  human(tr, now) {
+    // (senza il secondo parere non si può provare: vale come prima)
+    if (this.verState !== 'ready' || NO_HU) return true;
+    let y = 0, n = 0;
+    for (const q of tr.hu || []) if (now - q.at < HU_KEEP) { if (q.ok) y++; else n++; }
+    return y > n;
+  }
+
+  // Il secondo parere su un ritaglio qualunque: { d, w, h, … } o null
+  verCrop(roi, now) {
+    if (this.verState !== 'ready') return null;
+    const cr = this.drawCrop(roi, now, null, true);
+    let res = null;
+    try {
+      res = this.verModel.segment(this.ccan);
+      const m = res.confidenceMasks && res.confidenceMasks[VER_PERSON];
+      return m ? { d: m.getAsFloat32Array().slice(), w: m.width, h: m.height, x0: cr.x0, y0: cr.y0, side: cr.side } : null;
+    } catch (e) {
+      return null;
+    } finally {
+      try { res && res.close && res.close(); } catch (e) {}
+    }
+  }
+
+  // Sagoma non ancora provata: nel punto (px, py) c'è una persona? (nel suo riquadro b, o da vicino)
+  humanAt(b, px, py, now, V = null) {
+    if (this.verState !== 'ready' || NO_HU) return true;
+    V = V || this.verCrop({ cx: b.x + b.w / 2, cy: b.y + b.h / 2, side: Math.max(b.w, b.h) * 1.22 }, now);
+    if (!V || this.verAt(V, px, py) >= VER_TWO) return true;
+    V = this.verCrop({ cx: px, cy: py, side: this.g.H * 0.5 }, now);
+    return !V || this.verAt(V, px, py) >= VER_TWO;
   }
 
   // Ogni quanto ricalcolare lo scheletro di questa persona: un riquadro dove lo scheletro non si
@@ -1037,6 +1120,7 @@ export class SagomaEngine {
       keep.neg = covered ? twin.neg : Math.max(keep.neg, drop.neg);
       keep.negAt = covered ? twin.negAt : Math.max(keep.negAt, drop.negAt);
       if (keep !== good) { keep.hist = good.hist; keep.pose = good.pose; keep.poseAt = Math.max(keep.poseAt, good.poseAt); keep.why = good.why; }
+      keep.hu = [...(keep.hu || []), ...(drop.hu || [])].sort((x, y) => x.at - y.at).slice(-HU_N);
       keep.noPose = 0;
       keep.mergedInto = null;
       drop.mergedInto = keep;
@@ -1473,7 +1557,8 @@ export class SagomaEngine {
   // La sentinella (sguardo-worker.js): c'è una persona proprio nel punto (px, py) dello sparo? Cerca solo
   // nel quadrato alto come lo schermo lì intorno, senza aspettare il riconoscimento completo. Per un sì
   // pieno devono essere d'accordo in tre: rilevatore, segmentatore e secondo parere; la sagoma è solo
-  // dove segmentatore e secondo parere coincidono. Dopo i primi due dà già un primo sì (yield { yes }).
+  // dove segmentatore e secondo parere coincidono. Rilevatore e secondo parere danno già un primo sì
+  // (yield { yes }).
   // Risposta: { yes, … la mappa come hitMaps, senza testa } o null; this.scNo: lì di sicuro nessuno
   *scoutSteps(src, g, px, py) {
     if (this.personState !== 'ready' || this.segState !== 'ready' || this.verState !== 'ready') return null;
@@ -1490,7 +1575,7 @@ export class SagomaEngine {
     zc.drawImage(src, -g.vw / 2, -g.vh / 2, g.vw, g.vh);
     const off = b => Math.hypot(Math.max(b.x - px, px - b.x - b.w, 0), Math.max(b.y - py, py - b.y - b.h, 0));
     this.scNo = false;
-    // tempi dei tre passi (rilevatore, segmentatore, secondo parere), per la riga del Test
+    // tempi dei tre passi (rilevatore, secondo parere, segmentatore), per la riga del Test
     const T = this.scT = [], lap = () => T.push(Math.round(performance.now() - now));
     const D = this.detectIn(this.zcan, now, x0, y0, 1 / s2, ZIN);
     lap();
@@ -1503,29 +1588,21 @@ export class SagomaEngine {
     for (const b of C.slice(0, 2)) {
       yield 'det';
       const roi = { cx: b.x + b.w / 2, cy: b.y + b.h / 2, side: Math.max(b.w, b.h) * 1.22 };
+      // il punto dello sparo: anche tutto intorno deve essere corpo (sul bordo decide il calcolo)
+      const e = Math.max(2, 0.03 * Math.min(b.w, b.h)), P5 = [[0, 0], [e, 0], [-e, 0], [0, e], [0, -e]];
+      // prima il secondo parere, quello che non scambia gli oggetti per persone: se è d'accordo col
+      // rilevatore il colpo si vede subito
+      const V = this.verCrop(roi, now);
+      lap();
+      if (!V) { this.scNo = false; return null; }
+      if (b.s >= SCOUT_SURE && P5.every(([x, y]) => this.verAt(V, px + x, py + y) >= VER_TWO)) yield { yes: b.h / g.H * 0.4 };
       let sg = this.segIn(roi, now, null, true);
       if (sg && this.segCover(sg, b) < 0.2) sg = null;
       lap();
-      // il punto dello sparo: anche tutto intorno deve essere corpo (sul bordo decide il calcolo)
-      const e = Math.max(2, 0.03 * Math.min(b.w, b.h)), P5 = [[0, 0], [e, 0], [-e, 0], [0, e], [0, -e]];
       const segYes = !!sg && P5.every(([x, y]) => onMask(sg, px + x, py + y, 0));
       // il segmentatore a volte non vede chi è vestito scuro: se il rilevatore è sicuro, per lo sparo
       // decide il secondo parere (ma quella sagoma non si tiene)
       if (!segYes && b.s < SCOUT_DARK) continue;
-      yield segYes && b.s >= SCOUT_SURE ? { yes: b.h / g.H * 0.4 } : 'seg';
-      // secondo parere sullo stesso ritaglio
-      const cr = this.drawCrop(roi, now, null, true);
-      let V = null, res = null;
-      try {
-        res = this.verModel.segment(this.ccan);
-        const m = res.confidenceMasks && res.confidenceMasks[VER_PERSON];
-        if (m) V = { d: m.getAsFloat32Array().slice(), w: m.width, h: m.height, x0: cr.x0, y0: cr.y0, side: cr.side };
-      } catch (e) {
-      } finally {
-        try { res && res.close && res.close(); } catch (e) {}
-      }
-      lap();
-      if (!V) { this.scNo = false; return null; }
       const yes = P5.every(([x, y]) => this.verAt(V, px + x, py + y) >= VER_TWO), r0 = b.h / g.H * 0.4;
       if (this.verAt(V, px, py) >= SCOUT_NO) this.scNo = false;
       if (!segYes) {
@@ -1582,6 +1659,8 @@ export class SagomaEngine {
         if (!sg || this.segCover(sg, b) < 0.2) continue;
         const e = Math.max(2, 0.03 * Math.min(b.w, b.h));
         if (![[0, 0], [e, 0], [-e, 0], [0, e], [0, -e]].every(([x, y]) => onMask(sg, px + x, py + y, 0))) continue;
+        // (mai provata come persona: decide il secondo parere in quel punto)
+        if (!(tr && this.human(tr, now)) && !this.humanAt(b, px, py, now)) continue;
         // testa: se lo scheletro di un attimo fa, portato qui, dice che il punto è sulla testa
         let head = false;
         const P = tr && tr.pose;
@@ -1661,6 +1740,12 @@ export class SagomaEngine {
       // il secondo parere: lì c'è davvero una persona? (il telefono in mano no: lo trova già il
       // modello degli oggetti)
       if (!h.phone && !this.verOk(tr, px, py, now, h.head || this.nearHead(tr, px, py), false, !!h.seg)) { this.diag = 'covered'; if (fast) this.fastWhy.push('coperto'); continue; }
+      // una sagoma mai provata (un peluche, un volante): vale solo se proprio lì è una persona
+      if (!this.human(tr, now)) {
+        const V = this.verMask(tr, now);
+        this.prove(tr, now);
+        if (!this.human(tr, now) && !this.humanAt(tr.box, px, py, now, V)) { this.diag = 'nohuman'; if (fast) this.fastWhy.push('non persona'); continue; }
+      }
       this.diag = 'hit';
       if (tr.pose) { const f = tr.pose.fr; this.shotDbg.push({ hitOf: tr.id, ver: this.lastVer, seen: this.lastSeen, head: [f.head.x, f.head.y, f.head.r].map(Math.round), S: [f.S.x, f.S.y].map(Math.round), Hp: [f.Hp.x, f.Hp.y].map(Math.round), fits: tr.pose.fits, hint: !!(this.hint && this.hint.get(tr.id)) }); }
       // se lo scheletro non si può calcolare (modello non caricato), non posso controllare il telefono
@@ -1779,6 +1864,7 @@ export class SagomaEngine {
       player: this.isPlayer(tr, now),
       verdict: this.verdict(tr, now),
       neg: tr.neg,
+      hu: this.human(tr, now),
       why: tr.why,
       pose: tr.pose ? { lm: tr.pose.lm, fr: tr.pose.fr, bb: tr.pose.bb, age: now - tr.pose.at, mask: !!tr.pose.mask } : null,
       seg: !!tr.seg,

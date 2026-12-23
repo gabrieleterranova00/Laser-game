@@ -10,8 +10,8 @@
 //  - "gps": basta colpire una persona; chi sia lo decide l'host con la posizione dei telefoni
 //    (chi non gioca non ha un telefono in partita in quella direzione, quindi non conta).
 
-import { SagomaEngine, mpLoad as mpLoadAt, rgbToLab, colorDist, chroma, median, sampleColor, bodyFrame, holdsPhone, PHONE_GRACE } from './sagoma.js?v=42';
-import { lumaHalf, register as regImg, bodyWeights, bodyOnly } from './register.js?v=42';
+import { SagomaEngine, mpLoad as mpLoadAt, rgbToLab, colorDist, chroma, median, sampleColor, bodyFrame, holdsPhone, PHONE_GRACE } from './sagoma.js?v=43';
+import { lumaHalf, register as regImg, bodyWeights, bodyOnly } from './register.js?v=43';
 
 export { rgbToLab, colorDist, chroma, bodyFrame, holdsPhone, PHONE_GRACE };
 
@@ -203,7 +203,7 @@ export class Vision {
     try {
       // le opzioni per le prove (?nofast, ?nomv, ?noshift) arrivano anche al thread a parte
       const q = new URLSearchParams(location.search), dq = ['nofast', 'nomv', 'noshift', 'slow'].filter(k => q.has(k)).map(k => '&' + k + (q.get(k) ? '=' + q.get(k) : '')).join('');
-      const w = new Worker(new URL('./sagoma-worker.js?v=42' + dq + (q.get('lag') ? '&lag=' + q.get('lag') : ''), import.meta.url), { type: 'module' });
+      const w = new Worker(new URL('./sagoma-worker.js?v=43' + dq + (q.get('lag') ? '&lag=' + q.get('lag') : ''), import.meta.url), { type: 'module' });
       w.onmessage = e => this.onSagoma(e.data);
       w.onerror = e => { console.warn('sagoma worker', e && e.message); this.sagomaHere(); };
       w.postMessage({ t: 'load', opts: SG_OPTS });
@@ -219,7 +219,7 @@ export class Vision {
   startLook() {
     if (this.lkW || NO_LOOK || !SEG_MODEL) return;
     try {
-      const w = new Worker(new URL('./sguardo-worker.js?v=42' + (q.get('slow') ? '&slow=' + q.get('slow') : ''), import.meta.url), { type: 'module' });
+      const w = new Worker(new URL('./sguardo-worker.js?v=43' + (q.get('slow') ? '&slow=' + q.get('slow') : ''), import.meta.url), { type: 'module' });
       w.onmessage = e => this.onLook(e.data);
       w.onerror = () => { this.lkOn = false; };
       w.postMessage({ t: 'load', opts: SG_OPTS });
@@ -233,7 +233,7 @@ export class Vision {
   startScout() {
     if (this.scW || NO_SCOUT || !VER_MODEL) return;
     try {
-      const w = new Worker(new URL('./sguardo-worker.js?v=42&sentinella', import.meta.url), { type: 'module' });
+      const w = new Worker(new URL('./sguardo-worker.js?v=43&sentinella', import.meta.url), { type: 'module' });
       w.onmessage = e => { const d = e.data; if (d.t === 'state') this.scOn = !!d.scout; else this.onLook(d); };
       w.onerror = () => { this.scOn = false; };
       w.postMessage({ t: 'load', opts: SG_OPTS, scout: true });
@@ -565,6 +565,8 @@ export class Vision {
     }
     this.live = L;
     const now = performance.now();
+    // la prova che è una persona vale anche per la sagoma rifatta dal secondo thread
+    for (const m of L.list) { const f = this.fast.get(m.id); if (f) f.hu = m.hu; }
     for (const m of L.list) {
       if (m.cap == null) m.cap = L.cap - (m.age || 0);
       if (m.boxCap == null) m.boxCap = L.cap - (m.seen || 0);
@@ -650,6 +652,8 @@ export class Vision {
       if (!v) continue;
       // una persona più vicina copre il punto ma non si può dire subito: decide il calcolo preciso
       // (non passo a chi le sta dietro)
+      // (non provata come persona: forse un oggetto, non nasconde chi c'è dietro)
+      if (it.stale === 'nohu') { stale = stale || 'nohu'; continue; }
       if (it.stale) { if (undecided(it.stale)) break; continue; }
       // incertezza (persona che si muove, errore del confronto, sagoma di riserva): vale solo se
       // anche a quella distanza tutto intorno è corpo; sul bordo decide il calcolo preciso
@@ -847,7 +851,7 @@ export class Vision {
       // del telefono che il giroscopio non ha visto
       const late = !reg && !body && L.cap - Math.max(m.boxCap != null ? m.boxCap : -1e9, mc) > 400;
       const maxAge = reg || body ? REG_MAX_AGE_MS : MAX_MAP_AGE_MS;
-      const stale = aage > maxAge || late ? 'old' : lost && aage > 120 ? 'turn' : u > Math.max(4, Math.min(bw, bh) * 0.25) ? (!reg && !body && turnPx * 0.5 > ua ? 'turn' : 'moving') : null;
+      const stale = !m.hu && !m.scout ? 'nohu' : aage > maxAge || late ? 'old' : lost && aage > 120 ? 'turn' : u > Math.max(4, Math.min(bw, bh) * 0.25) ? (!reg && !body && turnPx * 0.5 > ua ? 'turn' : 'moving') : null;
       return { m, age, dx, dy, z, u, stale, seg, reg: reg ? +reg.c.toFixed(2) : null, body: body ? +body.c.toFixed(2) : null, still: !!vr && !vr.x && !vr.y,
         why: `${m.id}:${Math.round(age)}ms ${reg ? 'reg' + reg.c.toFixed(2) + ' ' + Math.round(reg.dx) + ',' + Math.round(reg.dy) : S ? S.fail + (S.tw != null ? ' w' + S.tw.toFixed(2) : S.sd != null ? ' sd' + S.sd.toFixed(1) : '') : F.T ? '?' : 'noT'} ${body ? 'c' + body.c.toFixed(2) + ' ' + Math.round(body.dx) + ',' + Math.round(body.dy) : Bd ? 'c:' + Bd.fail : ''} v${vr ? 'r' : 's'}${(sp * 1000).toFixed(0)}${!reg && !body ? ' g' + (gyro ? dg.toFixed(1) : '-') : ''} ${by} u${u.toFixed(1)}${stale ? ' ' + stale : ''}` };
     });

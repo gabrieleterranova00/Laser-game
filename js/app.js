@@ -1,17 +1,17 @@
-import { Net } from './net.js?v=42';
-import { Host, loadSavedHost, clearSavedHost } from './host.js?v=42';
-import { Camera } from './camera.js?v=42';
-import { Vision, chroma, colorDist } from './detect.js?v=42';
-import { Drones } from './drones.js?v=42';
-import { WeaponView } from './weapon.js?v=42';
-import { Geo, makeKeys, seal } from './geo.js?v=42';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=42';
-import { Defuser } from './defuser.js?v=42';
-import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=42';
+import { Net } from './net.js?v=43';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=43';
+import { Camera } from './camera.js?v=43';
+import { Vision, chroma, colorDist } from './detect.js?v=43';
+import { Drones } from './drones.js?v=43';
+import { WeaponView } from './weapon.js?v=43';
+import { Geo, makeKeys, seal } from './geo.js?v=43';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=43';
+import { Defuser } from './defuser.js?v=43';
+import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=43';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, teamMode,
   HEAD_MULT, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js?v=42';
+} from './data.js?v=43';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -1657,7 +1657,7 @@ function hitRetract(sh, why) {
   if (sh.o) optimUndo(sh.t.id, sh.o);
   else undoDmg(sh.key, sh.dmg);
   A.noHitAt = performance.now();
-  popMsg(`Annullato: ${why === 'covered' ? 'coperto da un oggetto' : 'fuori dalla sagoma'}`, '#c9d2dc');
+  popMsg(`Annullato: ${why === 'covered' ? 'coperto da un oggetto' : why === 'nohuman' ? 'non è una persona' : 'fuori dalla sagoma'}`, '#c9d2dc');
   return true;
 }
 
@@ -1726,7 +1726,7 @@ function sagomaResult(aim, s) {
   const old = !s.early && q.ageMs > (q.reg != null && q.still ? STILL_KEEP_MS : STALE_KEEP_MS);
   // la sagoma di riserva (senza scheletro) vale solo se il calcolo preciso non la smentisce: se
   // trova la persona ma non riesce a darle una sagoma lì, si annulla
-  if (diag === 'outside' || diag === 'covered' || (q.seg && diag === 'noshape') || (diag === 'noperson' && old)) {
+  if (diag === 'outside' || diag === 'covered' || diag === 'nohuman' || (q.seg && diag === 'noshape') || (diag === 'noperson' && old)) {
     if (hitRetract(sh, diag)) { s.final = 'undone'; return; }
   }
   s.final = 'hit';
@@ -1875,7 +1875,7 @@ function testStat(a, info, s) {
   if (s.final === 'miss' && !hitboxOn()) popMsg(`${XRAY_WHY[info.diag] || 'Mancato'} · ${T.totalMs} ms`, '#ffc940');
 }
 
-// la sentinella nell'ultimo sparo: dallo sparo alla risposta (rilevatore + segmentatore + secondo parere)
+// la sentinella nell'ultimo sparo: dallo sparo alla risposta (rilevatore + secondo parere + segmentatore)
 function scoutTxt() {
   const c = vision.scLast;
   return c ? ` · sentinella ${c.ms} ms (${c.T.map((t, i) => t - (c.T[i - 1] || 0)).join('+')})` : '';
@@ -1917,7 +1917,7 @@ function shotLog(a, info, s) {
 function hitboxOn() {
   return vision.mode === 'sagoma' && ((A.xrayOn && A.camMode === 'practice') || (DBG_HITBOX && A.camMode === 'game'));
 }
-const STALE_TXT = { old: 'immagine vecchia', turn: 'telefono girato', moving: 'si muove', edge: 'sul bordo', seg: 'sagoma di riserva', zoom: 'telefono capovolto', nomap: 'nessuna sagoma ancora', none: 'nessuna sagoma lì', off: 'spento' };
+const STALE_TXT = { nohu: 'non sembra una persona', old: 'immagine vecchia', turn: 'telefono girato', moving: 'si muove', edge: 'sul bordo', seg: 'sagoma di riserva', zoom: 'telefono capovolto', nomap: 'nessuna sagoma ancora', none: 'nessuna sagoma lì', off: 'spento' };
 
 // Modalità Hitbox: le sagome esatte che usa il colpo immediato, ognuna dove si prevede che sia
 // adesso (spostata di quanto la persona si muove): celle (verde corpo, giallo testa; nella prova
@@ -2956,7 +2956,7 @@ window.addEventListener('beforeunload', () => {
 // ---------------------------------------------------------------- versione
 // Il telefono tiene in memoria la pagina per un po': se online c'è una versione più nuova, la
 // ricarico con un indirizzo diverso, così arriva quella giusta. Mai durante una partita.
-const APP_VERSION = 42;
+const APP_VERSION = 43;
 async function checkUpdate() {
   if (A.camMode || A.room) return;
   try {
