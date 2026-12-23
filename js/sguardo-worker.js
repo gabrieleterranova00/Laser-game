@@ -2,9 +2,9 @@
 // completo (sagoma-worker.js: ricerca, scheletri, secondo parere) su un telefono caldo può metterci
 // anche un secondo; qui gira solo il segmentatore, molto più leggero, sulla persona già trovata, e
 // non deve aspettare l'altro.
-// Un'altra copia (load con scout) fa la sentinella: quando sotto il mirino non c'è nessuna sagoma nota,
-// cerca lì chi è appena comparso (SagomaEngine.scoutSteps), senza aspettare il riconoscimento completo.
-// Messaggi: { t: 'scout', id, bmp, g, cap, px, py, shot } → { t: 'scout', id, cap, ms, map }
+// Un'altra copia (load con scout) fa la sentinella: a ogni sparo non ancora deciso cerca chi c'è proprio
+// lì (SagomaEngine.scoutSteps), senza aspettare il riconoscimento completo.
+// Messaggi: { t: 'scout', id, bmp, g, cap, px, py, judge } → { t: 'scout', id, cap, map, yes, no, part }
 // Messaggi: { t: 'load', opts } · { t: 'look', id, bmp, g, cap, q } (q: vedi SagomaEngine.refresh)
 // Risposte: { t: 'state', seg } · { t: 'look', id, cap, ms, map }
 import { SagomaEngine } from './sagoma.js?v=40';
@@ -30,7 +30,7 @@ self.onmessage = e => {
   }
   // una ricerca per uno sparo più nuovo sostituisce quella di prima (la sua sagoma vale anche per
   // gli spari di un attimo fa)
-  if (d.t === 'scout' && !d.judge) for (let i = queue.length - 1; i >= 0; i--) if (queue[i].t === 'scout' && !queue[i].judge) { const o = queue.splice(i, 1)[0]; try { o.bmp.close(); } catch (err) {} self.postMessage({ t: 'scout', id: o.id, cap: o.cap, ms: 0, map: null }); }
+  if (d.t === 'scout' && !d.judge) for (let i = queue.length - 1; i >= 0; i--) if (queue[i].t === 'scout' && !queue[i].judge) { const o = queue.splice(i, 1)[0]; try { o.bmp.close(); } catch (err) {} self.postMessage({ t: 'scout', id: o.id, cap: o.cap, map: null }); }
   queue.push(d);
   if (!busy) run();
 };
@@ -50,23 +50,20 @@ async function run() {
     let i = queue.length - 1;
     while (i > 0 && !queue[i].shot) i--;
     const d = queue.splice(i, 1)[0];
-    const t0 = performance.now();
     let map = null, no = false;
     if (d.t === 'scout') {
       try {
-        const it = eng.scoutSteps(d.bmp, d.g, d.px, d.py, d.shot);
+        const it = eng.scoutSteps(d.bmp, d.g, d.px, d.py);
         for (;;) {
           const r = it.next();
-          if (r.done) { map = r.value || null; no = !!d.shot && eng.scNo && !(map && map.yes); break; }
+          if (r.done) { map = r.value || null; no = eng.scNo && !(map && map.yes); break; }
           // primo sì per lo sparo (rilevatore e segmentatore): il colpo si può già vedere
-          if (d.shot && r.value.yes) self.postMessage({ t: 'scout', id: d.id, cap: d.cap, part: true, yes: r.value.yes });
+          if (r.value.yes) self.postMessage({ t: 'scout', id: d.id, cap: d.cap, part: true, yes: r.value.yes });
           await new Promise(q => setTimeout(q, 0));
-          // è arrivato uno sparo: la ricerca di sempre lascia il posto
-          if (!d.shot && queue.some(q => q.shot)) { it.return(); break; }
         }
       } catch (err) { console.warn('sentinella', err); }
       try { d.bmp.close(); } catch (err) {}
-      self.postMessage({ t: 'scout', id: d.id, cap: d.cap, ms: performance.now() - t0, map: map && map.data ? map : null, yes: map ? map.yes : 0, no, why: eng.scWhy, T: eng.scT }, map && map.data ? [map.data.buffer] : []);
+      self.postMessage({ t: 'scout', id: d.id, cap: d.cap, map: map && map.data ? map : null, yes: map ? map.yes : 0, no }, map && map.data ? [map.data.buffer] : []);
       continue;
     }
     look(d);

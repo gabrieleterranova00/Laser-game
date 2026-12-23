@@ -50,17 +50,15 @@ const NO_PEEK = q.has('nopeek');
 // ?nolook: senza il secondo thread che tiene fresca la sagoma sotto il mirino
 const NO_LOOK = q.has('nolook');
 // ogni quanto la rifà, e per quanto vale la sagoma completa da cui parte
-// ?noscout: senza la sentinella (cerca subito chi compare sotto il mirino)
+// ?noscout: senza la sentinella (allo sparo cerca subito chi è appena comparso lì)
 const NO_SCOUT = q.has('noscout');
-// ?noscpre: la sentinella guarda solo allo sparo, non di continuo
-const NO_SCPRE = q.has('noscpre');
 // un sì della sentinella: chi è (giocatore o no) lo dice il controllo del telefono, come sempre
 const SCOUT_AIM = r => ({ pid: null, track: 0, head: false, player: false, verdict: 'unknown', r, labs: null, how: 'scout' });
 // quanto si aspetta al massimo il suo parere prima di chiudere un colpo
 const JUDGE_MS = 700;
 // persona più bassa di un terzo dello schermo (r = altezza × 0,4): la sentinella può non vederla
 const FAR_R = 0.14;
-const SCOUT_MS = 120, SCOUT_KEEP_MS = 1500;
+const SCOUT_KEEP_MS = 1500;
 const LOOK_MS = 100, ANC_MAX_MS = 4000;
 const LOOSE_MS = 350, SETTLE_MS = 700, SHOWN_MS = 1200, GIVEUP_MS = 1500;
 // miniature larghe così (pixel)
@@ -139,14 +137,10 @@ export class Vision {
     this.lkMs = 30;
     this.fast = new Map();
     this.lkReq = new Map();
-    // sentinella: pronta, ultima sagoma trovata, ultima ricerca
+    // sentinella: il suo thread, pronta, ultima sagoma trovata
     this.scW = null;
     this.scOn = false;
     this.scMap = null;
-    this.scBusy = false;
-    this.scAt = 0;
-    this.scMs = 150;
-    this.lkMiss = 0;
     this.mlMs = 0;
     this.mlFps = 0;
     this._mlAt = 0;
@@ -270,7 +264,7 @@ export class Vision {
   // Rifà la sagoma della persona sotto il mirino (o sotto lo sparo R) sull'immagine di adesso, col
   // solo segmentatore: pochi millisecondi invece di centinaia. Parte dall'ultima sagoma calcolata bene.
   sgLook(R = null) {
-    if (!this.lkOn || this.mode !== 'sagoma' || (!this.live && !this.scOn)) return;
+    if (!this.lkOn || !this.live || this.mode !== 'sagoma') return;
     const now = performance.now();
     if (!R) {
       if (this.lkBusy && now - this.lkAt < 1500) return;
@@ -278,7 +272,7 @@ export class Vision {
     }
     const T0 = R ? this.shotTarget(R) : this.nowTarget(now);
     const V = this.liveView(true, T0);
-    if (!V) { this.sgScout(R, T0); return; }
+    if (!V) return;
     const g = R ? R.g : T0.g, px = R ? R.px : g.W / 2, py = R ? R.py : g.H / 2;
     let best = null;
     for (const it of V.list) {
@@ -293,8 +287,7 @@ export class Vision {
       const k = d - 0.001 * bw * bh / Math.max(1, g.W);
       if (!best || k < best.k) best = { k, it, m, anc, box, u };
     }
-    // sotto il mirino nessuna sagoma nota (o quella che c'era non si ritrova): chi è comparso lì?
-    if (!best || this.lkMiss === best.m.id || R) { this.lkMiss = 0; this.sgScout(R, T0); if (!R || !best) return; }
+    if (!best) return;
     const { it, m, anc, box, u } = best;
     // ha già una sagoma completa, recente e ritrovata con precisione (chi sta fermo, chi è lontano):
     // quella del segmentatore sarebbe meno precisa
@@ -312,25 +305,15 @@ export class Vision {
     createImageBitmap(this.cam.video).then(bmp => this.lkW.postMessage({ t: 'look', id, cap, bmp, g, q, shot: !!R }, [bmp])).catch(() => { if (!R) this.lkBusy = false; });
   }
 
-  // La sentinella: il secondo thread cerca da solo una persona sotto il mirino (o sotto lo sparo R),
-  // sull'immagine di adesso, mentre il riconoscimento completo fa altro (vedi SagomaEngine.scoutSteps)
-  sgScout(R, T0) {
+  // La sentinella: un thread tutto suo cerca una persona proprio dove è andato lo sparo R, sulla sua
+  // immagine, mentre il riconoscimento completo fa altro (vedi SagomaEngine.scoutSteps)
+  sgScout(R) {
     if (!this.scOn) return;
-    const now = performance.now();
-    if (!R) {
-      if (NO_SCPRE) return;
-      if (this.scBusy && now - this.scAt < 2000) return;
-      if (now - this.scAt < Math.max(SCOUT_MS, this.scMs * 1.5)) return;
-      this.scBusy = true;
-      this.scAt = now;
-    }
-    const g = R ? R.g : T0.g, cap = R ? R.cap : now, px = R ? R.px : g.W / 2, py = R ? R.py : g.H / 2;
-    if (!R) this.keepFrame(cap, g, T0.thumb(g.k));
     const id = ++this.reqId;
-    if (R) R.scWait = true;
-    createImageBitmap(this.cam.video).then(bmp => this.scW.postMessage({ t: 'scout', id, cap, bmp, g, px, py, shot: !!R }, [bmp])).catch(() => { if (!R) this.scBusy = false; else R.scWait = false; });
-    this.lkReq.set(id, { scout: true, g, R });
+    R.scWait = true;
+    this.lkReq.set(id, { scout: true, g: R.g, R });
     if (this.lkReq.size > 40) this.lkReq.delete(this.lkReq.keys().next().value);
+    createImageBitmap(this.cam.video).then(bmp => this.scW.postMessage({ t: 'scout', id, cap: R.cap, bmp, g: R.g, px: R.px, py: R.py }, [bmp])).catch(() => { R.scWait = false; });
   }
 
   // un colpo già mostrato che il calcolo vorrebbe annullare: decide la sentinella sulla sua immagine
@@ -339,23 +322,20 @@ export class Vision {
     R.bmpJ = null;
     R.scWait = true;
     this.lkReq.set(id, { scout: true, g: R.g, R });
-    p.then(bmp => this.scW.postMessage({ t: 'scout', id, cap: R.cap, bmp, g: R.g, px: R.px, py: R.py, shot: true, judge: true }, [bmp])).catch(() => { R.over = true; R.finish(R.heldD); });
+    p.then(bmp => this.scW.postMessage({ t: 'scout', id, cap: R.cap, bmp, g: R.g, px: R.px, py: R.py, judge: true }, [bmp])).catch(() => { R.over = true; R.finish(R.heldD); });
   }
 
   onScout(d, r) {
     const R = r.R;
-    if (R && d.yes) {
+    if (d.yes) {
       // rilevatore e segmentatore d'accordo in quel punto dell'immagine dello sparo: il colpo si vede
       if (!R.end && !R.shown) { R.shown = true; R.aimR = d.yes; if (R.info.onEarly) R.info.onEarly(SCOUT_AIM(d.yes), 0); }
       if (d.part) return;
       R.sure = SCOUT_AIM(d.yes);
     }
-    if (R && d.no) R.no = true;
-    if (R) { R.scWait = false; this.lkReq.delete(d.id); if (R.held && !R.end) { R.over = true; R.finish(R.heldD); } }
-    if (!r.R) this.scBusy = false;
-    (window.__sc = window.__sc || []).push({ cap: d.cap, at: performance.now(), shot: !!r.R, map: !!d.map, why: d.why, T: d.T && d.T.map(Math.round), ms: Math.round(d.ms) });
-    this.scN = (this.scN || 0) + 1; if (d.map) this.scF = (this.scF || 0) + 1; if (r.R) this.scS = (this.scS || 0) + 1;
-    if (d.ms > 20) this.scMs = this.scMs * 0.7 + d.ms * 0.3;
+    if (d.no) R.no = true;
+    R.scWait = false;
+    if (R.held && !R.end) { R.over = true; R.finish(R.heldD); }
     if (!d.map || (this.scMap && this.scMap.cap > d.cap)) return;
     const g = r.g;
     // chi è (giocatore o no) non si sa ancora: lo decide il controllo del telefono, come sempre
@@ -371,7 +351,7 @@ export class Vision {
     if (r.scout) { this.onScout(d, r); return; }
     if (!r.R) this.lkBusy = false;
     this.lkMs = this.lkMs * 0.7 + d.ms * 0.3;
-    if (!d.map) { this.lkMiss = r.m.id; return; }
+    if (!d.map) return;
     const { m, A, dx, dy, box, head } = r, was = this.fast.get(m.id);
     if (was && was.cap > d.cap) { if (r.R) this.sgEarly({ ...m, ...d.map, cap: d.cap, boxCap: d.cap, age: 0, seen: 0, box, head, ver: false, anc: { m: A, dx, dy } }); return; }
     this.fast.set(m.id, { ...m, ...d.map, cap: d.cap, boxCap: d.cap, age: 0, seen: 0, box, head, ver: false, anc: { m: A, dx, dy } });
@@ -974,7 +954,8 @@ export class Vision {
         R.sent = true;
         this.sgW.postMessage({ t: 'peek', id: R.id, px, py, tol, xray: R.xray, hint, cap, bmp: b, g, look: !R.shown && !NO_PEEK }, [b]);
       });
-      if (!R.shown) this.sgLook(R);
+      // non ancora deciso: la sentinella e, se lì c'è una sagoma nota, il secondo thread
+      if (!R.shown) { this.sgScout(R); this.sgLook(R); }
       this.sgPump();
       // chi non è ancora deciso dopo un po' si decide con quello che c'è, senza aspettare il suo turno
       for (const ms of [LOOSE_MS, SETTLE_MS, SHOWN_MS, GIVEUP_MS]) setTimeout(() => { if (!R.end) { this.sgSettle(); this.sgPump(); } }, ms + 5);

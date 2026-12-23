@@ -1459,13 +1459,12 @@ export class SagomaEngine {
     return { x0, y0, step: st, cols, rows, data };
   }
 
-  // La sentinella (sguardo-worker.js): cerca chi è appena comparso intorno al punto (px, py), senza
-  // aspettare il riconoscimento completo. Guarda solo il quadrato alto come lo schermo lì intorno. Per
-  // dire "persona" devono essere d'accordo in tre: il rilevatore, il segmentatore e il secondo parere;
-  // la sagoma è solo dove segmentatore e secondo parere coincidono. A passi: tra uno e l'altro si può
-  // smettere (è arrivato uno sparo). shot: il punto deve essere nel riquadro; se no basta vicino.
-  // Risposta: la mappa (come hitMaps, senza testa), o null
-  *scoutSteps(src, g, px, py, shot) {
+  // La sentinella (sguardo-worker.js): c'è una persona proprio nel punto (px, py) dello sparo? Cerca solo
+  // nel quadrato alto come lo schermo lì intorno, senza aspettare il riconoscimento completo. Per un sì
+  // pieno devono essere d'accordo in tre: rilevatore, segmentatore e secondo parere; la sagoma è solo
+  // dove segmentatore e secondo parere coincidono. Dopo i primi due dà già un primo sì (yield { yes }).
+  // Risposta: { yes, … la mappa come hitMaps, senza testa } o null; this.scNo: lì di sicuro nessuno
+  *scoutSteps(src, g, px, py) {
     if (this.personState !== 'ready' || this.segState !== 'ready' || this.verState !== 'ready') return null;
     this.src = src;
     this.g = g;
@@ -1479,17 +1478,16 @@ export class SagomaEngine {
     zc.scale(g.k * s2, g.k * s2);
     zc.drawImage(src, -g.vw / 2, -g.vh / 2, g.vw, g.vh);
     const off = b => Math.hypot(Math.max(b.x - px, px - b.x - b.w, 0), Math.max(b.y - py, py - b.y - b.h, 0));
-    const C = (this.detectIn(this.zcan, now, x0, y0, 1 / s2, ZIN) || []).filter(d => d.c === 'person' && d.s >= SCOUT_SCORE && off(d) <= d.w * (shot ? 0.04 : 0.5));
+    this.scNo = false;
+    const D = this.detectIn(this.zcan, now, x0, y0, 1 / s2, ZIN);
+    if (!D) return null;
+    const C = D.filter(d => d.c === 'person' && d.s >= SCOUT_SCORE && off(d) <= d.w * 0.04);
     // no: lì non c'è nessuno di sicuro (nessuna persona trovata, o il secondo parere dice di no)
     this.scNo = true;
-    this.scWhy = 'nodet'; const T1 = performance.now(); this.scT = [T1 - now];
+    // prima chi ha il punto addosso, poi il più grande (il più vicino)
     C.sort((a, b) => (off(a) > 0) - (off(b) > 0) || b.w * b.h - a.w * a.h);
-    for (const b of C.slice(0, shot ? 2 : 1)) {
-      this.scWhy = 'seg' + b.s.toFixed(2);
+    for (const b of C.slice(0, 2)) {
       yield 'det';
-      // (tra un passo e l'altro il motore può aver guardato un'altra immagine)
-      this.src = src;
-      this.g = g;
       const roi = { cx: b.x + b.w / 2, cy: b.y + b.h / 2, side: Math.max(b.w, b.h) * 1.22 };
       let sg = this.segIn(roi, now, null, true);
       if (sg && this.segCover(sg, b) < 0.2) sg = null;
@@ -1498,13 +1496,10 @@ export class SagomaEngine {
       const segYes = !!sg && P5.every(([x, y]) => onMask(sg, px + x, py + y, 0));
       // il segmentatore a volte non vede chi è vestito scuro: se il rilevatore è sicuro, per lo sparo
       // decide il secondo parere (ma quella sagoma non si tiene)
-      if (shot ? !segYes && b.s < SCOUT_DARK : !sg) continue;
-      this.scWhy = 'ver' + b.s.toFixed(2); this.scT.push(performance.now() - now);
+      if (!segYes && b.s < SCOUT_DARK) continue;
       yield segYes && b.s >= SCOUT_SURE ? { yes: b.h / g.H * 0.4 } : 'seg';
-      this.src = src;
-      this.g = g;
-      const cr = this.drawCrop(roi, now, null, true);
       // secondo parere sullo stesso ritaglio
+      const cr = this.drawCrop(roi, now, null, true);
       let V = null, res = null;
       try {
         res = this.verModel.segment(this.ccan);
@@ -1514,10 +1509,13 @@ export class SagomaEngine {
       } finally {
         try { res && res.close && res.close(); } catch (e) {}
       }
-      if (!V) return null;
-      const yes = !!shot && P5.every(([x, y]) => this.verAt(V, px + x, py + y) >= VER_TWO), r0 = b.h / g.H * 0.4;
-      if (shot && !segYes) { this.scWhy = 'scuro' + b.s.toFixed(2) + ' ' + this.verAt(V, px, py).toFixed(2); if (P5.every(([x, y]) => this.verAt(V, px + x, py + y) >= VER_ALONE)) return { yes: r0 }; if (this.verAt(V, px, py) >= SCOUT_NO) this.scNo = false; continue; }
-      if (shot && this.verAt(V, px, py) >= SCOUT_NO) this.scNo = false;
+      if (!V) { this.scNo = false; return null; }
+      const yes = P5.every(([x, y]) => this.verAt(V, px + x, py + y) >= VER_TWO), r0 = b.h / g.H * 0.4;
+      if (this.verAt(V, px, py) >= SCOUT_NO) this.scNo = false;
+      if (!segYes) {
+        if (P5.every(([x, y]) => this.verAt(V, px + x, py + y) >= VER_ALONE)) return { yes: r0 };
+        continue;
+      }
       const X0 = Math.max(0, b.x - b.w * 0.04), Y0 = Math.max(0, b.y - b.h * 0.04), X1 = Math.min(g.W, b.x + b.w * 1.04), Y1 = Math.min(g.H, b.y + b.h * 1.04);
       const step = Math.max(3, Math.ceil(Math.max(X1 - X0, Y1 - Y0) / 110)), cols = Math.ceil((X1 - X0) / step), rows = Math.ceil((Y1 - Y0) / step);
       if (cols < 1 || rows < 1) continue;
@@ -1527,7 +1525,6 @@ export class SagomaEngine {
         const x = X0 + (c + 0.5) * step, y = Y0 + (r + 0.5) * step;
         if (onMask(sg, x, y, 0) && this.verAt(V, x, y) >= VER_TWO) { data[r * cols + c] = 1; n++; }
       }
-      this.scWhy = 'n' + (n / cols / rows).toFixed(2) + (shot ? (this.verAt(V, px, py)).toFixed(2) : ''); this.scT.push(performance.now() - now);
       if (n < 12 || n < cols * rows * 0.12) continue;
       return { x0: X0, y0: Y0, step, cols, rows, data, box: { x: b.x, y: b.y, w: b.w, h: b.h }, score: b.s, r: r0, yes: yes ? r0 : 0 };
     }
