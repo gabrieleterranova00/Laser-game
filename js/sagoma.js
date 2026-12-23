@@ -36,6 +36,10 @@ const VER_MIN = VER_Q.has('vermin') ? +VER_Q.get('vermin') : 0;
 const VER_BLIND = VER_Q.has('verblind') ? +VER_Q.get('verblind') : 0.12;
 const VER_FURN = [9, 11, 18];
 const VER_LEV = VER_Q.has('verlev') ? +VER_Q.get('verlev') : 0;
+// quanto deve essere sicuro il rilevatore per la sentinella (poi servono anche gli altri due)
+const SCOUT_SCORE = +VER_Q.get('scoutmin') || 0.35;
+// ...e per mostrare già il colpo appena anche il segmentatore è d'accordo
+const SCOUT_SURE = 0.45;
 const SCAN_MS = 120; // ogni quanto cerco le persone
 // Lente sul mirino: oltre all'immagine intera, il rilevatore guarda ingrandita la zona dove si spara
 // (lati in frazioni del lato corto dello schermo). Chi è lontano nell'immagine intera è alto pochi
@@ -1449,6 +1453,66 @@ export class SagomaEngine {
     // deve essere proprio lei: buona parte della sagoma di allora (quella ancora sullo schermo)
     if (n < (was - out) * 0.5 || n < 12) return null;
     return { x0, y0, step: st, cols, rows, data };
+  }
+
+  // La sentinella (sguardo-worker.js): cerca chi è appena comparso intorno al punto (px, py), senza
+  // aspettare il riconoscimento completo. Guarda solo il quadrato alto come lo schermo lì intorno. Per
+  // dire "persona" devono essere d'accordo in tre: il rilevatore, il segmentatore e il secondo parere;
+  // la sagoma è solo dove segmentatore e secondo parere coincidono. A passi: tra uno e l'altro si può
+  // smettere (è arrivato uno sparo). shot: il punto deve essere nel riquadro; se no basta vicino.
+  // Risposta: la mappa (come hitMaps, senza testa), o null
+  *scoutSteps(src, g, px, py, shot) {
+    if (this.personState !== 'ready' || this.segState !== 'ready' || this.verState !== 'ready') return null;
+    this.src = src;
+    this.g = g;
+    const now = performance.now(), side = Math.min(g.W, g.H), x0 = px - side / 2, y0 = py - side / 2, s2 = ZIN / side;
+    const zc = this.zctx;
+    zc.setTransform(1, 0, 0, 1, 0, 0);
+    zc.fillStyle = '#000';
+    zc.fillRect(0, 0, ZIN, ZIN);
+    zc.translate((g.W / 2 - x0) * s2, (g.H / 2 - y0) * s2);
+    zc.rotate(-g.rot * Math.PI / 180);
+    zc.scale(g.k * s2, g.k * s2);
+    zc.drawImage(src, -g.vw / 2, -g.vh / 2, g.vw, g.vh);
+    const off = b => Math.hypot(Math.max(b.x - px, px - b.x - b.w, 0), Math.max(b.y - py, py - b.y - b.h, 0));
+    const C = (this.detectIn(this.zcan, now, x0, y0, 1 / s2, ZIN) || []).filter(d => d.c === 'person' && d.s >= SCOUT_SCORE && off(d) <= d.w * (shot ? 0.04 : 0.5));
+    this.scWhy = 'nodet'; const T1 = performance.now(); this.scT = [T1 - now];
+    C.sort((a, b) => (off(a) > 0) - (off(b) > 0) || b.w * b.h - a.w * a.h);
+    for (const b of C.slice(0, shot ? 2 : 1)) {
+      this.scWhy = 'seg' + b.s.toFixed(2);
+      yield 'det';
+      const sg = this.segIn({ cx: b.x + b.w / 2, cy: b.y + b.h / 2, side: Math.max(b.w, b.h) * 1.22 }, now, null, true);
+      if (!sg || this.segCover(sg, b) < 0.2) continue;
+      // il punto dello sparo: anche tutto intorno deve essere corpo (sul bordo decide il calcolo)
+      const e = Math.max(2, 0.03 * Math.min(b.w, b.h)), P5 = [[0, 0], [e, 0], [-e, 0], [0, e], [0, -e]];
+      if (shot && !P5.every(([x, y]) => onMask(sg, px + x, py + y, 0))) continue;
+      this.scWhy = 'ver' + b.s.toFixed(2); this.scT.push(performance.now() - now);
+      yield b.s >= SCOUT_SURE ? { yes: b.h / g.H * 0.4 } : 'seg';
+      // secondo parere sullo stesso ritaglio
+      let V = null, res = null;
+      try {
+        res = this.verModel.segment(this.ccan);
+        const m = res.confidenceMasks && res.confidenceMasks[VER_PERSON];
+        if (m) V = { d: m.getAsFloat32Array().slice(), w: m.width, h: m.height, x0: sg.x0, y0: sg.y0, side: sg.side };
+      } catch (e) {
+      } finally {
+        try { res && res.close && res.close(); } catch (e) {}
+      }
+      if (!V) return null;
+      const X0 = Math.max(0, b.x - b.w * 0.04), Y0 = Math.max(0, b.y - b.h * 0.04), X1 = Math.min(g.W, b.x + b.w * 1.04), Y1 = Math.min(g.H, b.y + b.h * 1.04);
+      const step = Math.max(3, Math.ceil(Math.max(X1 - X0, Y1 - Y0) / 110)), cols = Math.ceil((X1 - X0) / step), rows = Math.ceil((Y1 - Y0) / step);
+      if (cols < 1 || rows < 1) continue;
+      const data = new Uint8Array(cols * rows);
+      let n = 0;
+      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+        const x = X0 + (c + 0.5) * step, y = Y0 + (r + 0.5) * step;
+        if (onMask(sg, x, y, 0) && this.verAt(V, x, y) >= VER_TWO) { data[r * cols + c] = 1; n++; }
+      }
+      this.scWhy = 'n' + (n / cols / rows).toFixed(2) + (shot ? (this.verAt(V, px, py)).toFixed(2) : ''); this.scT.push(performance.now() - now);
+      if (n < 12 || n < cols * rows * 0.12) continue;
+      return { x0: X0, y0: Y0, step, cols, rows, data, box: { x: b.x, y: b.y, w: b.w, h: b.h }, score: b.s, r: b.h / g.H * 0.4, yes: !!shot && P5.every(([x, y]) => this.verAt(V, px + x, py + y) >= VER_TWO) };
+    }
+    return null;
   }
 
   // Risposta rapida a uno sparo (un calcolo piccolo invece di cinque-dieci grandi): nel punto (px, py)

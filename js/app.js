@@ -1685,6 +1685,8 @@ function sagomaResult(aim, s) {
     return;
   }
   if (sh.undone) return;
+  // confermato dalla sentinella, che non distingue la testa: vale quella del colpo già mostrato
+  if (aim && aim.how === 'scout') aim = { ...sh.aim, ...(aim.track ? { track: aim.track, verdict: aim.verdict, player: aim.player } : {}) };
   if (aim) {
     const who = whoIsIt(aim);
     const t = who.t || null;
