@@ -1,17 +1,17 @@
-import { Net } from './net.js?v=47';
-import { Host, loadSavedHost, clearSavedHost } from './host.js?v=47';
-import { Camera } from './camera.js?v=47';
-import { Vision, chroma, colorDist } from './detect.js?v=47';
-import { Drones } from './drones.js?v=47';
-import { WeaponView } from './weapon.js?v=47';
-import { Geo, makeKeys, seal } from './geo.js?v=47';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=47';
-import { Defuser } from './defuser.js?v=47';
-import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=47';
+import { Net } from './net.js?v=48';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=48';
+import { Camera } from './camera.js?v=48';
+import { Vision, chroma, colorDist } from './detect.js?v=48';
+import { Drones } from './drones.js?v=48';
+import { WeaponView } from './weapon.js?v=48';
+import { Geo, makeKeys, seal } from './geo.js?v=48';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=48';
+import { Defuser } from './defuser.js?v=48';
+import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=48';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, teamMode,
   HEAD_MULT, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js?v=47';
+} from './data.js?v=48';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -3024,7 +3024,7 @@ window.addEventListener('beforeunload', () => {
 // ---------------------------------------------------------------- versione
 // Il telefono tiene in memoria la pagina per un po': se online c'è una versione più nuova, la
 // ricarico con un indirizzo diverso, così arriva quella giusta. Mai durante una partita.
-const APP_VERSION = 47;
+const APP_VERSION = 48;
 async function checkUpdate() {
   if (A.camMode || A.room) return;
   try {
@@ -3040,7 +3040,7 @@ async function checkUpdate() {
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && A.view === 'home') checkUpdate(); });
 {
   const ver = $('#app-ver');
-  if (ver) ver.textContent = 'Versione ' + APP_VERSION;
+  if (ver) ver.textContent = 'Versione ' + APP_VERSION + (vision.eyeCrash ? ` · l'occhio ha chiuso la pagina: ${vision.eyeCrash}` : '');
   if (IS_IOS && !IS_APP) $('#btn-full').hidden = false;
 }
 

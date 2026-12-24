@@ -29,6 +29,11 @@ const same = (a, b) => inter(a, b) / Math.max(1, Math.min(a.w * a.h, b.w * b.h))
 const STORE = 'fotone-occhio-2', MB = 20.35e6;
 const MODELS = { half: ['m16', 'm32'], full: ['m32'] };
 
+// A che punto era l'occhio, scritto sul telefono: se la pagina si chiude da sola (memoria finita) nessun
+// errore arriva mai, e alla riapertura questa è l'unica traccia
+const TRACE = 'fotone:occhio-traccia';
+const trace = s => { try { if (s) localStorage.setItem(TRACE, s); else localStorage.removeItem(TRACE); } catch (e) {} };
+
 export const Occhio = {
   // stato: 'off' | 'loading' | 'ready' | 'failed'
   eyeInit() {
@@ -39,7 +44,17 @@ export const Occhio = {
     this.eyeEp = '';
     this.eyeDown = null;
     this.eyeClear();
+    // la volta scorsa la pagina si è chiusa mentre l'occhio lavorava: stavolta si gioca senza
+    this.eyeCrash = '';
+    this.eyeStage = '';
+    try { this.eyeCrash = localStorage.getItem(TRACE) || ''; } catch (e) {}
+    trace('');
+    // uscire o cambiare app non è un crash
+    addEventListener('pagehide', () => trace(''));
+    addEventListener('pageshow', () => trace(this.eyeStage));
+    document.addEventListener('visibilitychange', () => trace(document.hidden ? '' : this.eyeStage));
   },
+  eyeNote(s) { this.eyeStage = s; if (!document.hidden) trace(s); },
   // Scarica il modello giusto per questo telefono, già dalla schermata iniziale. Restituisce il nome
   eyeFetch() {
     if (this.eyeFile) return this.eyeFile;
@@ -81,20 +96,24 @@ export const Occhio = {
   eyeStart(wasm, done) {
     if (this.eyeState === 'loading' || this.eyeState === 'ready') return;
     this.eyeState = 'loading';
+    this.eyeLooks = 0;
     this.eyeMax = wasm ? +new URLSearchParams(location.search).get('occhiomax') || Infinity : SLOW_MS;
-    const end = (ok, why) => { if (this.eyeState !== 'loading') return; this.eyeState = ok ? 'ready' : 'failed'; this.eyeWhy = why || ''; if (!ok) this.eyeStop(why); done(ok); };
+    const end = (ok, why) => { if (this.eyeState !== 'loading') return; this.eyeState = ok ? 'ready' : 'failed'; this.eyeWhy = why || ''; if (ok) this.eyeNote('appena acceso'); else this.eyeStop(why); done(ok); };
     try {
+      if (this.eyeCrash) { end(false, `pagina chiusa: ${this.eyeCrash}`); return; }
       if (!wasm && !navigator.gpu) { end(false, 'niente scheda grafica'); return; }
-      const w = this.eyeW = new Worker(new URL('./occhio-worker.js?v=47', import.meta.url), { type: 'module' });
+      const w = this.eyeW = new Worker(new URL('./occhio-worker.js?v=48', import.meta.url), { type: 'module' });
       w.onmessage = e => { const d = e.data; if (d.t === 'state') { this.eyeEp = d.ep || ''; end(d.ok, d.why); } else this.eyeSeen(d); };
       w.onerror = e => { if (this.eyeState === 'loading') end(false, (e && e.message) || 'thread'); else this.eyeFail((e && e.message) || 'thread'); };
-      if (wasm) w.postMessage({ t: 'load', wasm });
-      else this.eyeFetch().then(model => { if (this.eyeW === w) w.postMessage({ t: 'load', model }); }, e => end(false, String((e && e.message) || e)));
+      this.eyeNote('scarico');
+      if (wasm) { this.eyeNote('avvio ' + wasm); w.postMessage({ t: 'load', wasm }); }
+      else this.eyeFetch().then(model => { if (this.eyeW !== w) return; this.eyeNote('avvio ' + model); w.postMessage({ t: 'load', model }); }, e => end(false, String((e && e.message) || e)));
     } catch (e) { end(false, String(e && e.message)); }
   },
   eyeStop(why) {
     if (why) console.warn('occhio', why);
     this.eyeState = 'failed';
+    this.eyeNote('');
     if (this.eyeW) { try { this.eyeW.terminate(); } catch (e) {} this.eyeW = null; }
     for (const R of this.eyeR.values()) if (R.finish) R.finish(null, 'timeout');
     this.eyeR.clear();
@@ -158,6 +177,7 @@ export const Occhio = {
     }
     if (!R) return;
     this.eyeBad = 0;
+    if (++this.eyeLooks === 1 || this.eyeLooks % 20 === 0) this.eyeNote(`dopo ${this.eyeLooks} sguardi`);
     // scheda grafica lenta: i riconoscitori di prima fanno meglio, e non si riprova
     if (this.eyeLast.push(d.ms) > 15) {
       this.eyeLast.shift();
