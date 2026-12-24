@@ -76,7 +76,7 @@ Vibrazione: su Android con `navigator.vibrate`. Nell'app per iPhone vibrazioni v
 
 Suoni col silenzioso: su iPhone il gioco imposta `navigator.audioSession.type = 'playback'` (iOS 17 o più), così Safari non zittisce i suoni col tasto del silenzioso (la musica di altre app si ferma, come con un video). Sui modelli più vecchi tiene in riproduzione un `<audio>` muto, che ha lo stesso effetto. I file JavaScript e il CSS si caricano con `?v=N` così dopo un aggiornamento il telefono non mescola file vecchi e nuovi. A ogni modifica si aumentano insieme `?v=N`, `APP_VERSION` in `js/app.js` e `version.json`: all'apertura (fuori dalla partita) il gioco legge `version.json` e, se online c'è una versione più nuova di quella in memoria, ricarica la pagina da solo. Il numero si vede in fondo alla schermata iniziale.
 
-## Prova di velocità
+## Riconoscimento sulla scheda grafica
 
-`prova.html` misura sul telefono un riconoscitore di sagome sulla scheda grafica (WebGPU, ONNX Runtime Web). Non è collegata al gioco.
-I modelli in `models/` sono YOLO26-seg di Ultralytics, convertiti in ONNX: licenza [AGPL-3.0](https://github.com/ultralytics/ultralytics/blob/main/LICENSE).
+Sui telefoni con WebGPU i colpi li decide un solo modello di sagome (`js/occhio-worker.js`, ONNX Runtime Web); sugli altri resta la catena MediaPipe.
+I modelli in `models/` sono YOLO11s-seg di Ultralytics, convertiti in ONNX: licenza [AGPL-3.0](https://github.com/ultralytics/ultralytics/blob/main/LICENSE).

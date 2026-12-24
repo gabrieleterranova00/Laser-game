@@ -1,0 +1,155 @@
+// L'occhio: un solo riconoscitore di sagome (YOLO11s-seg) sulla scheda grafica, in un thread tutto suo.
+// Fa da solo il lavoro di rilevatore, secondo parere e segmentatore, in poche decine di millisecondi.
+// Guarda ritagli quadrati intorno al mirino: più il ritaglio è piccolo più la persona è ingrandita
+// (chi è lontano, chi si vede in una fessura); quello grande serve per chi è molto vicino.
+//
+// Messaggi: { t: 'load', wasm } → { t: 'state', ok, ep, why }
+//   { t: 'look', id, cap, bmp, g, px, py, sides, shot } → per ogni ritaglio
+//   { t: 'seen', id, cap, shot, side, ms, men: [{ s, box, cut, map }], hit, near, last }
+//     hit: la persona (indice in men) che ha il punto addosso, -1 se nessuna; near: il punto è nel
+//     riquadro di una persona ma fuori dalla sua sagoma. Uno sparo si ferma al primo ritaglio che dice sì
+//   { t: 'drop' }: butta quello che aspetta
+const V = '1.31.1', CDN = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${V}/dist/`;
+const N = 320, NM = 32, NC = 84;
+// Quando è una persona: un sì molto sicuro, oppure un sì buono e un altro discreto da un'inquadratura
+// diversa. Il bracciolo di un divano o un volante visti da vicino arrivano al 73%, ma in una sola
+// inquadratura; le persone vere stanno quasi tutte sopra l'80%
+const SURE = 0.8, YES = 0.6, ALSO = 0.4;
+let ort = null, ses = null, inp = '';
+const cv = new OffscreenCanvas(N, N), cx = cv.getContext('2d', { willReadFrequently: true });
+const buf = new Float32Array(3 * N * N);
+const why = e => String((e && e.message) || e).slice(0, 160);
+
+// il modello si scarica una volta sola (poi resta sul telefono)
+async function file(url) {
+  let c = null;
+  try { c = await caches.open('fotone-occhio-2'); const h = await c.match(url); if (h) return await h.arrayBuffer(); } catch (e) {}
+  const r = await fetch(url);
+  if (!r.ok) throw new Error('file ' + r.status);
+  if (c) try { await c.put(url, r.clone()); } catch (e) {}
+  return r.arrayBuffer();
+}
+
+async function load(d) {
+  let ep = 'webgpu', m = 'm32';
+  if (d.wasm) { ep = 'wasm'; m = d.wasm; } else {
+    const a = self.navigator.gpu && await self.navigator.gpu.requestAdapter();
+    if (!a) throw new Error('niente scheda grafica');
+    if (a.features.has('shader-f16')) m = 'm16';
+  }
+  ort = await import(CDN + 'ort.webgpu.bundle.min.mjs');
+  ort.env.wasm.wasmPaths = CDN;
+  ort.env.wasm.numThreads = self.crossOriginIsolated ? 4 : 1;
+  ort.env.logLevel = 'error';
+  ses = await ort.InferenceSession.create(await file(new URL(`../models/${m}.onnx`, import.meta.url).href), { executionProviders: [ep], graphOptimizationLevel: 'all' });
+  inp = ses.inputNames[0];
+  buf.fill(0.5);
+  let ms = 0;
+  for (let i = 0; i < 4; i++) { const t = performance.now(); await infer(); ms = performance.now() - t; }
+  // troppo lento per servire a qualcosa: meglio i riconoscitori di prima
+  if (ms > 250 && !d.wasm) throw new Error(`lento (${Math.round(ms)} ms)`);
+  return ep;
+}
+
+async function infer() {
+  const o = await ses.run({ [inp]: new ort.Tensor('float32', buf, [1, 3, N, N]) });
+  const A = o[ses.outputNames[0]], B = o[ses.outputNames[1]];
+  return { a: A.data, n: A.dims[2], p: B.data, k: B.dims[2] };
+}
+
+// ritaglio quadrato di lato S (pixel dello schermo di gioco) intorno a (px, py)
+function crop(bmp, g, px, py, S) {
+  const s = N / S;
+  cx.setTransform(1, 0, 0, 1, 0, 0);
+  cx.fillStyle = '#000';
+  cx.fillRect(0, 0, N, N);
+  cx.translate((g.W / 2 - px) * s + N / 2, (g.H / 2 - py) * s + N / 2);
+  cx.rotate(-g.rot * Math.PI / 180);
+  cx.scale(g.k * s, g.k * s);
+  cx.drawImage(bmp, -g.vw / 2, -g.vh / 2, g.vw, g.vh);
+  const q = cx.getImageData(0, 0, N, N).data, P = N * N;
+  for (let i = 0, j = 0; i < P; i++, j += 4) { buf[i] = q[j] / 255; buf[P + i] = q[j + 1] / 255; buf[2 * P + i] = q[j + 2] / 255; }
+}
+
+function people({ a, n, p, k }, px, py, S) {
+  const C = [];
+  for (let i = 0; i < n; i++) { const s = a[4 * n + i]; if (s >= ALSO) C.push({ i, s, x: a[i], y: a[n + i], w: a[2 * n + i], h: a[3 * n + i] }); }
+  C.sort((u, v) => v.s - u.s);
+  const K = [];
+  for (const b of C) {
+    if (K.length >= 6) break;
+    if (K.some(q => { const w = Math.min(q.x + q.w / 2, b.x + b.w / 2) - Math.max(q.x - q.w / 2, b.x - b.w / 2), h = Math.min(q.y + q.h / 2, b.y + b.h / 2) - Math.max(q.y - q.h / 2, b.y - b.h / 2); return w > 0 && h > 0 && w * h > 0.6 * (q.w * q.h + b.w * b.h - w * h); })) continue;
+    K.push(b);
+  }
+  const f = k / N, st = S / k, X0 = px - S / 2, Y0 = py - S / 2, KK = k * k, men = [];
+  let hit = -1, near = false;
+  for (const b of K) {
+    const c0 = Math.max(0, Math.floor((b.x - b.w / 2) * f)), c1 = Math.min(k, Math.ceil((b.x + b.w / 2) * f)), r0 = Math.max(0, Math.floor((b.y - b.h / 2) * f)), r1 = Math.min(k, Math.ceil((b.y + b.h / 2) * f));
+    const cols = c1 - c0, rows = r1 - r0;
+    if (cols < 2 || rows < 2) continue;
+    const co = new Float32Array(NM), L = new Float32Array(cols * rows), data = new Uint8Array(cols * rows);
+    for (let j = 0; j < NM; j++) co[j] = a[(NC + j) * n + b.i];
+    for (let j = 0; j < NM; j++) { const v = co[j], o = j * KK; for (let r = 0; r < rows; r++) { let q = o + (r0 + r) * k + c0, t = r * cols; for (let c = 0; c < cols; c++) L[t++] += v * p[q++]; } }
+    let m = 0;
+    for (let i = 0; i < L.length; i++) if (L[i] > 0) { data[i] = 1; m++; }
+    if (m < 6) continue;
+    // il punto dello sparo: le quattro celle al centro devono essere tutte corpo
+    const h = k >> 1, at = (r, c) => r >= r0 && r < r1 && c >= c0 && c < c1 && data[(r - r0) * cols + c - c0];
+    const on = at(h - 1, h - 1) && at(h - 1, h) && at(h, h - 1) && at(h, h);
+    if (on && hit < 0) hit = men.length;
+    if (b.s >= YES && c0 <= h && c1 > h - 1 && r0 <= h && r1 > h - 1) near = true;
+    const e = 3;
+    men.push({ s: b.s, box: { x: X0 + (b.x - b.w / 2) * S / N, y: Y0 + (b.y - b.h / 2) * S / N, w: b.w * S / N, h: b.h * S / N },
+      // lati del riquadro tagliati dal bordo del ritaglio: lì la persona continua
+      cut: { l: b.x - b.w / 2 < e, r: b.x + b.w / 2 > N - e, t: b.y - b.h / 2 < e, b: b.y + b.h / 2 > N - e },
+      map: { x0: X0 + c0 * st, y0: Y0 + r0 * st, step: st, cols, rows, data } });
+  }
+  return { men, hit, near: near && hit < 0 };
+}
+
+const queue = [];
+let busy = false;
+async function run() {
+  busy = true;
+  while (queue.length) {
+    // prima gli spari, dal più vecchio (ognuno dura poco); poi lo sguardo di sempre
+    let i = queue.findIndex(d => d.shot);
+    if (i < 0) i = queue.length - 1;
+    const d = queue.splice(i, 1)[0];
+    const sides = d.sides.slice();
+    let near = false;
+    const said = [];
+    try {
+      while (sides.length) {
+        const f = sides.shift(), S = f * Math.min(d.g.W, d.g.H), t0 = performance.now();
+        crop(d.bmp, d.g, d.px, d.py, S);
+        const r = people(await infer(), d.px, d.py, S);
+        // lo sparo: il sì di questa inquadratura da solo, o insieme a quello di una di prima
+        if (d.shot && r.hit >= 0) {
+          said.push(r.men[r.hit].s);
+          said.sort((a, b) => b - a);
+          if (!(said[0] >= SURE || (said[0] >= YES && said[1] >= ALSO))) r.hit = -1;
+        }
+        near = near || r.near;
+        const last = !sides.length || (d.shot && r.hit >= 0);
+        self.postMessage({ t: 'seen', id: d.id, cap: d.cap, shot: !!d.shot, side: f, ms: performance.now() - t0, men: r.men, hit: r.hit, near, last }, r.men.map(m => m.map.data.buffer));
+        if (last) break;
+      }
+    } catch (e) { self.postMessage({ t: 'err', id: d.id, why: why(e) }); }
+    try { d.bmp.close(); } catch (e) {}
+  }
+  busy = false;
+}
+
+self.onmessage = async e => {
+  const d = e.data;
+  if (d.t === 'load') {
+    try { self.postMessage({ t: 'state', ok: true, ep: await load(d) }); } catch (err) { self.postMessage({ t: 'state', ok: false, why: why(err) }); }
+    return;
+  }
+  if (d.t === 'drop') { for (const q of queue.splice(0)) try { q.bmp.close(); } catch (err) {} return; }
+  // uno sguardo vecchio non serve più se ce n'è uno nuovo
+  if (!d.shot) for (let i = queue.length - 1; i >= 0; i--) if (!queue[i].shot) { const q = queue.splice(i, 1)[0]; try { q.bmp.close(); } catch (err) {} self.postMessage({ t: 'err', id: q.id, why: 'saltato' }); }
+  queue.push(d);
+  if (!busy) run();
+};

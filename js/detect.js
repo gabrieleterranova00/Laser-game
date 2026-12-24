@@ -10,8 +10,9 @@
 //  - "gps": basta colpire una persona; chi sia lo decide l'host con la posizione dei telefoni
 //    (chi non gioca non ha un telefono in partita in quella direzione, quindi non conta).
 
-import { SagomaEngine, mpLoad as mpLoadAt, rgbToLab, colorDist, chroma, median, sampleColor, bodyFrame, holdsPhone, PHONE_GRACE } from './sagoma.js?v=44';
-import { lumaHalf, register as regImg, bodyWeights, bodyOnly } from './register.js?v=44';
+import { SagomaEngine, mpLoad as mpLoadAt, rgbToLab, colorDist, chroma, median, sampleColor, bodyFrame, holdsPhone, PHONE_GRACE } from './sagoma.js?v=45';
+import { Occhio } from './occhio.js?v=45';
+import { lumaHalf, register as regImg, bodyWeights, bodyOnly } from './register.js?v=45';
 
 export { rgbToLab, colorDist, chroma, bodyFrame, holdsPhone, PHONE_GRACE };
 
@@ -56,6 +57,10 @@ const NO_SCOUT = q.has('noscout');
 const SCOUT_AIM = r => ({ pid: null, track: 0, head: false, player: false, verdict: 'unknown', r, labs: null, how: 'scout' });
 // quanto si aspetta al massimo il suo parere prima di chiudere un colpo
 const JUDGE_MS = 700;
+// ?noocchio: senza l'occhio sulla scheda grafica (come nella v44); ?occhio=n16: occhio senza scheda (prove)
+const NO_EYE = q.has('noocchio');
+// quanto si aspetta che l'occhio sia pronto, e pausa del riconoscimento completo quando c'è lui
+const EYE_WAIT_MS = 25000, WHO_GAP_MS = 80;
 // per quanto una sagoma confermata dalla sentinella resta "provata"
 const HU_MAIN_MS = 4000;
 // la sagoma della sentinella decide anche gli spari di questo tempo prima o dopo
@@ -152,6 +157,7 @@ export class Vision {
     this.mlMs = 0;
     this.mlFps = 0;
     this._mlAt = 0;
+    this.eyeInit();
   }
 
   setMode(mode) {
@@ -167,6 +173,8 @@ export class Vision {
       this.frames = [];
       this.fast.clear();
       this.scMap = null;
+      if (this.eyeW) this.eyeW.postMessage({ t: 'drop' });
+      this.eyeClear();
       this.trk.clear();
       this.regCache.clear();
     }
@@ -182,6 +190,8 @@ export class Vision {
 
   get loading() {
     if (this.mode !== 'sagoma') return false;
+    // (l'occhio la prima volta va scaricato: dopo un po' si comincia comunque, con i riconoscitori di prima)
+    if (this.eyeState === 'loading' && performance.now() - this.eyeT0 < EYE_WAIT_MS) return true;
     const a = this.sgPerson, b = this.sgPose;
     return a === 'off' || a === 'loading' || b === 'off' || b === 'loading';
   }
@@ -211,23 +221,45 @@ export class Vision {
     try {
       // le opzioni per le prove (?nofast, ?nomv, ?noshift) arrivano anche al thread a parte
       const q = new URLSearchParams(location.search), dq = ['nofast', 'nomv', 'noshift', 'slow'].filter(k => q.has(k)).map(k => '&' + k + (q.get(k) ? '=' + q.get(k) : '')).join('');
-      const w = new Worker(new URL('./sagoma-worker.js?v=44' + dq + (q.get('lag') ? '&lag=' + q.get('lag') : ''), import.meta.url), { type: 'module' });
+      const w = new Worker(new URL('./sagoma-worker.js?v=45' + dq + (q.get('lag') ? '&lag=' + q.get('lag') : ''), import.meta.url), { type: 'module' });
       w.onmessage = e => this.onSagoma(e.data);
       w.onerror = e => { console.warn('sagoma worker', e && e.message); this.sagomaHere(); };
       w.postMessage({ t: 'load', opts: SG_OPTS });
       this.sgW = w;
       this.sg.where = 'worker';
-      this.startLook();
+      this.startEye();
     } catch (e) {
       this.sagomaHere();
     }
+  }
+
+  // L'occhio (vedi occhio.js); se il telefono non ce la fa, il secondo e il terzo thread di prima
+  startEye() {
+    if (NO_EYE) { this.startLook(); return; }
+    this.eyeT0 = performance.now();
+    this.eyeStart(q.get('occhio') || '', ok => { if (ok) this.stopLook(); else this.startLook(); });
+    if (this.eyeState === 'loading') setTimeout(() => { if (this.eyeState === 'loading') this.startLook(); }, EYE_WAIT_MS);
+  }
+
+  // l'occhio si è fermato a partita in corso: si va avanti coi riconoscitori di prima, e si riprova
+  eyeLost() {
+    this.startLook();
+    if (this.eyeAgain <= 3) setTimeout(() => { if (this.eyeState === 'off') this.startEye(); }, 1500);
+  }
+
+  stopLook() {
+    for (const w of [this.lkW, this.scW]) if (w) try { w.terminate(); } catch (e) {}
+    this.lkW = this.scW = null;
+    this.lkOn = this.scOn = this.lkBusy = false;
+    this.fast.clear();
+    this.scMap = null;
   }
 
   // Secondo thread, leggero: la sagoma sotto il mirino sempre fresca (vedi sgLook). Facoltativo
   startLook() {
     if (this.lkW || NO_LOOK || !SEG_MODEL) return;
     try {
-      const w = new Worker(new URL('./sguardo-worker.js?v=44' + (q.get('slow') ? '&slow=' + q.get('slow') : ''), import.meta.url), { type: 'module' });
+      const w = new Worker(new URL('./sguardo-worker.js?v=45' + (q.get('slow') ? '&slow=' + q.get('slow') : ''), import.meta.url), { type: 'module' });
       w.onmessage = e => this.onLook(e.data);
       w.onerror = () => { this.lkOn = false; };
       w.postMessage({ t: 'load', opts: SG_OPTS });
@@ -241,7 +273,7 @@ export class Vision {
   startScout() {
     if (this.scW || NO_SCOUT || !VER_MODEL) return;
     try {
-      const w = new Worker(new URL('./sguardo-worker.js?v=44&sentinella' + (q.get('slow') ? '&slow=' + q.get('slow') : ''), import.meta.url), { type: 'module' });
+      const w = new Worker(new URL('./sguardo-worker.js?v=45&sentinella' + (q.get('slow') ? '&slow=' + q.get('slow') : ''), import.meta.url), { type: 'module' });
       w.onmessage = e => { const d = e.data; if (d.t === 'state') this.scOn = !!d.scout; else this.onLook(d); };
       w.onerror = () => { this.scOn = false; };
       w.postMessage({ t: 'load', opts: SG_OPTS, scout: true });
@@ -456,7 +488,8 @@ export class Vision {
     }
     this.mlMs = this.mlMs * 0.8 + d.ms * 0.2;
     this.snap = d.snap || [];
-    if (d.live && !(this.live && this.live.cap > d.live.cap)) this.setLive(d.live, d.cut);
+    if (d.live) this.eyeLink(d.live);
+    if (d.live && !this.eyeOn && !(this.live && this.live.cap > d.live.cap)) this.setLive(d.live, d.cut);
     if (d.kind === 'shoot') {
       const R = this.sgFly && this.sgFly.id === d.id ? this.sgFly : null;
       if (R) {
@@ -488,7 +521,7 @@ export class Vision {
   }
 
   sgStep(now) {
-    this.sgLook();
+    if (this.eyeOn) this.eyeStep(now); else this.sgLook();
     if (this.eng) {
       if (now - (this._engAt || 0) < 30) return;
       this._engAt = now;
@@ -509,7 +542,8 @@ export class Vision {
     // mentre si calcola uno sparo niente fotogrammi in coda davanti: lo sparo ha la precedenza
     if (this.sgFly || this.sgQ.some(q => !q.tried)) return;
     if (this.sgBusy && now - this.sgSent > 3000) this.sgBusy = false;
-    if (this.sgBusy || now - this.sgSent < 66) return;
+    // (con l'occhio il riconoscimento completo dice solo chi è ognuno: meno spesso, il telefono scalda meno)
+    if (this.sgBusy || now - this.sgSent < 66 || (this.eyeOn && now - this._mlAt < WHO_GAP_MS)) return;
     this.sgBusy = true;
     this.sgSent = now;
     this.sgPost({ t: 'frame', id: ++this.reqId }).then(ok => { if (!ok) this.sgBusy = false; });
@@ -660,6 +694,7 @@ export class Vision {
   // vicino al bordo
   quickAt(px, py, T0, loose = 0, early = false) {
     if (this.mode !== 'sagoma' || NO_QUICK) return { stale: 'off' };
+    if (this.eyeOn) return this.eyeQuick(px, py, T0);
     const V = this.liveView(true, T0);
     if (!V) return { stale: 'nomap' };
     let stale = null, wait = null;
@@ -776,6 +811,7 @@ export class Vision {
   // insieme, anche da vicino quando lo sfondo quasi non si vede).
   // fresh: confronto con l'immagine di adesso (allo sparo); se no va bene quello di poco fa (disegno)
   liveView(fresh = false, T0 = null) {
+    if (this.eyeOn) return this.eyeView(T0);
     // (la sentinella può aver trovato qualcuno prima del primo riconoscimento completo)
     const L = this.live || (this.scMap ? { list: [], cap: this.scMap.cap, k: this.scMap.k, rot: this.scMap.rot, turn: 0, rv: null } : null);
     if (!L || !L.list) return null;
@@ -930,6 +966,7 @@ export class Vision {
   shoot(px, py, tol = 1, info = {}) {
     if (this.mode !== 'sagoma') return Promise.resolve(this.hitAt(px, py, tol));
     const t0 = performance.now();
+    if (this.eyeOn && this.cam.ready) return this.eyeShoot(px, py, info);
     if (!this.cam.ready || this.loading || this.sgPerson !== 'ready') { info.diag = 'loading'; return Promise.resolve(null); }
     if (this.eng) {
       // nel thread principale il calcolo blocca tutto: prima lascio disegnare il fotogramma con lo
@@ -1259,3 +1296,6 @@ export class Vision {
     return null;
   }
 }
+
+// l'occhio sulla scheda grafica: le sue funzioni stanno in occhio.js
+Object.defineProperties(Vision.prototype, Object.getOwnPropertyDescriptors(Occhio));
