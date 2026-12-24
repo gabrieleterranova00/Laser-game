@@ -7,7 +7,7 @@
 // Messaggi: { t: 'scout', id, bmp, g, cap, px, py, judge } → { t: 'scout', id, cap, map, yes, no, part }
 // Messaggi: { t: 'load', opts } · { t: 'look', id, bmp, g, cap, q } (q: vedi SagomaEngine.refresh)
 // Risposte: { t: 'state', seg } · { t: 'look', id, cap, ms, map }
-import { SagomaEngine } from './sagoma.js?v=43';
+import { SagomaEngine } from './sagoma.js?v=44';
 
 let eng = null;
 const queue = [];
@@ -30,12 +30,20 @@ self.onmessage = e => {
     }
     return;
   }
-  // una ricerca per uno sparo più nuovo sostituisce quella di prima (la sua sagoma vale anche per
-  // gli spari di un attimo fa)
-  if (d.t === 'scout' && !d.judge) for (let i = queue.length - 1; i >= 0; i--) if (queue[i].t === 'scout' && !queue[i].judge) { const o = queue.splice(i, 1)[0]; try { o.bmp.close(); } catch (err) {} self.postMessage({ t: 'scout', id: o.id, cap: o.cap, map: null }); }
+  // sparo già deciso: inutile guardarlo ancora
+  if (d.t === 'drop') { for (let i = queue.length - 1; i >= 0; i--) if (queue[i].id === d.id) skip(queue.splice(i, 1)[0]); return; }
+  // in raffica si guarda prima lo sparo più nuovo; gli altri aspettano (pochi: ognuno ha la sua immagine)
+  if (d.t === 'scout') { const w = queue.filter(o => o.t === 'scout'); if (w.length >= 5) { queue.splice(queue.indexOf(w[0]), 1); skip(w[0]); } }
+  d.in = performance.now();
   queue.push(d);
   if (!busy) run();
 };
+
+// ricerca saltata: nessuna risposta su quel punto
+function skip(d) {
+  try { d.bmp.close(); } catch (err) {}
+  self.postMessage({ t: 'scout', id: d.id, cap: d.cap, map: null });
+}
 
 function look(d) {
   const t0 = performance.now();
@@ -50,9 +58,11 @@ async function run() {
   while (queue.length) {
     // prima gli spari (il più nuovo), poi l'aggiornamento di sempre
     let i = queue.length - 1;
-    while (i > 0 && !queue[i].shot) i--;
+    while (i > 0 && !queue[i].shot && !(queue[i].t === 'scout' && !queue[i].judge)) i--;
     const d = queue.splice(i, 1)[0];
     let map = null, no = false;
+    // (rimasto in coda troppo a lungo: non serve più a nessuno, toglierebbe tempo agli spari nuovi)
+    if (d.t === 'scout' && performance.now() - d.in > (d.judge ? 500 : 1300)) { skip(d); continue; }
     if (d.t === 'scout') {
       try {
         const it = eng.scoutSteps(d.bmp, d.g, d.px, d.py);

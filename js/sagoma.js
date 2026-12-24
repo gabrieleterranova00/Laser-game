@@ -525,7 +525,7 @@ export class SagomaEngine {
       }
       if (!m) continue;
       // seen: età del riquadro (per misurare quanto si muove la persona tra una mappa e l'altra)
-      out.push({ ...m, id: tr.id, hu: this.human(tr, now), box: { x: tr.box.x, y: tr.box.y, w: tr.box.w, h: tr.box.h }, posed: !!P && !segOnly, ver,
+      out.push({ ...m, id: tr.id, hu: this.human(tr, now), hn: this.notHuman(tr, now), box: { x: tr.box.x, y: tr.box.y, w: tr.box.w, h: tr.box.h }, posed: !!P && !segOnly, ver,
         head: P && !segOnly ? { x: P.fr.head.x, y: P.fr.head.y, r: P.fr.head.r } : null,
         vx: tr.vx || 0, vy: tr.vy || 0, age: Math.max(0, now - at), seen: Math.max(0, now - tr.seenAt),
         verdict: this.verdict(tr, now), player: this.poseState === 'failed' || this.isPlayer(tr, now),
@@ -717,9 +717,11 @@ export class SagomaEngine {
       if (now - tr.seenAt > 60 && !(tr.pose && tr.pose.at >= now)) continue;
       if ((!tr.pose && !tr.seg) || !this.hereNow(tr, this.personsAt) || this.dupOf(tr)) continue;
       const H = tr.hu || [], last = H.length ? H[H.length - 1].at : -1e9, ok = this.human(tr, now);
-      const every = ok ? HU_OLD_MS : H.length >= 3 ? HU_BAD_MS : HU_NEW_MS;
+      // (un solo sì può essere uno sbaglio, per esempio su un volante: si ricontrolla subito)
+      const sure = ok && this.votes(tr, now) >= 2;
+      const every = sure ? HU_OLD_MS : !ok && H.length >= 3 ? HU_BAD_MS : HU_NEW_MS;
       if (now - last < every) continue;
-      const b = tr.box, k = (ok ? 1e5 : 0) + Math.hypot(Math.max(b.x - g.W / 2, g.W / 2 - b.x - b.w, 0), Math.max(b.y - g.H / 2, g.H / 2 - b.y - b.h, 0));
+      const b = tr.box, k = (sure ? 2e5 : ok ? 1e5 : 0) + Math.hypot(Math.max(b.x - g.W / 2, g.W / 2 - b.x - b.w, 0), Math.max(b.y - g.H / 2, g.H / 2 - b.y - b.h, 0));
       if (!best || k < best.k) best = { k, tr };
     }
     if (!best) return false;
@@ -749,12 +751,20 @@ export class SagomaEngine {
     if (H.length > HU_N) H.shift();
   }
 
+  // sì meno no del secondo parere, tra gli ultimi
+  votes(tr, now) {
+    let v = 0;
+    for (const q of tr.hu || []) if (now - q.at < HU_KEEP) v += q.ok ? 1 : -1;
+    return v;
+  }
+
+  // Smentita: il secondo parere ha già detto no almeno due volte più che sì (un oggetto)
+  notHuman(tr, now) { return this.verState === 'ready' && !NO_HU && this.votes(tr, now) <= -2; }
+
   human(tr, now) {
     // (senza il secondo parere non si può provare: vale come prima)
     if (this.verState !== 'ready' || NO_HU) return true;
-    let y = 0, n = 0;
-    for (const q of tr.hu || []) if (now - q.at < HU_KEEP) { if (q.ok) y++; else n++; }
-    return y > n;
+    return this.votes(tr, now) > 0;
   }
 
   // Il secondo parere su un ritaglio qualunque: { d, w, h, … } o null
@@ -763,7 +773,9 @@ export class SagomaEngine {
     const cr = this.drawCrop(roi, now, null, true);
     let res = null;
     try {
+      const t0 = performance.now();
       res = this.verModel.segment(this.ccan);
+      this.tick('ver', t0);
       const m = res.confidenceMasks && res.confidenceMasks[VER_PERSON];
       return m ? { d: m.getAsFloat32Array().slice(), w: m.width, h: m.height, x0: cr.x0, y0: cr.y0, side: cr.side } : null;
     } catch (e) {

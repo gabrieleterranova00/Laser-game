@@ -6,7 +6,7 @@
 // Risposte: { t: 'state', person, pose, delegate } · { t: 'done', id, kind, ms, shot, diag, xray, snap, dbg, live }
 // { t: 'early', id, aim, ms } risposta rapida, solo se è un sì
 // live: mappe dei colpi di ogni persona (per il colpo immediato nel thread principale)
-import { SagomaEngine } from './sagoma.js?v=43';
+import { SagomaEngine } from './sagoma.js?v=44';
 
 let eng = null;
 
@@ -118,6 +118,8 @@ async function run(d) {
       } else if (d.t === 'shoot') {
         // dove sono le persone in questa immagine secondo il colpo immediato (per cercarle lì)
         eng.hint = d.hint && d.hint.length ? new Map(d.hint.map(h => [h.id, h])) : null;
+        // confermate intanto dalla sentinella
+        if (d.hu) for (const tr of eng.tracks) if (d.hu.includes(tr.id) && !eng.human(tr, t0) && !eng.notHuman(tr, t0)) { tr.hu = []; eng.noteHuman(tr, t0, true); }
         const it = eng.shootSteps(d.bmp, d.g, d.px, d.py, d.tol, t0);
         let seen = null, half = false;
         for (;;) {
