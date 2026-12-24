@@ -2,8 +2,8 @@
 // riceve i colpi dichiarati dai giocatori, controlla che siano validi,
 // aggiorna vita e punti e manda lo stato a tutti.
 
-import { WEAPONS, GADGETS, DEFAULT_SETTINGS, MAX_PLAYERS, weaponDamage, BOMB, teamMode, HEAD_MULT } from './data.js?v=51';
-import { makeKeys, open, matchShot } from './geo.js?v=51';
+import { WEAPONS, GADGETS, DEFAULT_SETTINGS, MAX_PLAYERS, weaponDamage, BOMB, teamMode, HEAD_MULT } from './data.js?v=52';
+import { makeKeys, open, matchShot } from './geo.js?v=52';
 
 const ZOMBIE_MAX = 70;
 const HUMAN_MAX = 100;
@@ -187,10 +187,6 @@ export class Host {
           p.lo = { w: m.lo.w, g };
         }
         if (typeof m.ready === 'boolean') p.ready = m.ready;
-        if (m.col === null) p.col = null;
-        else if (m.col && Array.isArray(m.col.lab) && m.col.lab.length === 3 && m.col.lab.every(Number.isFinite)) {
-          p.col = { lab: m.col.lab.map(x => Math.round(x * 10) / 10), hex: String(m.col.hex || '#888').slice(0, 7) };
-        }
         if (typeof m.spec === 'boolean' && pid !== this.pid) {
           if (!m.spec && s.players.filter(q => !q.spec).length >= MAX_PLAYERS) return;
           p.spec = m.spec;

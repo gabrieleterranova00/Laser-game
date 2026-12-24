@@ -5,7 +5,7 @@
 // Il riconoscimento completo (sagoma-worker) resta, più lento, per sapere chi ha il telefono in mano,
 // dov'è la testa e di che colore è vestito.
 
-import { rgbToLab } from './sagoma.js?v=51';
+import { rgbToLab } from './sagoma.js?v=52';
 
 // errore del confronto delle miniature (pixel della miniatura), come in detect.js
 const regErr = c => 0.15 + 0.6 * Math.max(0, 1 - c);
@@ -110,7 +110,7 @@ export const Occhio = {
     try {
       if (this.eyeCrash) { end(false, `pagina chiusa: ${this.eyeCrash}`); return; }
       if (!wasm && !navigator.gpu) { end(false, 'niente scheda grafica'); return; }
-      const w = this.eyeW = new Worker(new URL('./occhio-worker.js?v=51', import.meta.url), { type: 'module' });
+      const w = this.eyeW = new Worker(new URL('./occhio-worker.js?v=52', import.meta.url), { type: 'module' });
       w.onmessage = e => { const d = e.data; if (d.t === 'state') { this.eyeEp = d.ep || ''; end(d.ok, d.why); } else this.eyeSeen(d); };
       w.onerror = e => { if (this.eyeState === 'loading') end(false, (e && e.message) || 'thread'); else this.eyeFail((e && e.message) || 'thread'); };
       this.eyeNote('scarico');
@@ -227,7 +227,7 @@ export const Occhio = {
       M.said = (M.said || []).filter(q => q.side !== d.side && d.cap - q.cap < SAID_MS);
       const o = Math.max(0, ...M.said.map(q => q.s));
       M.said.push({ side: d.side, s: m.s, cap: d.cap });
-      return { sure: m.s >= 0.8 || (Math.max(m.s, o) >= 0.6 && o >= 0.4), ...m.map, cols12: m.cols, id: M.id, man: M, score: m.s, box: m.box, cut: m.cut, side: d.side, cap: d.cap, k: g.k, rot: g.rot, posed: true, hu: true, verdict: 'unknown', player: false, labs: null, r: 0 };
+      return { sure: m.s >= 0.8 || (Math.max(m.s, o) >= 0.6 && o >= 0.4), ...m.map, cols12: m.cols, tel: m.tel || 0, id: M.id, man: M, score: m.s, box: m.box, cut: m.cut, side: d.side, cap: d.cap, k: g.k, rot: g.rot, posed: true, hu: true, verdict: 'unknown', player: false, labs: null, r: 0 };
     });
     for (const m of maps) this.eyeInfo(m, g);
     this.eyeMaps = this.eyeMaps.filter(m => now - m.cap < KEEP_MS && !(m.side === d.side && m.cap <= d.cap)).concat(maps.filter(m => m.sure));

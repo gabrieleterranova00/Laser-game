@@ -5,8 +5,9 @@
 //
 // Messaggi: { t: 'load', wasm } → { t: 'state', ok, ep, why }
 //   { t: 'look', id, cap, bmp, g, px, py, sides, shot } → per ogni ritaglio (in bmp, già pronti in fila)
-//   { t: 'seen', id, cap, shot, side, ms, men: [{ s, box, cut, map, cols }], hit, near, last }
-//     cols: il colore della persona dall'alto in basso, in 12 fasce (rgb), per riconoscere i vestiti
+//   { t: 'seen', id, cap, shot, side, ms, men: [{ s, tel, box, cut, map, cols }], hit, near, last }
+//     tel: quanto è sicuro che abbia un telefono in mano (0 = non si vede)
+//     cols: il colore della persona dall'alto in basso, in 12 fasce (rgb), per ritrovare la stessa persona
 //     hit: la persona (indice in men) che ha il punto addosso, -1 se nessuna; near: il punto è nel
 //     riquadro di una persona ma fuori dalla sua sagoma. Uno sparo si ferma al primo ritaglio che dice sì
 //   { t: 'drop' }: butta quello che aspetta
@@ -23,6 +24,7 @@ let ort = null, ses = null, inp = '', dev = null, gin = null, tin = null, pix = 
 const cv = new OffscreenCanvas(N, N), cx = cv.getContext('2d', { willReadFrequently: true });
 const buf = new Float32Array(3 * N * N);
 // appoggi per le sagome, riusati a ogni giro
+const TEL = 4 + 67, TEL_MIN = 0.25; // la riga dei telefoni nell'uscita del modello
 const co = new Float32Array(NM), lay = new Float32Array(160 * 160);
 const why = e => String((e && e.message) || e).slice(0, 160);
 
@@ -108,6 +110,9 @@ function people({ a, n, p, k }, px, py, S) {
     if (K.some(q => { const w = Math.min(q.x + q.w / 2, b.x + b.w / 2) - Math.max(q.x - q.w / 2, b.x - b.w / 2), h = Math.min(q.y + q.h / 2, b.y + b.h / 2) - Math.max(q.y - q.h / 2, b.y - b.h / 2); return w > 0 && h > 0 && w * h > 0.6 * (q.w * q.h + b.w * b.h - w * h); })) continue;
     K.push(b);
   }
+  // i telefoni: dallo stesso calcolo, non costano niente
+  const T = [];
+  for (let i = 0; i < n; i++) if (a[TEL * n + i] >= TEL_MIN) T.push({ s: a[TEL * n + i], x: a[i], y: a[n + i], w: a[2 * n + i], h: a[3 * n + i] });
   const f = k / N, st = S / k, X0 = px - S / 2, Y0 = py - S / 2, KK = k * k, men = [];
   let hit = -1, near = false;
   for (const b of K) {
@@ -126,7 +131,10 @@ function people({ a, n, p, k }, px, py, S) {
     if (on && hit < 0) hit = men.length;
     if (b.s >= YES && c0 <= h && c1 > h - 1 && r0 <= h && r1 > h - 1) near = true;
     const e = 3;
-    men.push({ s: b.s, box: { x: X0 + (b.x - b.w / 2) * S / N, y: Y0 + (b.y - b.h / 2) * S / N, w: b.w * S / N, h: b.h * S / N },
+    // ha un telefono in mano? (dentro il suo riquadro, e non grande quanto lui)
+    let tel = 0;
+    for (const t of T) if (t.s > tel && Math.abs(t.x - b.x) < b.w * 0.55 && Math.abs(t.y - b.y) < b.h * 0.5 && t.w < b.w * 0.8 && t.h < b.h * 0.5) tel = t.s;
+    men.push({ s: b.s, tel, box: { x: X0 + (b.x - b.w / 2) * S / N, y: Y0 + (b.y - b.h / 2) * S / N, w: b.w * S / N, h: b.h * S / N },
       // lati del riquadro tagliati dal bordo del ritaglio: lì la persona continua
       cut: { l: b.x - b.w / 2 < e, r: b.x + b.w / 2 > N - e, t: b.y - b.h / 2 < e, b: b.y + b.h / 2 > N - e }, cols: bands(data, cols, rows, c0, r0, k),
       map: { x0: X0 + c0 * st, y0: Y0 + r0 * st, step: st, cols, rows, data } });

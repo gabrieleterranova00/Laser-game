@@ -1,17 +1,18 @@
-import { Net } from './net.js?v=51';
-import { Host, loadSavedHost, clearSavedHost } from './host.js?v=51';
-import { Camera } from './camera.js?v=51';
-import { Vision, NO_EYE, chroma, colorDist } from './detect.js?v=51';
-import { Drones } from './drones.js?v=51';
-import { WeaponView } from './weapon.js?v=51';
-import { Geo, makeKeys, seal } from './geo.js?v=51';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=51';
-import { Defuser } from './defuser.js?v=51';
-import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=51';
+import { Net } from './net.js?v=52';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=52';
+import { Camera } from './camera.js?v=52';
+import { Vision, NO_EYE } from './detect.js?v=52';
+import { Drones } from './drones.js?v=52';
+import { WeaponView } from './weapon.js?v=52';
+import { Chi } from './chi.js?v=52';
+import { Geo, makeKeys, seal } from './geo.js?v=52';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=52';
+import { Defuser } from './defuser.js?v=52';
+import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=52';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, teamMode,
   HEAD_MULT, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js?v=51';
+} from './data.js?v=52';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -144,7 +145,6 @@ function pColor(p) {
   const st = A.S?.settings;
   if (st?.mode === 'zombie' && p.zombie) return ZOMBIE_COLOR;
   if (teamMode(st?.mode)) return TEAM_COLORS[p.team];
-  if (st?.det === 'color' && p.col) return p.col.hex;
   return MARKER_COLORS[p.mk] || '#888';
 }
 
@@ -190,6 +190,7 @@ function askName(inputSel) {
 async function enterRoom(code, asHost, opts = {}) {
   await leaveRoom(true);
   A.room = code;
+  chi.reset();
   A.isHost = asHost;
   document.body.classList.toggle('is-host', asHost);
   setUrlRoom(code);
@@ -297,6 +298,8 @@ function onNet(sub, m) {
   } else if (sub === 'e') {
     if (A.isHost || !Array.isArray(m.list)) return;
     onEvents(m.list);
+  } else if (sub === 'c' && m.t === 'dir') {
+    if (m.pid !== A.pid) dirIn(m);
   } else if (sub === 'c') {
     if (A.isHost && A.host) A.host.handle(m);
     else if (m.t === 'hit' && m.target === A.pid) hurtEarly(m);
@@ -520,9 +523,6 @@ const XRAY_COL = [null, [255, 77, 94], [255, 150, 60], [51, 225, 120], [255, 220
 
 const NOHIT = {
   nobody: 'Non è un giocatore',
-  nophone: 'Non ha il telefono in mano: non gioca',
-  void: 'Annullato: non ha il telefono in mano',
-  who: 'Non so chi è: registrate i vestiti',
   dead: 'È già eliminato',
   ally: 'È un alleato!',
   mypos: 'Aspetto la tua posizione GPS…',
@@ -657,8 +657,7 @@ function renderLobby() {
     const isHostP = p.id === s.hostPid;
     let badge;
     if (p.spec) badge = `<span class="badge empty">${icon('board')}</span>`;
-    else if (st.det === 'sagoma') badge = p.col ? `<span class="badge swatch" style="--c:${esc(p.col.hex)}"></span>` : `<span class="badge" style="--c:${teamMode(st.mode) ? TEAM_COLORS[p.team] : '#33e1c1'}">${esc((p.name || '?').slice(0, 1).toUpperCase())}</span>`;
-    else if (st.det === 'color') badge = p.col ? `<span class="badge swatch" style="--c:${esc(p.col.hex)}"></span>` : `<span class="badge empty">?</span>`;
+    else if (st.det === 'sagoma') badge = `<span class="badge" style="--c:${teamMode(st.mode) ? TEAM_COLORS[p.team] : '#33e1c1'}">${esc((p.name || '?').slice(0, 1).toUpperCase())}</span>`;
     else if (st.det === 'gps') badge = p.gps ? `<span class="badge" style="--c:${p.gps <= 20 ? '#33e1c1' : '#ffc940'}" title="GPS ±${p.gps} m">${icon('gps')}</span>` : `<span class="badge empty">${icon('gps')}</span>`;
     else badge = `<span class="badge" style="--c:${MARKER_COLORS[p.mk]}">${p.mk + 1}</span>`;
     const tags = [isMe ? 'tu' : '', isHostP ? 'host' : '', p.spec ? 'arbitro' : WEAPONS[p.lo.w]?.name].filter(Boolean).join(' · ');
@@ -720,18 +719,7 @@ function renderMySetup() {
     }
   }
   if (st.det === 'sagoma') {
-    const col = m.col;
-    const need = needClothes(s);
-    let warn = '';
-    if (col) {
-      const close = s.players.filter(p => p.id !== m.id && p.col && colorDist(p.col.lab, col.lab) < 20 && !(teamMode(st.mode) && p.team === m.team));
-      if (close.length) warn = `I tuoi vestiti sono troppo simili a quelli di ${close.map(p => p.name).join(', ')}: il gioco potrebbe confondervi. Uno dei due dovrebbe cambiarsi la maglia.`;
-    }
     h += `<h4>Come ti riconoscono</h4><p class="hint">Il gioco riconosce da solo la figura intera: testa, busto, braccia e gambe. In testa il colpo fa più danno.</p>`;
-    // con un solo avversario non c'è niente da registrare: chi è nel mirino è lui
-    if (need) h += `<div class="colorline"><span class="swatch-big${col ? '' : ' empty'}" style="--c:${col ? esc(col.hex) : '#333'}"></span>
-      <button class="btn${col || !need ? '' : ' primary'}" data-act="calib">${col ? 'Registra di nuovo i vestiti' : 'Registra i vestiti'}</button></div>
-      ${warn ? `<p class="warnbox">${esc(warn)}</p>` : `<p class="hint"><b>Serve</b>: avete più di un avversario a testa, e il gioco capisce chi hai colpito dal colore della maglia. Meglio colori diversi tra avversari.</p>`}`;
   } else if (st.det === 'marker') {
     const taken = new Set(s.players.filter(p => p.id !== m.id).map(p => p.mk));
     h += `<h4>Il tuo bersaglio</h4><div class="nums">${MARKER_COLORS.map((c, i) => `<button style="--c:${c}" data-act="mk" data-mk="${i}" class="${m.mk === i ? 'on' : ''}" ${taken.has(i) ? 'disabled' : ''} aria-label="Bersaglio ${i + 1}">${i + 1}</button>`).join('')}</div>
@@ -739,17 +727,6 @@ function renderMySetup() {
   } else if (st.det === 'gps') {
     h += `<h4>Posizione e bussola</h4><div id="gps-st" class="gps-st">${gpsStatusHtml()}</div>
       <p class="hint">I colpi contano solo sulle persone che hanno il telefono in partita in quella direzione: chi non gioca non prende danni. Funziona all’aperto (al chiuso il GPS non è preciso).</p>`;
-  } else {
-    const col = m.col;
-    let warn = '';
-    if (col) {
-      if (chroma(col.lab) < 14) warn = 'Questo colore è poco acceso (bianco, nero o grigio): rischi colpi sbagliati. Meglio una maglia colorata.';
-      const close = s.players.filter(p => p.id !== m.id && p.col && colorDist(p.col.lab, col.lab) < 20);
-      if (close.length) warn = `Il tuo colore è troppo simile a quello di ${close.map(p => p.name).join(', ')}. Uno dei due dovrebbe cambiare maglia.`;
-    }
-    h += `<h4>La tua maglietta</h4><div class="colorline"><span class="swatch-big${col ? '' : ' empty'}" style="--c:${col ? esc(col.hex) : '#333'}"></span>
-      <button class="btn${col ? '' : ' primary'}" data-act="calib">${col ? 'Registra di nuovo' : 'Registra la maglietta'}</button></div>
-      ${warn ? `<p class="warnbox">${esc(warn)}</p>` : `<p class="hint">Ognuno deve avere un colore diverso e ben acceso.</p>`}`;
   }
   h += `<h4>Arma</h4><div class="picks">${Object.entries(WEAPONS).map(([k, w]) => `
     <button class="pick${A.lo.w === k ? ' on' : ''}" data-act="weapon" data-w="${k}">
@@ -761,14 +738,6 @@ function renderMySetup() {
   h += `<h4>Prima di iniziare</h4><button class="btn" data-act="practice">${icon('mira')}Prova la mira</button>`;
   if (!A.isHost) h += ` <button class="btn" data-act="spec" data-val="1">Faccio l’arbitro</button>`;
   box.innerHTML = h;
-}
-
-// Servono i colori dei vestiti? Solo se qualcuno ha più di un avversario.
-function needClothes(s) {
-  const ps = s.players.filter(p => !p.spec);
-  if (ps.length < 3) return false;
-  if (teamMode(s.settings.mode)) return [0, 1].some(t => ps.filter(p => p.team === t).length >= 2);
-  return true;
 }
 
 function seg(key, opts, cur, disabled = []) {
@@ -790,7 +759,6 @@ function renderHostSettings() {
   if (!z && !bomba) h += `<h4>Punti per vincere</h4>${seg('target', [[0, 'Nessun limite'], [5, '5'], [10, '10'], [20, '20']], st.target)}`;
   const tg = (key, label, sub, on) => `<label class="toggle-row"><span>${label}<small>${sub}</small></span><input type="checkbox" class="sw" data-tog="${key}" ${on ? 'checked' : ''}></label>`;
   h += '<h4>Extra</h4>';
-  h += tg('phoneCheck', 'Solo chi ha il telefono in mano', 'Conta solo chi tiene il telefono davanti a sé con due mani: chi passa e non gioca non vale. Sui telefoni col riconoscimento veloce questo controllo per ora non c’è', st.phoneCheck !== false);
   if (bomba) h += tg('roomCheck', 'Controllo della stanza', 'Il disinnescatore si piazza (e si vede) solo nella stanza giusta. Spento: vale la parola dei giocatori', st.roomCheck !== false);
   if (teamMode(st.mode)) h += tg('ff', 'Fuoco amico', 'Si possono colpire i compagni', st.ff);
   h += tg('drops', 'Casse di rifornimento', 'Ogni tanto arriva un bonus: lo prende chi tocca per primo', st.drops);
@@ -831,7 +799,6 @@ async function mainButton() {
   if (A.isHost) {
     const ps = s.players.filter(p => !p.spec && p.on);
     const notReady = ps.filter(p => p.id !== s.hostPid && !p.ready);
-    const noColor = s.settings.det === 'color' || (s.settings.det === 'sagoma' && needClothes(s)) ? ps.filter(p => !p.col) : [];
     const noGps = s.settings.det === 'gps' ? ps.filter(p => !p.gps) : [];
     if (s.settings.mode === 'bomba' && myRooms().length < 2) {
       await modal('Servono le stanze', '<p>Per giocare ad Assalto scansiona prima almeno 2 stanze della casa: le trovi qui sotto, in “Stanze della casa”.</p>', [{ label: 'Ok', primary: true }]);
@@ -839,11 +806,6 @@ async function mainButton() {
     }
     if (noGps.length) {
       const r = await modal('Posizione mancante', `<p>Non ho ancora la posizione GPS di ${esc(noGps.map(p => p.name).join(', '))}: finché non arriva nessuno potrà colpirlo. Controllate di aver dato il permesso alla posizione e di essere all’aperto.</p>`, [{ label: 'Aspetto', value: 0 }, { label: 'Avvia lo stesso', primary: true, value: 1 }]);
-      if (!r) return;
-    } else if (noColor.length) {
-      const r = await modal(s.settings.det === 'sagoma' ? 'Vestiti da registrare' : 'Magliette da registrare', s.settings.det === 'sagoma'
-        ? `<p>${esc(nameList(noColor))} ${noColor.length > 1 ? 'non hanno' : 'non ha'} ancora registrato i vestiti. Siete in tanti: senza il colore della maglia, quando c’è più di un avversario in giro il gioco non sa chi hai colpito.</p>`
-        : `<p>${esc(nameList(noColor))} ${noColor.length > 1 ? 'non hanno' : 'non ha'} ancora registrato la maglietta: nessuno potrà ${noColor.length > 1 ? 'colpirli' : 'colpirlo'}.</p>`, [{ label: 'Aspetto', value: 0 }, { label: 'Avvia lo stesso', primary: true, value: 1 }]);
       if (!r) return;
     } else if (notReady.length) {
       const r = await modal('Non tutti sono pronti', `<p>${esc(nameList(notReady))} ${notReady.length > 1 ? 'non hanno ancora detto di essere pronti' : 'non ha ancora detto di essere pronto'}.</p>`, [{ label: 'Aspetto', value: 0 }, { label: 'Avvia lo stesso', primary: true, value: 1 }]);
@@ -903,11 +865,10 @@ async function enterCamera(mode) {
   $('#board').classList.remove('on');
   $('#dead').classList.remove('on');
   $('#countdown').classList.remove('on');
-  $('#calib').classList.toggle('on', mode === 'calib');
   $('#scan').classList.toggle('on', mode === 'scan');
   $('#scan-bar').style.width = '0%';
   A._scanKey = null;
-  g.classList.toggle('calibrating', mode === 'calib' || mode === 'scan');
+  g.classList.toggle('calibrating', mode === 'scan');
   A.plant = null;
   A._bomb = null;
   A.boomSec = null;
@@ -919,7 +880,7 @@ async function enterCamera(mode) {
   $('#drop').classList.remove('on');
   $('#btn-board').style.display = mode === 'game' ? '' : 'none';
   syncWeapon();
-  gun.setVisible(mode !== 'calib' && mode !== 'scan');
+  gun.setVisible(mode !== 'scan');
   renderGads();
   wake(true);
   startLoop();
@@ -1025,7 +986,6 @@ function loop(t) {
   fctx.clearRect(0, 0, W, H);
   const now = performance.now();
   drawXray(now);
-  pendStep(now);
   optimStep(now);
   swipeStep(now);
   syncWeapon();
@@ -1043,14 +1003,14 @@ function loop(t) {
     if (drones) drones.frame(dt, ctx, W, H);
   } else if (A.camMode === 'scan') {
     if (cam.ready) scanStep(now);
-  } else if (A.camMode !== 'calib' && cam.ready && !$('#v-game').classList.contains('spectate')) {
+  } else if (cam.ready && !$('#v-game').classList.contains('spectate')) {
     vision.step();
     roomTick(now);
   }
   if (A.camMode === 'game') bombFrame(now, W, H);
   if (A.firing && w.auto) fire();
   const g = $('#v-game');
-  gun.setVisible(A.camMode !== 'calib' && A.camMode !== 'scan' && !g.classList.contains('spectate') && !g.classList.contains('dead'));
+  gun.setVisible(A.camMode !== 'scan' && !g.classList.contains('spectate') && !g.classList.contains('dead'));
   gun.update(now, W, H, dt);
   // dietro all'arma: traccianti, punto d'arrivo e fiammata; davanti: i bossoli
   gun.drawFx(ctx, dt, false);
@@ -1157,6 +1117,7 @@ window.addEventListener('devicemotion', e => {
 });
 let motionAsked = false;
 function askMotion() {
+  geo.listenCompass();
   if (motionAsked) return;
   motionAsked = true;
   try {
@@ -1193,7 +1154,7 @@ function syncWeapon() {
 
 function setAds(on) {
   const w = WEAPONS[curWeapon()] || WEAPONS.impulso;
-  on = !!on && !!A.camMode && A.camMode !== 'calib';
+  on = !!on && !!A.camMode;
   A.ads = on;
   gun.setAds(on);
   // lo zoom dell'immagine va di pari passo con l'arma che sale al viso
@@ -1655,28 +1616,16 @@ function hitShow(aim, s, who) {
   return { t, key: t.id, dmg: o.dmg, head: o.head, aim, who, o };
 }
 
-// il colpo vale: nella prova resta solo il controllo del telefono; in partita parte il danno
-// (appena è sicuro che è un giocatore, al massimo un attimo dopo) oppure si annulla se si vede che
-// non ha il telefono
+// il colpo vale: in partita parte il danno, subito
 function hitCommit(sh, aim, s) {
   if (sh.done || sh.undone) return;
   sh.done = true;
-  const who = whoIsIt(aim);
-  if (A.camMode === 'practice') {
-    // nella prova "chi non gioca" (nessun avversario) passa dallo stesso controllo (nel test no)
-    const check = !A.test && (who.check || (who.why === 'alone' && A.S && A.S.settings.phoneCheck !== false && !aim.player && !vision.eyeSolo));
-    if (check) pendCheck(aim.track, () => {}, () => { undoDmg(sh.key, sh.dmg); voidHit(); });
-    return;
-  }
+  if (A.camMode === 'practice') return;
   const t = sh.t, o = sh.o;
-  const go = () => {
-    if (A.camMode !== s.camMode || A.camEpoch !== s.epoch || !isActive(me())) { optimUndo(t.id, o); return; }
-    A.hitPts[t.id] = { x: s.px, y: s.py, at: s.now };
-    o.sentAt = performance.now();
-    send({ t: 'hit', target: t.id, w: s.wk, r: aim.r, head: !!aim.head });
-  };
-  if (who.check) pendCheck(aim.track, go, () => { optimUndo(t.id, o); voidHit(); });
-  else go();
+  if (A.camMode !== s.camMode || A.camEpoch !== s.epoch || !isActive(me())) { optimUndo(t.id, o); return; }
+  A.hitPts[t.id] = { x: s.px, y: s.py, at: s.now };
+  o.sentAt = performance.now();
+  send({ t: 'hit', target: t.id, w: s.wk, r: aim.r, head: !!aim.head });
 }
 
 // il calcolo preciso ha dimostrato che il colpo immediato era fuori: tolgo il numero
@@ -1810,7 +1759,7 @@ function optimStep(now) {
     const o = optim[i];
     if (o.epoch !== A.camEpoch) { optim.splice(i, 1); continue; }
     if (o.sentAt && now - o.sentAt > 3000) optimUndo(o.to, o);
-    else if (!o.sentAt && now - o.at > PEND_MS + 2000) optimUndo(o.to, o);
+    else if (!o.sentAt && now - o.at > 3200) optimUndo(o.to, o);
   }
 }
 // corregge il numero già mostrato (senza farlo saltare di nuovo)
@@ -1822,29 +1771,6 @@ function fixDmg(key, diff, head) {
   if (head) d.el.classList.add('head');
 }
 
-// Colpi in attesa del controllo del telefono: valgono se la persona risulta un giocatore o se entro
-// PEND_MS non si è visto chiaramente che non ha il telefono; si annullano se lo si vede
-const PEND_MS = 1200;
-const pend = [];
-function pendCheck(track, ok, no) {
-  pend.push({ track, ok, no, until: performance.now() + PEND_MS, epoch: A.camEpoch });
-}
-function pendStep(now) {
-  if (!pend.length) return;
-  const snap = vision.tracks || [];
-  for (let i = pend.length - 1; i >= 0; i--) {
-    const p = pend[i];
-    if (p.epoch !== A.camEpoch) { pend.splice(i, 1); continue; }
-    const tr = snap.find(x => x.id === p.track);
-    const v = tr ? tr.verdict : null;
-    if (v === 'yes' || (v !== 'no' && now > p.until)) { pend.splice(i, 1); p.ok(); }
-    else if (v === 'no') { pend.splice(i, 1); p.no(); }
-  }
-}
-function voidHit() {
-  A.noHitAt = 0;
-  noHit('void');
-}
 function undoDmg(key, dmg) {
   const d = A.dmgNums.get(key);
   if (!d) return;
@@ -1853,8 +1779,8 @@ function undoDmg(key, dmg) {
   d.el.textContent = String(Math.round(d.sum));
 }
 
-// Prova con "Hitbox": per un attimo si vede dove entravano i colpi in quell'istante (verde = giocatore,
-// rosso = non gioca, giallo/arancio = testa) e, se il colpo non è entrato, il perché
+// Prova con "Hitbox": per un attimo si vede dove entravano i colpi in quell'istante (verde = corpo,
+// giallo = testa) e, se il colpo non è entrato, il perché
 function xrayShow(info, s) {
   if (A.camMode !== s.camMode || A.camEpoch !== s.epoch) return;
   const ms = Math.round(info.ms || 0);
@@ -1871,7 +1797,7 @@ function xrayShow(info, s) {
     const d = x.createImageData(gr.cols, gr.rows);
     for (let i = 0; i < gr.data.length; i++) {
       const v = gr.data[i];
-      const c = A.test ? (v ? (v % 2 ? XRAY_COL[3] : XRAY_COL[4]) : null) : XRAY_COL[v];
+      const c = v ? (v % 2 ? XRAY_COL[3] : XRAY_COL[4]) : null;
       if (!c) continue;
       d.data[i * 4] = c[0]; d.data[i * 4 + 1] = c[1]; d.data[i * 4 + 2] = c[2]; d.data[i * 4 + 3] = 255;
     }
@@ -1975,8 +1901,7 @@ function hitboxOn() {
 const STALE_TXT = { nohu: 'non sembra una persona', old: 'immagine vecchia', turn: 'telefono girato', moving: 'si muove', edge: 'sul bordo', seg: 'sagoma di riserva', zoom: 'telefono capovolto', nomap: 'nessuna sagoma ancora', none: 'nessuna sagoma lì', off: 'spento' };
 
 // Modalità Hitbox: le sagome esatte che usa il colpo immediato, ognuna dove si prevede che sia
-// adesso (spostata di quanto la persona si muove): celle (verde corpo, giallo testa; nella prova
-// con avversari blu = da verificare, rosso = non gioca), riquadro della persona, margine ammesso
+// adesso (spostata di quanto la persona si muove): celle (verde corpo, giallo testa), riquadro della persona, margine ammesso
 // (tratteggio), cerchio della testa, età dell'immagine. Sbiadite se non valgono più (troppo
 // vecchie, telefono girato): lì il colpo aspetta il calcolo preciso
 // (12 tele riusate a turno: una nuova per ogni sagoma, venti al secondo, riempiva la memoria dell'iPhone)
@@ -1992,7 +1917,7 @@ function liveImg(m) {
   const x = c.getContext('2d');
   x.clearRect(0, 0, c.width, c.height);
   const d = x.createImageData(m.cols, m.rows);
-  const body = A.test || m.player ? XRAY_COL[3] : m.verdict === 'no' ? XRAY_COL[1] : XRAY_COL[5];
+  const body = XRAY_COL[3];
   for (let i = 0; i < m.data.length; i++) {
     const v = m.data[i];
     if (!v) continue;
@@ -2093,30 +2018,61 @@ function hitHaptic(head) {
 // colore dei vestiti registrato prima della partita.
 function whoIsIt(aim) {
   const s = A.S, m = me();
-  // test della hitbox: vale chiunque, senza controllo del telefono
+  // test della hitbox: vale chiunque
   if (!s || A.test) return { why: 'alone' };
-  const st = s.settings;
-  // prima la hitbox: se non si è visto il telefono ma nemmeno che non ce l'ha, il colpo vale e si
-  // controlla ancora un attimo (check); si scarta subito solo chi si vede bene che non ce l'ha
-  let check = false;
-  // (l'occhio da solo non sa dire chi ha il telefono in mano: vale chi è nel mirino, senza attese)
-  if (st.phoneCheck !== false && !aim.player && !vision.eyeSolo) {
-    if (aim.verdict !== 'unknown') return { why: 'nophone' };
-    check = true;
-  }
+  // chi è nel mirino vale sempre: di spalle o da lontano il telefono in mano non si vede
   const practice = A.camMode === 'practice';
   const others = s.players.filter(p => p.id !== A.pid && !p.spec && (practice ? p.on : p.inGame && !p.out));
   const foes = practice ? others : others.filter(p => isActive(p) && canHurt(m, p));
-  const withCol = others.filter(p => p.col);
-  if (withCol.length && aim.labs && aim.labs.length) {
-    const c = withCol.map(p => ({ p, d: Math.min(...aim.labs.map(l => colorDist(l, p.col.lab))) })).sort((a, b) => a.d - b.d);
-    if (c[0].d < 24 && (!c[1] || c[1].d - c[0].d > 5)) return { t: c[0].p, check };
+  const now = performance.now(), seen = { labs: aim.labs, key: aim.track, b: shotDir(aim.x != null ? aim.x : cam.geom().W / 2).h, ids: others.map(p => p.id) };
+  if (foes.length && others.length > 1) {
+    // uno già eliminato che aspetta di rientrare, se è sicuro; se no l'avversario più probabile, subito
+    const down = practice ? [] : others.filter(p => !isActive(p) && canHurt(m, p));
+    if (down.length) { const v = chi.who({ ...seen, ids: [...foes, ...down].map(p => p.id) }, now), t = down.find(p => p.id === v.id); if (t && v.p > 0.9) return { t }; }
+    const w = chi.who({ ...seen, ids: foes.map(p => p.id) }, now);
+    if (practice && w.p < 0.8 && foes.length > 1) return { why: 'alone' };
+    return { t: foes.find(p => p.id === w.id) };
   }
-  if (foes.length === 1) return { t: foes[0], check };
+  if (foes.length === 1) return { t: foes[0] };
   // l'avversario c'è ma è appena stato eliminato (aspetta di rientrare): lo dico, non "non gioca"
   if (!foes.length) return { why: practice ? 'alone' : others.some(p => !isActive(p) && canHurt(m, p)) ? 'dead' : 'nobody' };
-  return { why: 'who' };
+  return { why: 'nobody' };
 }
+
+// ---- chi è chi (vedi chi.js): ogni telefono dice agli altri dove guarda e in che direzioni vede persone
+const chi = new Chi();
+function dirIn(m) {
+  const now = performance.now();
+  if (!A.S || !A.S.players.some(p => p.id === m.pid)) return;
+  chi.dir(m.pid, m.h, m.s, now);
+  if (Array.isArray(m.k)) for (const q of m.k.slice(0, 4)) if (q && typeof q.id === 'string' && q.id !== A.pid) chi.tip(m.pid, q.id, q.labs, now);
+}
+let dirAt = 0, dirH = null, dirN = 0, tipAt = 0;
+function dirTick() {
+  const s = A.S;
+  if (!s || A.test || s.settings.det !== 'sagoma' || !cam.ready || (A.camMode !== 'game' && A.camMode !== 'practice')) return;
+  const others = s.players.filter(p => p.id !== A.pid && !p.spec && p.on);
+  if (!others.length) return;
+  const now = performance.now(), ids = others.map(p => p.id), hd = geo.heading, dirs = [];
+  // le persone che vedo adesso (con l'occhio: l'inquadratura migliore di ognuna)
+  const best = new Map();
+  for (const m of vision.eyeSolo ? vision.eyeMaps : vision.tracks || []) { const b = best.get(m.id); if (!b || (m.side || 0) > (b.side || 0)) best.set(m.id, m); }
+  for (const m of best.values()) {
+    if (!m.box || (m.cap && now - m.cap > 600)) continue;
+    const b = shotDir(m.box.x + m.box.w / 2).h;
+    if (b !== null) dirs.push(Math.round(b));
+    chi.see({ labs: m.cut && m.cut.t ? null : m.labs, view: m.side || 1, key: m.id, b, tel: m.tel > 0 || m.player, ids }, now);
+  }
+  // in due non serve dirsi niente
+  if (others.length < 2 || !A.net || (hd === null && !dirs.length)) return;
+  const tip = now - tipAt > 2000;
+  if (!tip && now - dirAt < 900 && dirH !== null && hd !== null && Math.abs((hd - dirH + 540) % 360 - 180) < 5 && dirN === dirs.length) return;
+  const m = { t: 'dir', pid: A.pid, h: hd === null ? null : Math.round(hd), s: dirs.slice(0, 4) };
+  if (tip) { tipAt = now; const k = chi.known(ids, now); if (k.length) m.k = k.map(q => ({ id: q.id, labs: q.labs })); }
+  dirAt = now; dirH = hd; dirN = dirs.length;
+  A.net.pub('c', m);
+}
+setInterval(dirTick, 300);
 
 // direzione (gradi da nord) del punto colpito e distanza stimata dall'altezza della persona
 function shotDir(px, box) {
@@ -2269,7 +2225,7 @@ function renderHud() {
       if (A._ch !== ch) { A._ch = ch; $('#chips').innerHTML = ch; }
     } else if (A.camMode === 'practice' && A.xrayOn) {
       const xs = A.xs || { n: 0 };
-      const ch = `<span class="chip xray">Hitbox<i style="background:#33e178"></i>giocatore<i style="background:#50a5ff"></i>da verificare<i style="background:#ff4d5e"></i>non gioca<i style="background:#ffdc40"></i>testa${xs.n ? ` · sul corpo ${xs.hit}/${xs.n} · ${xs.ms} ms` : ''}</span>`;
+      const ch = `<span class="chip xray">Hitbox<i style="background:#33e178"></i>corpo<i style="background:#ffdc40"></i>testa${xs.n ? ` · sul corpo ${xs.hit}/${xs.n} · ${xs.ms} ms` : ''}</span>`;
       if (A._ch !== ch) { A._ch = ch; $('#chips').innerHTML = ch; }
     } else if (A.camMode === 'practice' && s?.settings.mode === 'bomba') {
       // nella prova si vede in che stanza ti trova (per controllare le scansioni)
@@ -2666,20 +2622,6 @@ async function startSolo() {
   await d.start();
 }
 
-// ---------------------------------------------------------------- calibrazione colore
-async function doCalib() {
-  if (!cam.ready) { toast('La fotocamera non è attiva'); return; }
-  $('#calib-text').textContent = 'Fermo un attimo…';
-  const res = await vision.calibrate();
-  send({ t: 'set', col: res });
-  sfx.hitConfirm();
-  exitCamera();
-  show('lobby');
-  renderLobby();
-  toast('Colore registrato');
-  $('#calib-text').textContent = 'Inquadra la tua maglietta da vicino, riempiendo il cerchio. Va bene anche se un cugino ti inquadra.';
-}
-
 // ---------------------------------------------------------------- stampa bersagli
 // Bersaglio senza bordo bianco extra: il riquadro nero riempie il foglio (si vede da più lontano)
 function markerSVG(id) {
@@ -2849,7 +2791,6 @@ document.addEventListener('click', async e => {
       geo.start();
       gpsTick();
       break;
-    case 'calib': askMotion(); enterCamera('calib'); break;
     case 'room-scan': startScan(); break;
     case 'room-add': startScan(t.dataset.id); break;
     case 'room-del': {
@@ -2867,8 +2808,6 @@ document.addEventListener('click', async e => {
       } else if (!cam.ready) toast('La fotocamera non è attiva');
       break;
     case 'scan-cancel': exitCamera(); show('lobby'); renderLobby(); break;
-    case 'calib-go': doCalib(); break;
-    case 'calib-cancel': exitCamera(); show('lobby'); renderLobby(); break;
     case 'claim': if (A.S?.drop) send({ t: 'claim', id: A.S.drop.id }); break;
     case 'board': openBoard(true); break;
     case 'board-close': openBoard(false); break;
@@ -2884,7 +2823,7 @@ document.addEventListener('click', async e => {
 
 async function exitGameButton() {
   if (A.test) { A.test = false; exitCamera(); show('home'); return; }
-  if (A.camMode === 'practice' || A.camMode === 'calib' || A.camMode === 'scan') { exitCamera(); show('lobby'); renderLobby(); return; }
+  if (A.camMode === 'practice' || A.camMode === 'scan') { exitCamera(); show('lobby'); renderLobby(); return; }
   if (A.camMode === 'solo') { exitCamera(); show('home'); return; }
   if (A.isHost) {
     const r = await modal('Terminare la partita?', '<p>Sei l’host: se esci, la partita finisce per tutti. Vince chi è in testa adesso.</p>', [{ label: 'Annulla', value: 0 }, { label: 'Termina', primary: true, value: 1 }]);
@@ -3052,7 +2991,7 @@ window.addEventListener('beforeunload', () => {
 // ---------------------------------------------------------------- versione
 // Il telefono tiene in memoria la pagina per un po': se online c'è una versione più nuova, la
 // ricarico con un indirizzo diverso, così arriva quella giusta. Mai durante una partita.
-const APP_VERSION = 51;
+const APP_VERSION = 52;
 async function checkUpdate() {
   if (A.camMode || A.room) return;
   try {
