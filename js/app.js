@@ -1,17 +1,17 @@
-import { Net } from './net.js?v=46';
-import { Host, loadSavedHost, clearSavedHost } from './host.js?v=46';
-import { Camera } from './camera.js?v=46';
-import { Vision, chroma, colorDist } from './detect.js?v=46';
-import { Drones } from './drones.js?v=46';
-import { WeaponView } from './weapon.js?v=46';
-import { Geo, makeKeys, seal } from './geo.js?v=46';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=46';
-import { Defuser } from './defuser.js?v=46';
-import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=46';
+import { Net } from './net.js?v=47';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=47';
+import { Camera } from './camera.js?v=47';
+import { Vision, chroma, colorDist } from './detect.js?v=47';
+import { Drones } from './drones.js?v=47';
+import { WeaponView } from './weapon.js?v=47';
+import { Geo, makeKeys, seal } from './geo.js?v=47';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=47';
+import { Defuser } from './defuser.js?v=47';
+import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=47';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, teamMode,
   HEAD_MULT, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js?v=46';
+} from './data.js?v=47';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -3024,7 +3024,7 @@ window.addEventListener('beforeunload', () => {
 // ---------------------------------------------------------------- versione
 // Il telefono tiene in memoria la pagina per un po': se online c'è una versione più nuova, la
 // ricarico con un indirizzo diverso, così arriva quella giusta. Mai durante una partita.
-const APP_VERSION = 46;
+const APP_VERSION = 47;
 async function checkUpdate() {
   if (A.camMode || A.room) return;
   try {
@@ -3048,7 +3048,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 (async function init() {
   checkUpdate();
   // il modello dell'occhio si scarica già dalla schermata iniziale: in partita è pronto subito
-  setTimeout(() => vision.eyeFetch().catch(() => {}), 1200);
+  if (new URLSearchParams(location.search).has('occhio')) setTimeout(() => vision.eyeFetch().catch(() => {}), 1200);
   $('#in-name').value = A.name;
   $('#in-name2').value = A.name;
   const code = (new URLSearchParams(location.search).get('r') || '').toUpperCase();
