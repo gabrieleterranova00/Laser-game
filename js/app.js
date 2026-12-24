@@ -1,17 +1,17 @@
-import { Net } from './net.js?v=48';
-import { Host, loadSavedHost, clearSavedHost } from './host.js?v=48';
-import { Camera } from './camera.js?v=48';
-import { Vision, chroma, colorDist } from './detect.js?v=48';
-import { Drones } from './drones.js?v=48';
-import { WeaponView } from './weapon.js?v=48';
-import { Geo, makeKeys, seal } from './geo.js?v=48';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=48';
-import { Defuser } from './defuser.js?v=48';
-import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=48';
+import { Net } from './net.js?v=49';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=49';
+import { Camera } from './camera.js?v=49';
+import { Vision, chroma, colorDist } from './detect.js?v=49';
+import { Drones } from './drones.js?v=49';
+import { WeaponView } from './weapon.js?v=49';
+import { Geo, makeKeys, seal } from './geo.js?v=49';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=49';
+import { Defuser } from './defuser.js?v=49';
+import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=49';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, teamMode,
   HEAD_MULT, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js?v=48';
+} from './data.js?v=49';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -1953,14 +1953,18 @@ const STALE_TXT = { nohu: 'non sembra una persona', old: 'immagine vecchia', tur
 // con avversari blu = da verificare, rosso = non gioca), riquadro della persona, margine ammesso
 // (tratteggio), cerchio della testa, età dell'immagine. Sbiadite se non valgono più (troppo
 // vecchie, telefono girato): lì il colpo aspetta il calcolo preciso
-const liveImgs = new WeakMap();
+// (12 tele riusate a turno: una nuova per ogni sagoma, venti al secondo, riempiva la memoria dell'iPhone)
+const liveImgs = [];
+let liveN = 0;
 function liveImg(m) {
-  let c = liveImgs.get(m);
-  if (c) return c;
-  c = document.createElement('canvas');
-  c.width = m.cols;
-  c.height = m.rows;
+  const old = liveImgs.find(q => q.m === m);
+  if (old) return old.c;
+  const q = liveImgs[liveN % 12] || (liveImgs[liveN % 12] = { c: document.createElement('canvas') }), c = q.c;
+  liveN++;
+  q.m = m;
+  if (c.width < m.cols || c.height < m.rows) { c.width = Math.max(c.width === 300 ? 0 : c.width, m.cols, 80); c.height = Math.max(c.height === 150 ? 0 : c.height, m.rows, 80); }
   const x = c.getContext('2d');
+  x.clearRect(0, 0, c.width, c.height);
   const d = x.createImageData(m.cols, m.rows);
   const body = A.test || m.player ? XRAY_COL[3] : m.verdict === 'no' ? XRAY_COL[1] : XRAY_COL[5];
   for (let i = 0; i < m.data.length; i++) {
@@ -1970,7 +1974,6 @@ function liveImg(m) {
     d.data[i * 4] = col[0]; d.data[i * 4 + 1] = col[1]; d.data[i * 4 + 2] = col[2]; d.data[i * 4 + 3] = 255;
   }
   x.putImageData(d, 0, 0);
-  liveImgs.set(m, c);
   return c;
 }
 // il riquadro disegnato si muove morbido (i colpi usano sempre la sagoma vera, senza ritardo)
@@ -1999,7 +2002,7 @@ function drawLive() {
     ctx.save();
     if (it.z !== 1) { ctx.translate(V.C.x, V.C.y); ctx.scale(1 / it.z, 1 / it.z); ctx.translate(-V.C.x, -V.C.y); }
     ctx.globalAlpha = it.stale ? 0.16 : 0.42;
-    ctx.drawImage(liveImg(m), m.x0 + ox, m.y0 + oy, m.cols * m.step, m.rows * m.step);
+    ctx.drawImage(liveImg(m), 0, 0, m.cols, m.rows, m.x0 + ox, m.y0 + oy, m.cols * m.step, m.rows * m.step);
     ctx.globalAlpha = it.stale ? 0.45 : 0.95;
     ctx.strokeStyle = it.stale ? '#9aa4ae' : '#fff';
     // una sagoma che non vale più resta solo un'ombra: niente riquadro né scritte
@@ -3024,7 +3027,7 @@ window.addEventListener('beforeunload', () => {
 // ---------------------------------------------------------------- versione
 // Il telefono tiene in memoria la pagina per un po': se online c'è una versione più nuova, la
 // ricarico con un indirizzo diverso, così arriva quella giusta. Mai durante una partita.
-const APP_VERSION = 48;
+const APP_VERSION = 49;
 async function checkUpdate() {
   if (A.camMode || A.room) return;
   try {

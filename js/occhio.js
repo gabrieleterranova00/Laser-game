@@ -26,8 +26,8 @@ const same = (a, b) => inter(a, b) / Math.max(1, Math.min(a.w * a.h, b.w * b.h))
 
 // il modello: si scarica una volta sola, poi resta sul telefono
 // (a mezza precisione se il telefono la sa fare; se così non parte, quello intero)
-const STORE = 'fotone-occhio-2', MB = 20.35e6;
-const MODELS = { half: ['m16', 'm32'], full: ['m32'] };
+const STORE = 'fotone-occhio-3', MB = 20.35e6;
+const MODELS = { half: ['m16b', 'm32'], full: ['m32'] };
 
 // A che punto era l'occhio, scritto sul telefono: se la pagina si chiude da sola (memoria finita) nessun
 // errore arriva mai, e alla riapertura questa è l'unica traccia
@@ -63,7 +63,7 @@ export const Occhio = {
       if (!a) throw new Error('niente scheda grafica');
       const L = a.features.has('shader-f16') ? MODELS.half : MODELS.full, m = L[(this.eyeAlt || 0) % L.length], url = new URL(`../models/${m}.onnx`, import.meta.url).href;
       let c = null;
-      try { c = await caches.open(STORE); if (await c.match(url)) return m; } catch (e) { return m; }
+      try { caches.delete('fotone-occhio-2'); c = await caches.open(STORE); if (await c.match(url)) return m; } catch (e) { return m; }
       this.eyeDown = 0;
       const r = await fetch(url);
       if (!r.ok) throw new Error('file ' + r.status);
@@ -102,7 +102,7 @@ export const Occhio = {
     try {
       if (this.eyeCrash) { end(false, `pagina chiusa: ${this.eyeCrash}`); return; }
       if (!wasm && !navigator.gpu) { end(false, 'niente scheda grafica'); return; }
-      const w = this.eyeW = new Worker(new URL('./occhio-worker.js?v=48', import.meta.url), { type: 'module' });
+      const w = this.eyeW = new Worker(new URL('./occhio-worker.js?v=49', import.meta.url), { type: 'module' });
       w.onmessage = e => { const d = e.data; if (d.t === 'state') { this.eyeEp = d.ep || ''; end(d.ok, d.why); } else this.eyeSeen(d); };
       w.onerror = e => { if (this.eyeState === 'loading') end(false, (e && e.message) || 'thread'); else this.eyeFail((e && e.message) || 'thread'); };
       this.eyeNote('scarico');
@@ -136,6 +136,29 @@ export const Occhio = {
     this.eyeCut = performance.now();
   },
 
+  // I ritagli quadrati intorno al punto, 320×320 l'uno, in fila su una striscia: al thread va solo questa
+  // (0,4 MB a ritaglio invece dei 3,7 dell'immagine intera, venti volte al secondo)
+  async eyeStrip({ g, px, py, sides }) {
+    const k = sides.length > 1 ? 'eyeCvS' : 'eyeCvL', w = 320 * sides.length;
+    const c = this[k] || (this[k] = document.createElement('canvas'));
+    if (c.width !== w || c.height !== 320) { c.width = w; c.height = 320; }
+    const x = c.getContext('2d', { alpha: false });
+    sides.forEach((f, i) => {
+      const s = 320 / (f * Math.min(g.W, g.H));
+      x.save();
+      x.beginPath();
+      x.rect(i * 320, 0, 320, 320);
+      x.clip();
+      x.fillStyle = '#000';
+      x.fillRect(i * 320, 0, 320, 320);
+      x.translate(i * 320 + (g.W / 2 - px) * s + 160, (g.H / 2 - py) * s + 160);
+      x.rotate(-g.rot * Math.PI / 180);
+      x.scale(g.k * s, g.k * s);
+      try { x.drawImage(this.cam.video, -g.vw / 2, -g.vh / 2, g.vw, g.vh); } finally { x.restore(); }
+    });
+    return createImageBitmap(c);
+  },
+
   eyeSend(m) {
     const g = m.g = this.cam.geom(), id = m.id = ++this.reqId;
     m.cap = performance.now();
@@ -143,7 +166,7 @@ export const Occhio = {
     m.F = this.frames[this.frames.length - 1];
     if (m.px == null) { m.px = g.W / 2; m.py = g.H / 2; }
     this.eyeR.set(id, m);
-    createImageBitmap(this.cam.video).then(bmp => {
+    this.eyeStrip(m).then(bmp => {
       if (!this.eyeW) { bmp.close(); return; }
       this.eyeW.postMessage({ t: 'look', id, cap: m.cap, bmp, g, px: m.px, py: m.py, sides: m.sides, shot: !!m.shot }, [bmp]);
     }).catch(() => { this.eyeR.delete(id); if (m.finish) m.finish(null, 'nocam'); else this.eyeBusy = 0; });
@@ -349,7 +372,7 @@ export const Occhio = {
       return out(0, 0, u, u > mn * 0.2 ? 'turn' : null, 'ferma', null, null);
     });
     // nel disegno una sagoma sola per persona: la più completa tra le più fresche
-    for (const a of list) a.alt = list.some(b => b !== a && b.m.id === a.m.id && !b.stale && (b.m.side > a.m.side || a.stale));
+    for (const a of list) a.alt = list.some(b => b !== a && b.m.id === a.m.id && !b.stale && (b.m.side > a.m.side || a.stale)) || list.some(b => b !== a && !b.stale && b.m.id !== a.m.id && a.age - b.age > 100 && inter(a.m.box, b.m.box) > 0.7 * Math.max(a.m.box.w * a.m.box.h, b.m.box.w * b.m.box.h));
     return { age0: list.length ? Math.min(...list.map(i => Math.abs(i.age))) : 1e9, C, list };
   },
 

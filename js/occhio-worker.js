@@ -4,18 +4,21 @@
 // (chi è lontano, chi si vede in una fessura); quello grande serve per chi è molto vicino.
 //
 // Messaggi: { t: 'load', wasm } → { t: 'state', ok, ep, why }
-//   { t: 'look', id, cap, bmp, g, px, py, sides, shot } → per ogni ritaglio
+//   { t: 'look', id, cap, bmp, g, px, py, sides, shot } → per ogni ritaglio (in bmp, già pronti in fila)
 //   { t: 'seen', id, cap, shot, side, ms, men: [{ s, box, cut, map }], hit, near, last }
 //     hit: la persona (indice in men) che ha il punto addosso, -1 se nessuna; near: il punto è nel
 //     riquadro di una persona ma fuori dalla sua sagoma. Uno sparo si ferma al primo ritaglio che dice sì
 //   { t: 'drop' }: butta quello che aspetta
-const V = '1.31.1', CDN = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${V}/dist/`;
+// La versione conta: con quelle dalla 1.21 in poi Safari 26 si mangia la memoria dopo qualche secondo di
+// lavoro e chiude la pagina (github.com/microsoft/onnxruntime/issues/26827)
+// (?occhio=m32, le prove senza scheda grafica, usa quella nuova: su più thread va solo lì)
+const cdn = v => `https://cdn.jsdelivr.net/npm/onnxruntime-web@${v}/dist/`, V = '1.20.1', V_TEST = '1.31.1';
 const N = 320, NM = 32, NC = 84;
 // Quando è una persona: un sì molto sicuro, oppure un sì buono e un altro discreto da un'inquadratura
 // diversa. Il bracciolo di un divano o un volante visti da vicino arrivano al 73%, ma in una sola
 // inquadratura; le persone vere stanno quasi tutte sopra l'80%
 const SURE = 0.8, YES = 0.6, ALSO = 0.4;
-let ort = null, ses = null, inp = '';
+let ort = null, ses = null, inp = '', dev = null, gin = null, tin = null;
 const cv = new OffscreenCanvas(N, N), cx = cv.getContext('2d', { willReadFrequently: true });
 const buf = new Float32Array(3 * N * N);
 // appoggi per le sagome, riusati a ogni giro
@@ -25,7 +28,7 @@ const why = e => String((e && e.message) || e).slice(0, 160);
 // il modello si scarica una volta sola (poi resta sul telefono)
 async function file(url) {
   let c = null;
-  try { c = await caches.open('fotone-occhio-2'); const h = await c.match(url); if (h) return await h.arrayBuffer(); } catch (e) {}
+  try { c = await caches.open('fotone-occhio-3'); const h = await c.match(url); if (h) return await h.arrayBuffer(); } catch (e) {}
   const r = await fetch(url);
   if (!r.ok) throw new Error('file ' + r.status);
   if (c) try { await c.put(url, r.clone()); } catch (e) {}
@@ -35,37 +38,43 @@ async function file(url) {
 async function load(d) {
   let ep = 'webgpu', m = d.model;
   if (d.wasm) { ep = 'wasm'; m = d.wasm; } else if (!self.navigator.gpu) throw new Error('niente scheda grafica nel thread');
+  const CDN = cdn(d.wasm ? V_TEST : V);
   ort = await import(CDN + 'ort.webgpu.bundle.min.mjs');
   ort.env.wasm.wasmPaths = CDN;
-  ort.env.wasm.numThreads = self.crossOriginIsolated ? 4 : 1;
+  ort.env.wasm.numThreads = d.wasm && self.crossOriginIsolated ? 4 : 1;
   ort.env.logLevel = 'error';
-  ses = await ort.InferenceSession.create(await file(new URL(`../models/${m}.onnx`, import.meta.url).href), { executionProviders: [ep], graphOptimizationLevel: 'all' });
+  const url = new URL(`../models/${m}.onnx`, import.meta.url).href, opt = { executionProviders: [ep], graphOptimizationLevel: 'all' };
+  // Sulla scheda grafica il lavoro si registra una volta e poi si ripete uguale: a ogni giro non si crea
+  // più niente (prima 200 oggetti a sguardo, troppi per la memoria dell'iPhone)
+  if (!d.wasm) try {
+    ses = await ort.InferenceSession.create(await file(url), { ...opt, enableGraphCapture: true, preferredOutputLocation: 'gpu-buffer' });
+    dev = await ort.env.webgpu.device;
+    gin = dev.createBuffer({ size: buf.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
+    tin = ort.Tensor.fromGpuBuffer(gin, { dataType: 'float32', dims: [1, 3, N, N] });
+  } catch (e) { console.warn('occhio: senza registrazione', why(e)); tin = null; if (ses) await ses.release(); ses = null; }
+  if (!ses) ses = await ort.InferenceSession.create(await file(url), opt);
   inp = ses.inputNames[0];
   buf.fill(0.5);
   // Quanto ci mette: vale il giro migliore, perché all'avvio il telefono sta ancora preparando il resto.
   // Troppo lento per servire a qualcosa: meglio i riconoscitori di prima
   let ms = 1e9;
   for (let i = 0; i < 8 && (i < 2 || ms > 120); i++) { const t = performance.now(); await infer(); if (i) ms = Math.min(ms, performance.now() - t); }
+  if (!Number.isFinite((await infer()).a[0])) throw new Error('numeri sbagliati');
   if (ms > 250 && !d.wasm) throw new Error(`lento (${Math.round(ms)} ms)`);
-  return `${ep} ${m} ${Math.round(ms)} ms`;
+  return `${ep}${tin ? '+' : ''} ${m} ${Math.round(ms)} ms`;
 }
 
 async function infer() {
-  const o = await ses.run({ [inp]: new ort.Tensor('float32', buf, [1, 3, N, N]) });
+  if (tin) dev.queue.writeBuffer(gin, 0, buf);
+  const o = await ses.run({ [inp]: tin || new ort.Tensor('float32', buf, [1, 3, N, N]) });
   const A = o[ses.outputNames[0]], B = o[ses.outputNames[1]];
+  if (tin) { const [a, p] = await Promise.all([A.getData(true), B.getData(true)]); return { a, n: A.dims[2], p, k: B.dims[2] }; }
   return { a: A.data, n: A.dims[2], p: B.data, k: B.dims[2] };
 }
 
-// ritaglio quadrato di lato S (pixel dello schermo di gioco) intorno a (px, py)
-function crop(bmp, g, px, py, S) {
-  const s = N / S;
-  cx.setTransform(1, 0, 0, 1, 0, 0);
-  cx.fillStyle = '#000';
-  cx.fillRect(0, 0, N, N);
-  cx.translate((g.W / 2 - px) * s + N / 2, (g.H / 2 - py) * s + N / 2);
-  cx.rotate(-g.rot * Math.PI / 180);
-  cx.scale(g.k * s, g.k * s);
-  cx.drawImage(bmp, -g.vw / 2, -g.vh / 2, g.vw, g.vh);
+// il ritaglio numero i (li prepara il gioco, vedi eyeSend in occhio.js)
+function crop(bmp, i) {
+  cx.drawImage(bmp, i * N, 0, N, N, 0, 0, N, N);
   const q = cx.getImageData(0, 0, N, N).data, P = N * N;
   for (let i = 0, j = 0; i < P; i++, j += 4) { buf[i] = q[j] / 255; buf[P + i] = q[j + 1] / 255; buf[2 * P + i] = q[j + 2] / 255; }
 }
@@ -120,8 +129,9 @@ async function run() {
     const said = [];
     try {
       while (sides.length) {
-        const f = sides.shift(), S = f * Math.min(d.g.W, d.g.H), t0 = performance.now();
-        crop(d.bmp, d.g, d.px, d.py, S);
+        const f = sides[0], at = d.sides.length - sides.length, S = f * Math.min(d.g.W, d.g.H), t0 = performance.now();
+        sides.shift();
+        crop(d.bmp, at);
         const r = people(await infer(), d.px, d.py, S);
         // lo sparo: il sì di questa inquadratura da solo, o insieme a quello di una di prima
         if (d.shot && r.hit >= 0) {
