@@ -1,17 +1,17 @@
-import { Net } from './net.js?v=45';
-import { Host, loadSavedHost, clearSavedHost } from './host.js?v=45';
-import { Camera } from './camera.js?v=45';
-import { Vision, chroma, colorDist } from './detect.js?v=45';
-import { Drones } from './drones.js?v=45';
-import { WeaponView } from './weapon.js?v=45';
-import { Geo, makeKeys, seal } from './geo.js?v=45';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=45';
-import { Defuser } from './defuser.js?v=45';
-import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=45';
+import { Net } from './net.js?v=46';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=46';
+import { Camera } from './camera.js?v=46';
+import { Vision, chroma, colorDist } from './detect.js?v=46';
+import { Drones } from './drones.js?v=46';
+import { WeaponView } from './weapon.js?v=46';
+import { Geo, makeKeys, seal } from './geo.js?v=46';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=46';
+import { Defuser } from './defuser.js?v=46';
+import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=46';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, teamMode,
   HEAD_MULT, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js?v=45';
+} from './data.js?v=46';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -883,7 +883,7 @@ async function enterCamera(mode) {
   A.camOk = false;
   A.xray = null;
   A.xs = { n: 0, hit: 0, ms: 0 };
-  $('#btn-xray').hidden = mode !== 'practice';
+  for (const id of ['#btn-xray', '#btn-info', '#btn-assist']) $(id).hidden = mode !== 'practice';
   $('#btn-tgun').hidden = !A.test;
   $('#btn-tgun').textContent = WEAPONS[curWeapon()].name;
   $('#btn-xray').classList.toggle('on', !!A.xrayOn);
@@ -1089,6 +1089,8 @@ function updateRot() {
   document.body.classList.toggle('rot90', rot === 90);
   document.body.classList.toggle('rotm90', rot === -90);
   cam.setRot(rot);
+  // i tasti si sono spostati sotto le dita: niente mitra o mira rimasti premuti
+  letGo();
 }
 window.addEventListener('resize', updateRot);
 window.addEventListener('orientationchange', () => { updateRot(); setTimeout(updateRot, 300); setTimeout(updateRot, 900); });
@@ -1183,7 +1185,7 @@ function syncWeapon() {
     A.reloadUntil = 0;
     A.lowWarned = false;
     gun.cancelReload();
-    setAds(false);
+    setAds(A.aimHeld != null);
   }
 }
 
@@ -1478,6 +1480,8 @@ function fire(tap, manual = false) {
     px += Math.cos(an) * rr;
     py += Math.sin(an) * rr;
   }
+  // mira assistita (se accesa): solo in MIRA, per un soffio, verso il corpo più vicino al mirino
+  if (!tap && A.ads && A.assistOn && vision.mode === 'sagoma') { const s = vision.assist(px, py, assistR()); if (s) { px = s.x; py = s.y; } }
   const tol = !A.ads && w.hipTol ? w.hipTol : w.tol;
   const pt = { x: px, y: py };
 
@@ -1874,12 +1878,12 @@ function testStat(a, info, s) {
   // quanti calcoli: ricerche di persone + scheletri + secondi pareri
   A.ts.nc = info.tm ? [info.tm.detN || 0, info.tm.poseN || 0, info.tm.verN || 0].join('+') : null;
   // con Hitbox acceso il perché lo dice già il disegno
-  if (s.final === 'miss' && !hitboxOn()) popMsg(`${XRAY_WHY[info.diag] || 'Mancato'} · ${T.totalMs} ms`, '#ffc940');
+  if (s.final === 'miss' && !hitboxOn() && A.infoOn) popMsg(`${XRAY_WHY[info.diag] || 'Mancato'} · ${T.totalMs} ms`, '#ffc940');
 }
 
 // la sentinella nell'ultimo sparo: dallo sparo alla risposta (rilevatore + secondo parere + segmentatore)
 function scoutTxt() {
-  if (vision.eyeOn) return ` · occhio ${Math.round(vision.eyeMs)} ms`;
+  if (vision.eyeOn) return '';
   const c = vision.scLast;
   return c ? ` · sentinella ${c.ms} ms (${c.T.map((t, i) => t - (c.T[i - 1] || 0)).join('+')})` : '';
 }
@@ -1917,6 +1921,28 @@ function shotLog(a, info, s) {
   if (X && X.shot === s) { X.hit = s.final === 'hit'; X.how = s.final === 'undone' ? 'annullato dal calcolo' : s.final === 'hit' ? (s.late ? 'dal calcolo' : 'subito, confermato') : (XRAY_WHY[info.diag] || 'mancato'); }
 }
 
+// quanto lontano arriva la mira assistita: il 6% del lato corto dello schermo
+const assistR = () => 0.06 * Math.min(canvas.clientWidth, canvas.clientHeight);
+// ...e dove sta portando il colpo: un cerchietto che si sposta morbido
+function drawAssist() {
+  if (!A.ads || !A.assistOn || A.reloadUntil || vision.mode !== 'sagoma' || !canShoot()) { A.snap = null; return; }
+  const c = { x: canvas.clientWidth / 2, y: canvas.clientHeight / 2 }, s = vision.assist(c.x, c.y, assistR());
+  if (!s && !A.snap) return;
+  const p = A.snap || (A.snap = { ...c, a: 0 }), to = s || c;
+  p.x += (to.x - p.x) * 0.35;
+  p.y += (to.y - p.y) * 0.35;
+  p.a += ((s ? 1 : 0) - p.a) * 0.25;
+  if (!s && p.a < 0.05) { A.snap = null; return; }
+  ctx.save();
+  ctx.globalAlpha = p.a;
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = '#33e1c1';
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, 7, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+}
+
 function hitboxOn() {
   return vision.mode === 'sagoma' && ((A.xrayOn && A.camMode === 'practice') || (DBG_HITBOX && A.camMode === 'game'));
 }
@@ -1947,6 +1973,17 @@ function liveImg(m) {
   liveImgs.set(m, c);
   return c;
 }
+// il riquadro disegnato si muove morbido (i colpi usano sempre la sagoma vera, senza ritardo)
+function calmBox(m) {
+  const M = m.man, b = m.box;
+  if (!M) return b;
+  if (M.drawn !== m) {
+    const p = M.calm;
+    M.calm = p && Math.abs(b.h - p.h) < p.h * 0.3 && Math.abs(b.w - p.w) < p.w * 0.4 ? { x: p.x + (b.x - p.x) * 0.6, y: p.y + (b.y - p.y) * 0.6, w: p.w + (b.w - p.w) * 0.4, h: p.h + (b.h - p.h) * 0.4 } : { ...b };
+    M.drawn = m;
+  }
+  return M.calm;
+}
 function drawLive() {
   if (!hitboxOn()) return;
   const V = vision.liveView();
@@ -1957,7 +1994,7 @@ function drawLive() {
   ctx.lineWidth = 1.5;
   for (const it of V.list) {
     if (it.alt) continue;
-    const m = it.m, ox = it.dx, oy = it.dy, b = m.box;
+    const m = it.m, ox = it.dx, oy = it.dy, b = calmBox(m);
     // la mappa è nell'immagine da cui viene (con il suo zoom): la porto allo zoom di adesso
     ctx.save();
     if (it.z !== 1) { ctx.translate(V.C.x, V.C.y); ctx.scale(1 / it.z, 1 / it.z); ctx.translate(-V.C.x, -V.C.y); }
@@ -1965,19 +2002,18 @@ function drawLive() {
     ctx.drawImage(liveImg(m), m.x0 + ox, m.y0 + oy, m.cols * m.step, m.rows * m.step);
     ctx.globalAlpha = it.stale ? 0.45 : 0.95;
     ctx.strokeStyle = it.stale ? '#9aa4ae' : '#fff';
-    ctx.setLineDash([]);
+    // una sagoma che non vale più resta solo un'ombra: niente riquadro né scritte
+    if (it.stale) { ctx.restore(); continue; }
     ctx.strokeRect(b.x + ox, b.y + oy, b.w, b.h);
-    ctx.setLineDash([4, 4]);
-    ctx.strokeRect(b.x + ox - b.w * 0.06, b.y + oy - b.h * 0.06, b.w * 1.12, b.h * 1.12);
-    ctx.setLineDash([]);
     if (m.head) {
       ctx.strokeStyle = '#ffdc40';
       ctx.beginPath();
       ctx.arc(m.head.x + ox, m.head.y + oy, m.head.r, 0, Math.PI * 2);
       ctx.stroke();
     }
-    ctx.fillStyle = it.stale ? '#c9d2dc' : '#fff';
-    const lab = `${m.posed ? 'sagoma' : 'riserva'} ${Math.round(it.age)} ms${it.reg != null ? ' · ritrovata' : ox || oy ? ' · prevista' : ''}${it.stale ? ' · ' + STALE_TXT[it.stale] : ''}`;
+    if (!A.infoOn) { ctx.restore(); continue; }
+    ctx.fillStyle = '#fff';
+    const lab = `${m.posed ? 'sagoma' : 'riserva'} ${Math.round(it.age)} ms${it.reg != null ? ' · ritrovata' : ox || oy ? ' · prevista' : ''}`;
     ctx.fillText(lab, b.x + ox, Math.max(10, b.y + oy - 4));
     ctx.restore();
   }
@@ -1985,6 +2021,7 @@ function drawLive() {
 }
 
 function drawXray(now) {
+  drawAssist();
   drawLive();
   const X = A.xray;
   if (!X || !hitboxOn()) return;
@@ -2010,7 +2047,7 @@ function drawXray(now) {
   // il punto esatto del colpo (un pixel) e chi l'ha deciso
   ctx.fillStyle = X.hit ? '#33e178' : '#fff';
   ctx.fillRect(X.x - 1, X.y - 1, 2, 2);
-  if (X.how) {
+  if (X.how && A.infoOn) {
     ctx.font = '600 10px system-ui, sans-serif';
     ctx.fillText(X.how, X.x + 12, X.y + 24);
   }
@@ -2124,7 +2161,7 @@ function useGadget(i) {
   if (A.camMode === 'game' && !(A.S?.phase === 'play' && isActive(me()))) return;
   if (A.camMode === 'solo' && !(drones && drones.running)) return;
   A.localCd[gk] = now + GADGETS[gk].cd * 1000;
-  if (gk === 'gelo') { A.frozenUntil = now + 6000; A.ammo = WEAPONS[curWeapon()].mag; A.reloadUntil = 0; gun.cancelReload(); }
+  if (gk === 'gelo') { A.frozenUntil = now + 6000; A.ammo = WEAPONS[curWeapon()].mag; A.reloadUntil = 0; gun.cancelReload(); if (A.aimHeld != null) setAds(true); }
   sfx.gadget();
   buzz(40);
   if (A.camMode === 'solo') { drones.gadget(gk); popMsg(GADGETS[gk].name, '#33e1c1'); return; }
@@ -2187,16 +2224,18 @@ function renderHud() {
   if (A.camMode === 'solo') return;
   if (A.camMode !== 'game' || !s) {
     $('#timer').textContent = '';
-    $('#score').textContent = A.camMode === 'practice' ? (A.test ? 'Test' : 'Prova') : '';
+    $('#score').textContent = '';
     setSty($('#hp-fill'), '--hp', '100');
     $('#hp-num').textContent = '100';
     $('#lives').innerHTML = '';
     if (A.camMode === 'practice' && vision.mode === 'sagoma' && (vision.loading || vision.sgPose === 'failed')) {
-      const ch = `<span class="chip">${vision.loading ? 'Carico il riconoscimento delle persone…' : 'Riconoscimento del corpo non disponibile: conta il riquadro della persona'}</span>`;
+      const ch = `<span class="chip">${vision.loading ? 'Carico il riconoscimento delle persone…' + (vision.eyeDown != null ? ` ${vision.eyeDown}% (solo la prima volta)` : '') : 'Riconoscimento del corpo non disponibile: conta il riquadro della persona'}</span>`;
       if (A._ch !== ch) { A._ch = ch; $('#chips').innerHTML = ch; }
+    } else if (A.camMode === 'practice' && !A.infoOn && (A.test || A.xrayOn)) {
+      if (A._ch) { A._ch = ''; $('#chips').innerHTML = ''; }
     } else if (A.camMode === 'practice' && A.test) {
       const t = A.ts || { n: 0 };
-      const ch = `<span class="chip xray">Test v${APP_VERSION}: vale chiunque${A.xrayOn ? '<i style="background:#33e178"></i>corpo<i style="background:#ffdc40"></i>testa' : ''}${t.n ? ` · presi ${t.hit}/${t.n} · colpo ${t.ms} ms${t.src === 'subito' ? '' : (t.by === 'occhio' ? ' (occhio' : t.by === 'rapido' ? ' (controllo rapido' : t.by === 'mappa' ? ' (sagoma appena arrivata' : ' (dal calcolo') + (t.why ? ': ' + (STALE_TXT[t.why] || t.why) : '') + ')'}${t.img != null ? ` · immagine ${t.img} ms` : ''}${t.calc != null ? ` · calcolo ${t.calc} ms${t.nc ? ' (' + t.nc + ')' : ''}` : ''}${scoutTxt()}` : ''}</span>`;
+      const ch = `<span class="chip xray">Test v${APP_VERSION} · ${esc(vision.eyeTxt)}${A.xrayOn ? '<i style="background:#33e178"></i>corpo<i style="background:#ffdc40"></i>testa' : ''}${t.n ? ` · presi ${t.hit}/${t.n} · colpo ${t.ms} ms${t.src === 'subito' ? '' : (t.by === 'occhio' ? ' (occhio' : t.by === 'rapido' ? ' (controllo rapido' : t.by === 'mappa' ? ' (sagoma appena arrivata' : ' (dal calcolo') + (t.why ? ': ' + (STALE_TXT[t.why] || t.why) : '') + ')'}${t.img != null ? ` · immagine ${t.img} ms` : ''}${t.calc != null ? ` · calcolo ${t.calc} ms${t.nc ? ' (' + t.nc + ')' : ''}` : ''}${scoutTxt()}` : ''}</span>`;
       if (A._ch !== ch) { A._ch = ch; $('#chips').innerHTML = ch; }
     } else if (A.camMode === 'practice' && A.xrayOn) {
       const xs = A.xs || { n: 0 };
@@ -2663,8 +2702,19 @@ async function wake(on) {
   } catch (e) {}
 }
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && A.camMode) { wake(true); camBack(); }
+  if (document.visibilityState === 'visible' && A.camMode) { wake(true); vision.eyeForget(); camBack(); }
+  else letGo();
 });
+window.addEventListener('blur', () => letGo());
+window.addEventListener('pagehide', () => letGo());
+// Molla FUOCO e MIRA: quando il telefono gira o arriva un'altra app, il "dito alzato" può non arrivare mai
+function letGo() {
+  A.firing = false;
+  A.firePid = A.aimHeld = null;
+  touchesDown.clear();
+  $('#fire').classList.remove('down');
+  if (A.ads) setAds(false);
+}
 // la fotocamera si è fermata (altra app, chiamata, schermo spento): la riaccendo appena si torna
 let camTry = 0;
 async function camBack() {
@@ -2828,6 +2878,19 @@ $('#btn-tgun').addEventListener('click', () => {
   renderHud();
 });
 A.xrayOn = !!store.get('xray', false);
+// INFO: la riga coi numeri del Test si nasconde con un tocco; MIRA+: mira assistita (vale anche in partita)
+for (const [id, k, key, def] of [['#btn-info', 'infoOn', 'info', true], ['#btn-assist', 'assistOn', 'assist', false]]) {
+  A[k] = !!store.get(key, def);
+  const b = $(id), upd = () => { b.classList.toggle('on', A[k]); b.setAttribute('aria-pressed', String(A[k])); };
+  upd();
+  b.addEventListener('click', () => {
+    A[k] = !A[k];
+    store.set(key, A[k]);
+    upd();
+    if (k === 'assistOn') popMsg(A[k] ? 'Mira assistita accesa: tieni premuto MIRA' : 'Mira assistita spenta', '#33e1c1');
+    renderHud();
+  });
+}
 $('#btn-xray').addEventListener('click', () => {
   A.xrayOn = !A.xrayOn;
   store.set('xray', A.xrayOn);
@@ -2891,11 +2954,13 @@ fireBtn.addEventListener('pointerdown', e => {
   // con l'etichetta della vibrazione il dito resta già "agganciato" a lei (e il tocco deve finire lì)
   if (!hxFire) try { fireBtn.setPointerCapture(e.pointerId); } catch (err) {}
   A.firing = true;
+  A.firePid = e.pointerId;
   fireBtn.classList.add('down');
   A.inAt = e.timeStamp;
   fire(null, true);
 });
-const stopFire = () => { A.firing = false; fireBtn.classList.remove('down'); };
+// (il dito di prima che si alza in ritardo non ferma la raffica di quello nuovo)
+const stopFire = e => { if (A.firePid != null && e.pointerId !== A.firePid) return; A.firePid = null; A.firing = false; fireBtn.classList.remove('down'); };
 ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev => fireBtn.addEventListener(ev, stopFire));
 
 const plantBtn = $('#btn-plant');
@@ -2959,7 +3024,7 @@ window.addEventListener('beforeunload', () => {
 // ---------------------------------------------------------------- versione
 // Il telefono tiene in memoria la pagina per un po': se online c'è una versione più nuova, la
 // ricarico con un indirizzo diverso, così arriva quella giusta. Mai durante una partita.
-const APP_VERSION = 45;
+const APP_VERSION = 46;
 async function checkUpdate() {
   if (A.camMode || A.room) return;
   try {
@@ -2982,6 +3047,8 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 // ---------------------------------------------------------------- avvio
 (async function init() {
   checkUpdate();
+  // il modello dell'occhio si scarica già dalla schermata iniziale: in partita è pronto subito
+  setTimeout(() => vision.eyeFetch().catch(() => {}), 1200);
   $('#in-name').value = A.name;
   $('#in-name2').value = A.name;
   const code = (new URLSearchParams(location.search).get('r') || '').toUpperCase();

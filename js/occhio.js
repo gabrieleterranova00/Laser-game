@@ -15,7 +15,7 @@ const TURNS = [0.6, 1, 0.4], SHOT = [0.6, 0.4, 1];
 // per quanto vale una sagoma: colpo immediato, disegno
 const KEEP_MS = 420;
 // uno sparo su cui l'occhio dice no aspetta ancora un attimo le immagini subito prima e dopo
-const SLOW_MS = 180, HEAD_MS = 400, SAID_MS = 500;
+const SLOW_MS = 260, HEAD_MS = 400, SAID_MS = 500;
 const NEAR_MS = 260, WAIT_MS = 340, GIVEUP_MS = 2500;
 // quello che si sa di una persona dal riconoscimento completo
 const WHO_MS = 4000;
@@ -24,6 +24,11 @@ const inter = (a, b) => { const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.
 // quanto due riquadri sono la stessa persona (uno può essere tagliato dal ritaglio)
 const same = (a, b) => inter(a, b) / Math.max(1, Math.min(a.w * a.h, b.w * b.h));
 
+// il modello: si scarica una volta sola, poi resta sul telefono
+// (a mezza precisione se il telefono la sa fare; se così non parte, quello intero)
+const STORE = 'fotone-occhio-2', MB = 20.35e6;
+const MODELS = { half: ['m16', 'm32'], full: ['m32'] };
+
 export const Occhio = {
   // stato: 'off' | 'loading' | 'ready' | 'failed'
   eyeInit() {
@@ -31,7 +36,30 @@ export const Occhio = {
     this.eyeW = null;
     this.eyeWhy = '';
     this.eyeMs = 0;
+    this.eyeEp = '';
+    this.eyeDown = null;
     this.eyeClear();
+  },
+  // Scarica il modello giusto per questo telefono, già dalla schermata iniziale. Restituisce il nome
+  eyeFetch() {
+    if (this.eyeFile) return this.eyeFile;
+    this.eyeFile = (async () => {
+      const a = navigator.gpu && await navigator.gpu.requestAdapter();
+      if (!a) throw new Error('niente scheda grafica');
+      const L = a.features.has('shader-f16') ? MODELS.half : MODELS.full, m = L[(this.eyeAlt || 0) % L.length], url = new URL(`../models/${m}.onnx`, import.meta.url).href;
+      let c = null;
+      try { c = await caches.open(STORE); if (await c.match(url)) return m; } catch (e) { return m; }
+      this.eyeDown = 0;
+      const r = await fetch(url);
+      if (!r.ok) throw new Error('file ' + r.status);
+      const rd = r.body.getReader(), parts = [];
+      for (let n = 0; ;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); n += value.length; this.eyeDown = Math.min(99, Math.round(n / MB * 100)); }
+      this.eyeDown = null;
+      try { await c.put(url, new Response(new Blob(parts))); } catch (e) {}
+      return m;
+    })();
+    this.eyeFile.catch(() => { this.eyeFile = null; this.eyeDown = null; });
+    return this.eyeFile;
   },
   eyeClear() {
     this.eyeMaps = [];
@@ -43,6 +71,8 @@ export const Occhio = {
     this.eyeHotAt = 0;
     this.eyeBad = 0;
     this.eyeLast = [];
+    this.eyeGood = 0;
+    this.eyeCut = 0;
     this.eyeWho = new Map();
   },
   get eyeOn() { return this.eyeState === 'ready'; },
@@ -55,10 +85,11 @@ export const Occhio = {
     const end = (ok, why) => { if (this.eyeState !== 'loading') return; this.eyeState = ok ? 'ready' : 'failed'; this.eyeWhy = why || ''; if (!ok) this.eyeStop(why); done(ok); };
     try {
       if (!wasm && !navigator.gpu) { end(false, 'niente scheda grafica'); return; }
-      const w = this.eyeW = new Worker(new URL('./occhio-worker.js?v=45', import.meta.url), { type: 'module' });
-      w.onmessage = e => { const d = e.data; if (d.t === 'state') end(d.ok, d.why); else this.eyeSeen(d); };
+      const w = this.eyeW = new Worker(new URL('./occhio-worker.js?v=46', import.meta.url), { type: 'module' });
+      w.onmessage = e => { const d = e.data; if (d.t === 'state') { this.eyeEp = d.ep || ''; end(d.ok, d.why); } else this.eyeSeen(d); };
       w.onerror = e => { if (this.eyeState === 'loading') end(false, (e && e.message) || 'thread'); else this.eyeFail((e && e.message) || 'thread'); };
-      w.postMessage({ t: 'load', wasm });
+      if (wasm) w.postMessage({ t: 'load', wasm });
+      else this.eyeFetch().then(model => { if (this.eyeW === w) w.postMessage({ t: 'load', model }); }, e => end(false, String((e && e.message) || e)));
     } catch (e) { end(false, String(e && e.message)); }
   },
   eyeStop(why) {
@@ -74,8 +105,16 @@ export const Occhio = {
     this.eyeStop(why);
     this.eyeClear();
     this.eyeState = 'off';
+    this.eyeWhy = why;
     this.eyeAgain = (this.eyeAgain || 0) + 1;
     this.eyeLost();
+  },
+
+  // le sagome di adesso non valgono più (gli spari già partiti restano: hanno la loro immagine)
+  eyeForget() {
+    this.eyeMaps = [];
+    this.eyeMen = [];
+    this.eyeCut = performance.now();
   },
 
   eyeSend(m) {
@@ -94,6 +133,9 @@ export const Occhio = {
 
   eyeStep(now) {
     if (document.hidden) { this.eyeBusy = 0; return; }
+    // schermo girato, barre di Safari comparse o fotocamera riaccesa: le sagome di prima sono fuori posto
+    const v = this.cam.video, sz = `${v.clientWidth}x${v.clientHeight}x${v.videoWidth}x${v.videoHeight}x${this.cam.rot}`;
+    if (sz !== this.eyeSz) { this.eyeSz = sz; this.eyeSzAt = now; this.eyeForget(); }
     if (this.eyeBusy) {
       if (now - this.eyeBusy > 4000) this.eyeFail('non risponde');
       return;
@@ -123,6 +165,9 @@ export const Occhio = {
     }
     this.eyeMs = this.eyeMs ? this.eyeMs * 0.85 + d.ms * 0.15 : d.ms;
     if (d.last) { if (!R.shot) { this.eyeR.delete(d.id); this.eyeBusy = 0; } else R.done = true; }
+    // va bene da un pezzo: i riavvii di prima non contano più
+    if (this.eyeAgain && this.eyeAgain < 9 && ++this.eyeGood > 150) this.eyeAgain = 0;
+    if (!R.shot && R.cap < this.eyeCut) return;
     const now = performance.now(), g = R.g;
     R.ms = (R.ms || 0) + d.ms;
     const maps = d.men.map(m => {

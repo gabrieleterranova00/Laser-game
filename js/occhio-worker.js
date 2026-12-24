@@ -18,6 +18,8 @@ const SURE = 0.8, YES = 0.6, ALSO = 0.4;
 let ort = null, ses = null, inp = '';
 const cv = new OffscreenCanvas(N, N), cx = cv.getContext('2d', { willReadFrequently: true });
 const buf = new Float32Array(3 * N * N);
+// appoggi per le sagome, riusati a ogni giro
+const co = new Float32Array(NM), lay = new Float32Array(160 * 160);
 const why = e => String((e && e.message) || e).slice(0, 160);
 
 // il modello si scarica una volta sola (poi resta sul telefono)
@@ -31,12 +33,8 @@ async function file(url) {
 }
 
 async function load(d) {
-  let ep = 'webgpu', m = 'm32';
-  if (d.wasm) { ep = 'wasm'; m = d.wasm; } else {
-    const a = self.navigator.gpu && await self.navigator.gpu.requestAdapter();
-    if (!a) throw new Error('niente scheda grafica');
-    if (a.features.has('shader-f16')) m = 'm16';
-  }
+  let ep = 'webgpu', m = d.model;
+  if (d.wasm) { ep = 'wasm'; m = d.wasm; } else if (!self.navigator.gpu) throw new Error('niente scheda grafica nel thread');
   ort = await import(CDN + 'ort.webgpu.bundle.min.mjs');
   ort.env.wasm.wasmPaths = CDN;
   ort.env.wasm.numThreads = self.crossOriginIsolated ? 4 : 1;
@@ -44,11 +42,12 @@ async function load(d) {
   ses = await ort.InferenceSession.create(await file(new URL(`../models/${m}.onnx`, import.meta.url).href), { executionProviders: [ep], graphOptimizationLevel: 'all' });
   inp = ses.inputNames[0];
   buf.fill(0.5);
-  let ms = 0;
-  for (let i = 0; i < 4; i++) { const t = performance.now(); await infer(); ms = performance.now() - t; }
-  // troppo lento per servire a qualcosa: meglio i riconoscitori di prima
+  // Quanto ci mette: vale il giro migliore, perché all'avvio il telefono sta ancora preparando il resto.
+  // Troppo lento per servire a qualcosa: meglio i riconoscitori di prima
+  let ms = 1e9;
+  for (let i = 0; i < 8 && (i < 2 || ms > 120); i++) { const t = performance.now(); await infer(); if (i) ms = Math.min(ms, performance.now() - t); }
   if (ms > 250 && !d.wasm) throw new Error(`lento (${Math.round(ms)} ms)`);
-  return ep;
+  return `${ep} ${m} ${Math.round(ms)} ms`;
 }
 
 async function infer() {
@@ -87,11 +86,11 @@ function people({ a, n, p, k }, px, py, S) {
     const c0 = Math.max(0, Math.floor((b.x - b.w / 2) * f)), c1 = Math.min(k, Math.ceil((b.x + b.w / 2) * f)), r0 = Math.max(0, Math.floor((b.y - b.h / 2) * f)), r1 = Math.min(k, Math.ceil((b.y + b.h / 2) * f));
     const cols = c1 - c0, rows = r1 - r0;
     if (cols < 2 || rows < 2) continue;
-    const co = new Float32Array(NM), L = new Float32Array(cols * rows), data = new Uint8Array(cols * rows);
+    const n2 = cols * rows, L = n2 <= lay.length ? lay.fill(0, 0, n2) : new Float32Array(n2), data = new Uint8Array(n2);
     for (let j = 0; j < NM; j++) co[j] = a[(NC + j) * n + b.i];
     for (let j = 0; j < NM; j++) { const v = co[j], o = j * KK; for (let r = 0; r < rows; r++) { let q = o + (r0 + r) * k + c0, t = r * cols; for (let c = 0; c < cols; c++) L[t++] += v * p[q++]; } }
     let m = 0;
-    for (let i = 0; i < L.length; i++) if (L[i] > 0) { data[i] = 1; m++; }
+    for (let i = 0; i < n2; i++) if (L[i] > 0) { data[i] = 1; m++; }
     if (m < 6) continue;
     // il punto dello sparo: le quattro celle al centro devono essere tutte corpo
     const h = k >> 1, at = (r, c) => r >= r0 && r < r1 && c >= c0 && c < c1 && data[(r - r0) * cols + c - c0];
