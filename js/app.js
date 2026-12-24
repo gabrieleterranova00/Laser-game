@@ -1,18 +1,18 @@
-import { Net } from './net.js?v=53';
-import { Host, loadSavedHost, clearSavedHost } from './host.js?v=53';
-import { Camera } from './camera.js?v=53';
-import { Vision, NO_EYE } from './detect.js?v=53';
-import { Drones } from './drones.js?v=53';
-import { WeaponView } from './weapon.js?v=53';
-import { Chi } from './chi.js?v=53';
-import { Geo, makeKeys, seal } from './geo.js?v=53';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=53';
-import { Defuser } from './defuser.js?v=53';
-import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=53';
+import { Net } from './net.js?v=54';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=54';
+import { Camera } from './camera.js?v=54';
+import { Vision, NO_EYE } from './detect.js?v=54';
+import { Drones } from './drones.js?v=54';
+import { WeaponView } from './weapon.js?v=54';
+import { Chi } from './chi.js?v=54';
+import { Geo, makeKeys, seal } from './geo.js?v=54';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=54';
+import { Defuser } from './defuser.js?v=54';
+import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=54';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, teamMode,
   HEAD_MULT, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js?v=53';
+} from './data.js?v=54';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -2836,9 +2836,9 @@ async function exitGameButton() {
 
 $('#btn-exit').addEventListener('click', exitGameButton);
 $('#btn-board').addEventListener('click', () => openBoard(!A.boardOpen));
-// Test hitbox: si passa da Pistola a Mitra e viceversa (l'equipaggiamento scelto non cambia)
+// Test hitbox: Pistola, Mitra, Pompa a turno (l'equipaggiamento scelto non cambia)
 $('#btn-tgun').addEventListener('click', () => {
-  A.testW = A.testW === 'raffica' ? 'impulso' : 'raffica';
+  A.testW = { impulso: 'raffica', raffica: 'pompa', pompa: 'impulso' }[A.testW || 'impulso'];
   A.firing = false;
   syncWeapon();
   $('#btn-tgun').textContent = WEAPONS[A.testW].name;
@@ -2991,7 +2991,7 @@ window.addEventListener('beforeunload', () => {
 // ---------------------------------------------------------------- versione
 // Il telefono tiene in memoria la pagina per un po': se online c'è una versione più nuova, la
 // ricarico con un indirizzo diverso, così arriva quella giusta. Mai durante una partita.
-const APP_VERSION = 53;
+const APP_VERSION = 54;
 async function checkUpdate() {
   if (A.camMode || A.room) return;
   try {
