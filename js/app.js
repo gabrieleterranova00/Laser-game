@@ -1,18 +1,18 @@
-import { Net } from './net.js?v=57';
-import { Host, loadSavedHost, clearSavedHost } from './host.js?v=57';
-import { Camera } from './camera.js?v=57';
-import { Vision, NO_EYE } from './detect.js?v=57';
-import { Drones } from './drones.js?v=57';
-import { WeaponView } from './weapon.js?v=57';
-import { Chi } from './chi.js?v=57';
-import { Geo, makeKeys, seal } from './geo.js?v=57';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=57';
-import { Defuser } from './defuser.js?v=57';
-import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=57';
+import { Net } from './net.js?v=58';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=58';
+import { Camera } from './camera.js?v=58';
+import { Vision, NO_EYE } from './detect.js?v=58';
+import { Drones } from './drones.js?v=58';
+import { WeaponView } from './weapon.js?v=58';
+import { Chi } from './chi.js?v=58';
+import { Geo, makeKeys, seal } from './geo.js?v=58';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=58';
+import { Defuser } from './defuser.js?v=58';
+import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=58';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, DM_TIME, teamMode,
-  HEAD_MULT, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js?v=57';
+  headDamage, weaponDamage, esc, uid, roomCode, fmtTime,
+} from './data.js?v=58';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -731,7 +731,7 @@ function renderMySetup() {
   h += `<h4>Arma</h4><div class="picks">${Object.entries(WEAPONS).map(([k, w]) => `
     <button class="pick${A.lo.w === k ? ' on' : ''}" data-act="weapon" data-w="${k}">
       <b>${w.name}</b><span>${w.desc}</span>
-      <span class="stats-mini">Danno<i style="--w:${Math.round(Math.sqrt(w.dmg / 233) * 100)}%"></i>Velocità<i style="--w:${Math.min(100, Math.round(Math.sqrt(105 / w.rate) * 100))}%"></i>Colpi<i style="--w:${Math.round((w.mag / 30) * 100)}%"></i></span>
+      <span class="stats-mini">Danno<i style="--w:${Math.round(Math.sqrt(w.dmg / 200) * 100)}%"></i>Velocità<i style="--w:${Math.min(100, Math.round(Math.sqrt(105 / w.rate) * 100))}%"></i>Colpi<i style="--w:${Math.round((w.mag / 30) * 100)}%"></i></span>
     </button>`).join('')}</div>`;
   h += `<h4>Gadget: scegline 2</h4><div class="gad-picks">${Object.entries(GADGETS).map(([k, g]) => `
     <button class="gad-pick${A.lo.g.includes(k) ? ' on' : ''}" data-act="gadget" data-g="${k}">${icon(k)}<span><b>${g.name}</b><span>${g.desc}</span></span></button>`).join('')}</div>`;
@@ -1717,7 +1717,8 @@ const STILL_KEEP_MS = 1500;
 
 // danno di un colpo come lo calcola l'host (in partita anche con potenziamenti e vita rimasta)
 function predictDmg(t, wk, aim, skip) {
-  let dmg = Math.round(weaponDamage(wk, aim.r) * (aim.head ? HEAD_MULT : 1));
+  let dmg = weaponDamage(wk, aim.r);
+  if (aim.head) dmg = headDamage(wk, dmg);
   if (!t) return dmg;
   const m = me();
   if (m && m.odUntil > hostNow()) dmg *= 2;
@@ -2991,7 +2992,7 @@ window.addEventListener('beforeunload', () => {
 // ---------------------------------------------------------------- versione
 // Il telefono tiene in memoria la pagina per un po': se online c'è una versione più nuova, la
 // ricarico con un indirizzo diverso, così arriva quella giusta. Mai durante una partita.
-const APP_VERSION = 57;
+const APP_VERSION = 58;
 async function checkUpdate() {
   if (A.camMode || A.room) return;
   try {

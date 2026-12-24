@@ -2,8 +2,8 @@
 // riceve i colpi dichiarati dai giocatori, controlla che siano validi,
 // aggiorna vita e punti e manda lo stato a tutti.
 
-import { HUMAN_MAX, ZOMBIE_MAX, RESPAWN, DM_TIME, WEAPONS, GADGETS, DEFAULT_SETTINGS, MAX_PLAYERS, weaponDamage, BOMB, teamMode, HEAD_MULT } from './data.js?v=57';
-import { makeKeys, open, matchShot } from './geo.js?v=57';
+import { HUMAN_MAX, ZOMBIE_MAX, RESPAWN, DM_TIME, WEAPONS, GADGETS, DEFAULT_SETTINGS, MAX_PLAYERS, weaponDamage, BOMB, teamMode, headDamage } from './data.js?v=58';
+import { makeKeys, open, matchShot } from './geo.js?v=58';
 
 const SAVE_KEY = 'fotone:host';
 
@@ -353,7 +353,7 @@ export class Host {
     const r = Number.isFinite(m.r) ? m.r : 0.1;
     let dmg = weaponDamage(a.lo.w, r);
     const head = m.head === true;
-    if (head) dmg = Math.round(dmg * HEAD_MULT);
+    if (head) dmg = headDamage(a.lo.w, dmg);
     if (a.odUntil > now) dmg *= 2;
     if (s.settings.mode === 'zombie' && a.zombie) dmg = Math.round(dmg * 1.25);
     dmg = Math.min(dmg, b.hp);
