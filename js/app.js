@@ -1,18 +1,19 @@
-import { Net } from './net.js?v=58';
-import { Host, loadSavedHost, clearSavedHost } from './host.js?v=58';
-import { Camera } from './camera.js?v=58';
-import { Vision, NO_EYE } from './detect.js?v=58';
-import { Drones } from './drones.js?v=58';
-import { WeaponView } from './weapon.js?v=58';
-import { Chi } from './chi.js?v=58';
-import { Geo, makeKeys, seal } from './geo.js?v=58';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=58';
-import { Defuser } from './defuser.js?v=58';
-import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=58';
+import { Net } from './net.js?v=59';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=59';
+import { Camera } from './camera.js?v=59';
+import { Vision, NO_EYE } from './detect.js?v=59';
+import { Drones } from './drones.js?v=59';
+import { Arena } from './arena.js?v=59';
+import { WeaponView } from './weapon.js?v=59';
+import { Chi } from './chi.js?v=59';
+import { Geo, makeKeys, seal } from './geo.js?v=59';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=59';
+import { Defuser } from './defuser.js?v=59';
+import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=59';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, DM_TIME, teamMode,
   headDamage, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js?v=58';
+} from './data.js?v=59';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -822,7 +823,7 @@ async function mainButton() {
 // ---------------------------------------------------------------- fotocamera e partita
 function curWeapon() {
   if (A.camMode === 'game') return me()?.lo.w || 'impulso';
-  return A.test ? A.testW || 'impulso' : A.lo.w;
+  return A.test || A.camMode === 'arena' ? A.testW || 'impulso' : A.lo.w;
 }
 function curGadgets() {
   if (A.camMode === 'game') return me()?.lo.g || [];
@@ -845,8 +846,8 @@ async function enterCamera(mode) {
   A.camOk = false;
   A.xray = null;
   A.xs = { n: 0, hit: 0, ms: 0 };
-  for (const id of ['#btn-xray', '#btn-info', '#btn-assist']) $(id).hidden = mode !== 'practice';
-  $('#btn-tgun').hidden = !A.test;
+  for (const id of ['#btn-xray', '#btn-info', '#btn-assist']) $(id).hidden = mode !== 'practice' && mode !== 'arena';
+  $('#btn-tgun').hidden = !A.test && mode !== 'arena';
   $('#btn-tgun').textContent = WEAPONS[curWeapon()].name;
   $('#btn-xray').classList.toggle('on', !!A.xrayOn);
   $('#btn-xray').setAttribute('aria-pressed', String(!!A.xrayOn));
@@ -888,6 +889,7 @@ async function enterCamera(mode) {
     openBoard(true);
     return;
   }
+  if (mode === 'arena') cam.virtual(arena.cv);
   const ok = await cam.start();
   g.classList.toggle('no-cam', !ok);
   if (!ok && mode !== 'solo') {
@@ -896,6 +898,7 @@ async function enterCamera(mode) {
   }
   if (mode === 'game') vision.setMode(A.S.settings.det);
   if (mode === 'practice') vision.setMode(A.S?.settings.det || 'sagoma');
+  if (mode === 'arena') vision.setMode('sagoma');
 }
 
 // "Gabri", "Gabri e Sofia", "Gabri, Sofia e Luca"
@@ -920,6 +923,7 @@ function exitCamera() {
   stopLoop();
   cam.stop();
   if (drones) { drones.stop(); drones = null; }
+  if (arena) { arena.stop(); arena = null; }
   wake(false);
   $('#v-game').className = 'view';
 }
@@ -983,6 +987,12 @@ function loop(t) {
   fctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   fctx.clearRect(0, 0, W, H);
   const now = performance.now();
+  // l'arena si disegna prima di tutto: il riconoscimento guarda il fotogramma di adesso
+  if (A.camMode === 'arena' && arena && arena.im) {
+    if (!vision.loading) arena.go();
+    arena.frame(dt);
+    if (arena.running) arena.arrows(ctx, W, H, now);
+  }
   drawXray(now);
   optimStep(now);
   swipeStep(now);
@@ -1426,6 +1436,7 @@ function doFlash() {
 function canShoot() {
   if (A.camMode === 'practice') return cam.ready;
   if (A.camMode === 'solo') return !!(drones && drones.running);
+  if (A.camMode === 'arena') return !!(arena && arena.running);
   if (A.camMode !== 'game') return false;
   if (A.S?.bomb && A.S.bomb.phase === 'setup') return false;
   return A.S?.phase === 'play' && isActive(me());
@@ -1495,6 +1506,7 @@ function fire(tap, manual = false) {
     const inAt = A.inAt && A.inAt <= now && now - A.inAt < 250 ? A.inAt : now;
     A.inAt = 0;
     const shot = { px, py, pt, wk, now, inAt, tracers, camMode: A.camMode, epoch: A.camEpoch, shown: null };
+    if (A.camMode === 'arena') shot.who = arena.at(px, py);
     const q = vision.quickHit(px, py);
     shot.q = q;
     if (q && q.aim) sagomaFirst(q.aim, shot);
@@ -1516,7 +1528,7 @@ function fire(tap, manual = false) {
     vision.shoot(px, py, tol, info).then(a => {
       if (info.xray) xrayShow(info, shot);
       sagomaResult(a, shot);
-      if (A.test) testStat(a, info, shot);
+      if (A.test || A.camMode === 'arena') testStat(a, info, shot);
       shotLog(a, info, shot);
     }, () => {});
     return;
@@ -1574,7 +1586,7 @@ function fire(tap, manual = false) {
 // Colpo immediato (nello stesso fotogramma del tocco): se la sagoma sotto il mirino conta, il colpo
 // si vede subito (segno, suono, vibrazione, numero del danno)
 function sagomaFirst(aim, s) {
-  const who = whoIsIt(aim);
+  const who = whoIsIt(aim, s);
   // chi si vede che non gioca, un alleato, uno già eliminato: decide il calcolo preciso
   if (!who.t && who.why !== 'alone') return;
   s.shown = hitShow(aim, s, who);
@@ -1582,7 +1594,7 @@ function sagomaFirst(aim, s) {
   s.shownAt = performance.now();
   // in partita il danno parte con la conferma del calcolo preciso; se tarda troppo (raffica su un
   // telefono lento) parte comunque con questo colpo
-  if (A.camMode === 'game') setTimeout(() => { if (s.shown && !s.shown.done && !s.shown.undone) hitCommit(s.shown, s.shown.aim, s); }, COMMIT_MS);
+  if (A.camMode === 'game' || A.camMode === 'arena') setTimeout(() => { if (s.shown && !s.shown.done && !s.shown.undone) hitCommit(s.shown, s.shown.aim, s); }, COMMIT_MS);
 }
 const COMMIT_MS = 900;
 
@@ -1602,7 +1614,7 @@ function hitShow(aim, s, who) {
     popMsg(A.test ? `Persona colpita${where ? ' ' + where : ''}` : t ? `${where ? 'Colpito ' + where : 'Colpito'}: ${t.name}` : `Giocatore colpito${where ? ' ' + where : ''}`, t ? pColor(t) : '#fff');
     return { t, key, dmg, head: !!aim.head, aim, who };
   }
-  if (!t || !isActive(t) || !canHurt(me(), t) || !isActive(me())) return null;
+  if (A.camMode === 'arena' ? !t || t.dead || !arena.running : !t || !isActive(t) || !canHurt(me(), t) || !isActive(me())) return null;
   gun.confirm(s.tracers);
   hitAnim(aim.head ? 'head' : 'hit', pt);
   hitHaptic(aim.head);
@@ -1620,6 +1632,7 @@ function hitCommit(sh, aim, s) {
   sh.done = true;
   if (A.camMode === 'practice') return;
   const t = sh.t, o = sh.o;
+  if (A.camMode === 'arena') { arenaHit(t, o, s); return; }
   if (A.camMode !== s.camMode || A.camEpoch !== s.epoch || !isActive(me())) { optimUndo(t.id, o); return; }
   A.hitPts[t.id] = { x: s.px, y: s.py, at: s.now };
   o.sentAt = performance.now();
@@ -1628,7 +1641,7 @@ function hitCommit(sh, aim, s) {
 
 // il calcolo preciso ha dimostrato che il colpo immediato era fuori: tolgo il numero
 function hitRetract(sh, why) {
-  if (sh.done && A.camMode === 'game') return false;
+  if (sh.done && A.camMode !== 'practice') return false;
   if (sh.undone) return false;
   sh.undone = true;
   if (sh.o) optimUndo(sh.t.id, sh.o);
@@ -1648,7 +1661,7 @@ function sagomaResult(aim, s) {
   if (!sh) {
     // niente colpo immediato: decide il calcolo preciso (come prima)
     if (!aim) return;
-    const who = whoIsIt(aim);
+    const who = whoIsIt(aim, s);
     if (!who.t && who.why !== 'alone') { noHit(who.why); return; }
     const x = hitShow(aim, s, who);
     if (!x) {
@@ -1666,7 +1679,7 @@ function sagomaResult(aim, s) {
   // confermato dalla sentinella, che non distingue la testa: vale quella del colpo già mostrato
   if (aim && aim.how === 'scout') aim = { ...sh.aim, ...(aim.track ? { track: aim.track, verdict: aim.verdict, player: aim.player } : {}) };
   if (aim) {
-    const who = whoIsIt(aim);
+    const who = whoIsIt(aim, s);
     const t = who.t || null;
     const same = sh.t ? !!t && t.id === sh.t.id : !t && who.why === 'alone';
     if (same) {
@@ -1721,8 +1734,8 @@ function predictDmg(t, wk, aim, skip) {
   if (aim.head) dmg = headDamage(wk, dmg);
   if (!t) return dmg;
   const m = me();
-  if (m && m.odUntil > hostNow()) dmg *= 2;
-  if (A.S && A.S.settings.mode === 'zombie' && m && m.zombie) dmg = Math.round(dmg * 1.25);
+  if (A.camMode === 'arena' ? arena.odUntil > performance.now() : m && m.odUntil > hostNow()) dmg *= 2;
+  if (A.camMode !== 'arena' && A.S && A.S.settings.mode === 'zombie' && m && m.zombie) dmg = Math.round(dmg * 1.25);
   // non più della vita che gli resta (contando i colpi non ancora confermati)
   const left = (t.hp ?? Infinity) - optim.filter(q => q.to === t.id && q !== skip).reduce((a, q) => a + q.dmg, 0);
   return Math.max(0, Math.min(dmg, left));
@@ -1895,7 +1908,7 @@ function drawAssist() {
 }
 
 function hitboxOn() {
-  return vision.mode === 'sagoma' && ((A.xrayOn && A.camMode === 'practice') || (DBG_HITBOX && A.camMode === 'game'));
+  return vision.mode === 'sagoma' && ((A.xrayOn && (A.camMode === 'practice' || A.camMode === 'arena')) || (DBG_HITBOX && A.camMode === 'game'));
 }
 const STALE_TXT = { nohu: 'non sembra una persona', old: 'immagine vecchia', turn: 'telefono girato', moving: 'si muove', edge: 'sul bordo', seg: 'sagoma di riserva', zoom: 'telefono capovolto', nomap: 'nessuna sagoma ancora', none: 'nessuna sagoma lì', off: 'spento' };
 
@@ -2015,7 +2028,9 @@ function hitHaptic(head) {
 
 // Chi è la persona colpita? Se c'è un solo avversario possibile è lui; altrimenti lo dice il
 // colore dei vestiti registrato prima della partita.
-function whoIsIt(aim) {
+function whoIsIt(aim, shot) {
+  // arena: il riconoscimento ha detto che lì c'è una persona; quale soldato è lo sa il disegno
+  if (A.camMode === 'arena') return shot.who ? (shot.who.s.dead ? { why: 'dead' } : { t: shot.who.s }) : { why: 'nobody' };
   const s = A.S, m = me();
   // test della hitbox: vale chiunque
   if (!s || A.test) return { why: 'alone' };
@@ -2134,7 +2149,7 @@ setInterval(gpsTick, 500);
 
 function renderGads() {
   const gs = curGadgets();
-  const show = A.camMode === 'game' || A.camMode === 'solo';
+  const show = A.camMode === 'game' || A.camMode === 'solo' || A.camMode === 'arena';
   $('#gads').innerHTML = show ? gs.map((g, i) => `<button class="gad" data-gad="${i}" aria-label="${GADGETS[g].name}"><div class="cd"></div>${icon(g)}<span class="t"></span></button>`).join('') : '';
 }
 
@@ -2145,10 +2160,12 @@ function useGadget(i) {
   if ((A.localCd[gk] || 0) > now) return;
   if (A.camMode === 'game' && !(A.S?.phase === 'play' && isActive(me()))) return;
   if (A.camMode === 'solo' && !(drones && drones.running)) return;
+  if (A.camMode === 'arena' && !(arena && arena.running)) return;
   A.localCd[gk] = now + GADGETS[gk].cd * 1000;
   if (gk === 'gelo') { A.frozenUntil = now + 6000; A.ammo = WEAPONS[curWeapon()].mag; A.reloadUntil = 0; gun.cancelReload(); if (A.aimHeld != null) setAds(true); }
   sfx.gadget();
   buzz(40);
+  if (A.camMode === 'arena') { arena.gadget(gk); if (gk === 'scudo') sfx.shield(); popMsg(GADGETS[gk].name, '#33e1c1'); return; }
   if (A.camMode === 'solo') { drones.gadget(gk); popMsg(GADGETS[gk].name, '#33e1c1'); return; }
   send({ t: 'gad', g: gk });
   if (gk !== 'scudo') popMsg(GADGETS[gk].name, '#33e1c1');
@@ -2161,6 +2178,12 @@ function setSty(el, prop, val) {
   c[prop] = val;
   if (prop.startsWith('--')) el.style.setProperty(prop, val);
   else el.style[prop] = val;
+}
+
+// la riga coi numeri del Test (e dell'arena)
+function testChip() {
+  const t = A.ts || { n: 0 };
+  return `<span class="chip xray">${A.camMode === 'arena' ? 'Arena' : 'Test'} v${APP_VERSION} · ${esc(vision.eyeTxt)}${A.xrayOn ? '<i style="background:#33e178"></i>corpo<i style="background:#ffdc40"></i>testa' : ''}${t.n ? ` · presi ${t.hit}/${t.n} · colpo ${t.ms} ms${t.src === 'subito' ? '' : (t.by === 'occhio' ? ' (occhio' : t.by === 'rapido' ? ' (controllo rapido' : t.by === 'mappa' ? ' (sagoma appena arrivata' : ' (dal calcolo') + (t.why ? ': ' + (STALE_TXT[t.why] || t.why) : '') + ')'}${t.img != null ? ` · immagine ${t.img} ms` : ''}${t.calc != null ? ` · calcolo ${t.calc} ms${t.nc ? ' (' + t.nc + ')' : ''}` : ''}${scoutTxt()}` : ''}</span>`;
 }
 
 function renderHud() {
@@ -2207,6 +2230,7 @@ function renderHud() {
   });
 
   if (A.camMode === 'solo') return;
+  if (A.camMode === 'arena') { arenaHud(); return; }
   if (A.camMode !== 'game' || !s) {
     $('#timer').textContent = '';
     $('#score').textContent = '';
@@ -2219,8 +2243,7 @@ function renderHud() {
     } else if (A.camMode === 'practice' && !A.infoOn && (A.test || A.xrayOn)) {
       if (A._ch) { A._ch = ''; $('#chips').innerHTML = ''; }
     } else if (A.camMode === 'practice' && A.test) {
-      const t = A.ts || { n: 0 };
-      const ch = `<span class="chip xray">Test v${APP_VERSION} · ${esc(vision.eyeTxt)}${A.xrayOn ? '<i style="background:#33e178"></i>corpo<i style="background:#ffdc40"></i>testa' : ''}${t.n ? ` · presi ${t.hit}/${t.n} · colpo ${t.ms} ms${t.src === 'subito' ? '' : (t.by === 'occhio' ? ' (occhio' : t.by === 'rapido' ? ' (controllo rapido' : t.by === 'mappa' ? ' (sagoma appena arrivata' : ' (dal calcolo') + (t.why ? ': ' + (STALE_TXT[t.why] || t.why) : '') + ')'}${t.img != null ? ` · immagine ${t.img} ms` : ''}${t.calc != null ? ` · calcolo ${t.calc} ms${t.nc ? ' (' + t.nc + ')' : ''}` : ''}${scoutTxt()}` : ''}</span>`;
+      const ch = testChip();
       if (A._ch !== ch) { A._ch = ch; $('#chips').innerHTML = ch; }
     } else if (A.camMode === 'practice' && A.xrayOn) {
       const xs = A.xs || { n: 0 };
@@ -2623,6 +2646,64 @@ async function startSolo() {
   await d.start();
 }
 
+// ---------------------------------------------------------------- arena: da soli contro i soldati
+let arena = null;
+async function startArena() {
+  if (A.camMode) return;
+  unlockAudio();
+  askMotion();
+  A.testW = A.testW || A.lo.w;
+  A.ts = { n: 0, hit: 0, ms: 0 };
+  const a = arena = new Arena({
+    cam,
+    onHurt: (dmg, head) => hurt(dmg, head),
+    onWave: n => { sfx.beep(true); popMsg(`Ondata ${n}`, '#ffc940'); },
+    onEnd: async r => {
+      sfx.die();
+      haptic('die');
+      letGo();
+      const old = store.get('arenaBest', 0), best = Math.max(old, r.kills), T = A.ts;
+      store.set('arenaBest', best);
+      const again = await modal(r.kills > old ? 'Nuovo record!' : 'Ti hanno eliminato',
+        `<p style="font:700 34px var(--disp)">${r.kills} ${r.kills === 1 ? 'soldato' : 'soldati'}</p><p>Ondata <b>${r.wave}</b> · ${r.dmg} danni inflitti${T.n ? ` · ${Math.round(T.hit / T.n * 100)}% dei colpi a segno` : ''}</p><p class="muted">Record: ${best}</p>`,
+        [{ label: 'Menu', value: 0 }, { label: 'Riprova', primary: true, value: 1 }]);
+      if (arena !== a) return;
+      exitCamera();
+      if (again) startArena(); else show('home');
+    },
+  });
+  A._ch = null;
+  A.localCd = {};
+  const load = a.start().then(() => true, () => false);
+  await enterCamera('arena');
+  if (!await load && arena === a) { exitCamera(); show('home'); modal('Arena', '<p>Non riesco a scaricare l’arena. Controlla la connessione e riprova.</p>', [{ label: 'Ok', primary: true, value: 1 }]); }
+}
+// il colpo vale: la vita del soldato scende come quella di un giocatore
+function arenaHit(t, o, s) {
+  const i = optim.indexOf(o);
+  if (i >= 0) optim.splice(i, 1);
+  const real = A.camMode === s.camMode && A.camEpoch === s.epoch ? arena.hit(t, o.dmg) : 0;
+  if (real !== o.dmg) { if (real) fixDmg(t.id, real - o.dmg, o.head); else undoDmg(t.id, o.dmg); }
+  if (real && t.dead) { sfx.kill(); hitAnim('kill'); popMsg('Soldato eliminato!', '#fff'); haptic('kill'); }
+}
+function arenaHud() {
+  const a = arena;
+  if (!a || a.hp == null) return;
+  const f = $('#hp-fill'), low = a.hp / a.max <= 0.3;
+  setSty(f, '--hp', String(Math.max(0, a.hp / a.max * 100)));
+  f.classList.toggle('low', low);
+  f.classList.toggle('shield', a.shieldUntil > performance.now());
+  $('#vignette').classList.toggle('low', low && a.running);
+  const put = (id, v) => { const e = $(id); if (e.textContent !== v) e.textContent = v; };
+  put('#hp-num', String(Math.max(0, a.hp)));
+  put('#score', `${a.kills} eliminati`);
+  put('#timer', a.wave ? `Ondata ${a.wave}` : 'Preparati…');
+  if (A._lv !== '') { A._lv = ''; $('#lives').innerHTML = ''; }
+  const ch = vision.loading ? `<span class="chip">Carico il riconoscimento delle persone…${vision.eyeDown != null ? ` ${vision.eyeDown}% (solo la prima volta)` : ''}</span>`
+    : !a.wave ? `<span class="chip">${a.gyro ? 'Girati col telefono per cercare i soldati' : 'Trascina il dito per girarti'}</span>` : A.infoOn ? testChip() : '';
+  if (A._ch !== ch) { A._ch = ch; $('#chips').innerHTML = ch; }
+}
+
 // ---------------------------------------------------------------- stampa bersagli
 // Bersaglio senza bordo bianco extra: il riquadro nero riempie il foglio (si vede da più lontano)
 function markerSVG(id) {
@@ -2745,6 +2826,7 @@ document.addEventListener('click', async e => {
     }
     case 'solo': startSolo(); break;
     case 'hbtest': startTest(); break;
+    case 'arena': startArena(); break;
     case 'print': openPrint(); break;
     case 'print-back': show(A.printFrom === 'lobby' && A.S ? 'lobby' : 'home'); if (A.S?.phase === 'lobby') renderLobby(); break;
     case 'do-print': window.print(); break;
@@ -2825,7 +2907,7 @@ document.addEventListener('click', async e => {
 async function exitGameButton() {
   if (A.test) { A.test = false; exitCamera(); show('home'); return; }
   if (A.camMode === 'practice' || A.camMode === 'scan') { exitCamera(); show('lobby'); renderLobby(); return; }
-  if (A.camMode === 'solo') { exitCamera(); show('home'); return; }
+  if (A.camMode === 'solo' || A.camMode === 'arena') { exitCamera(); show('home'); return; }
   if (A.isHost) {
     const r = await modal('Terminare la partita?', '<p>Sei l’host: se esci, la partita finisce per tutti. Vince chi è in testa adesso.</p>', [{ label: 'Annulla', value: 0 }, { label: 'Termina', primary: true, value: 1 }]);
     if (r) send({ t: 'stopGame' });
@@ -2953,12 +3035,29 @@ plantBtn.addEventListener('pointerdown', e => {
 // toccare lo schermo spara (senza giroscopio, nell'allenamento colpisce il punto toccato)
 const screenDown = e => {
   A.inAt = e.timeStamp;
+  if (A.camMode === 'arena' && arena && !arena.gyro) { const p = toGame(e); lookDrag = { id: e.pointerId, ...p, moved: 0 }; return; }
   if (A.camMode === 'solo' && drones && !drones.gyro) {
     fire(toGame(e), true);
-  } else if (A.camMode === 'game' || A.camMode === 'practice' || A.camMode === 'solo') {
+  } else if (A.camMode === 'game' || A.camMode === 'practice' || A.camMode === 'solo' || A.camMode === 'arena') {
     fire(null, true);
   }
 };
+// arena senza giroscopio: trascinando ci si gira, un tocco secco spara
+let lookDrag = null;
+document.addEventListener('pointermove', e => {
+  const d = lookDrag;
+  if (!d || e.pointerId !== d.id || !arena) return;
+  const p = toGame(e);
+  arena.drag(p.x - d.x, p.y - d.y);
+  d.moved += Math.hypot(p.x - d.x, p.y - d.y);
+  d.x = p.x; d.y = p.y;
+});
+['pointerup', 'pointercancel'].forEach(ev => document.addEventListener(ev, e => {
+  const d = lookDrag;
+  if (!d || e.pointerId !== d.id) return;
+  lookDrag = null;
+  if (ev === 'pointerup' && d.moved < 8 && A.camMode === 'arena') { A.inAt = e.timeStamp; fire(null, true); }
+}));
 canvas.addEventListener('pointerdown', screenDown);
 if (hxScreen) hxScreen.addEventListener('pointerdown', screenDown);
 
@@ -2992,7 +3091,7 @@ window.addEventListener('beforeunload', () => {
 // ---------------------------------------------------------------- versione
 // Il telefono tiene in memoria la pagina per un po': se online c'è una versione più nuova, la
 // ricarico con un indirizzo diverso, così arriva quella giusta. Mai durante una partita.
-const APP_VERSION = 58;
+const APP_VERSION = 59;
 async function checkUpdate() {
   if (A.camMode || A.room) return;
   try {

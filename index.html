@@ -16,7 +16,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Chakra+Petch:wght@500;600;700&display=swap">
-<link rel="stylesheet" href="css/style.css?v=58">
+<link rel="stylesheet" href="css/style.css?v=59">
 </head>
 <body data-view="home">
 <div id="vp-probe" aria-hidden="true"></div>
@@ -119,7 +119,8 @@
       </label>
       <button class="btn primary big" data-act="create">Crea una partita</button>
       <button class="btn big" data-act="go-join">Entra con un codice</button>
-      <button class="btn big ghost-accent" data-act="solo"><svg><use href="#i-drone"/></svg>Allenati contro i droni</button>
+      <button class="btn big ghost-accent" data-act="arena"><svg><use href="#i-mira"/></svg>Arena: da solo contro i soldati</button>
+      <button class="btn big" data-act="solo"><svg><use href="#i-drone"/></svg>Allenati contro i droni</button>
       <button class="btn big" data-act="hbtest"><svg><use href="#i-mira"/></svg>Test hitbox</button>
       <div class="row-help">
         <button class="btn" data-act="help">Come si gioca</button>
@@ -312,6 +313,7 @@
       <li><b>Zombie</b>: uno parte zombie, chi viene eliminato si trasforma. Gli umani vincono se resistono fino alla fine.</li>
       <li><b>Assalto</b> (2 contro 2, 3 contro 3…): prima di iniziare l’host scansiona le stanze della casa, camminando per ognuna per 12 secondi. A ogni partita esce a caso la stanza da difendere: i difensori hanno 10 secondi per arrivarci (intanto nessuno spara). Un attaccante ha il <b>disinnescatore</b>: entra nella stanza e tiene premuto <b>PIAZZA</b> per 3 secondi. Da lì i difensori hanno 20 secondi per distruggerlo: quando sono nella stanza lo vedono sullo schermo e ci sparano. Una vita a testa. Se viene eliminato chi porta il disinnescatore, questo resta a terra nella stanza dove si trovava: un compagno deve andarci, inquadrarlo e tenere premuto <b>RACCOGLI</b>. A ogni partita le squadre si scambiano i ruoli.</li>
       <li><b>Allenamento</b>: da solo contro i droni. Girati per trovarli prima che ti colpiscano.</li>
+      <li><b>Arena</b>: da solo, dove vuoi, contro i soldati. Ti giri col telefono e loro ti sparano da dietro i ripari. Armi, danni, vita (400) e riconoscimento delle persone sono quelli delle partite; la fotocamera resta spenta. In alto cambi arma toccandone il nome.</li>
       <li><b>Test hitbox</b> (in alto tocchi il nome dell'arma per passare da Pistola a Mitra): spara a chiunque (anche a chi passa per strada) per provare quanto è precisa la sagoma. Qui vale ogni persona, senza il controllo del telefono; in alto vedi quanti colpi sono entrati e in quanto tempo, e se un colpo non entra il perché. Con <b>Hitbox</b> vedi per un attimo dove entravano i colpi (verde corpo, giallo testa).</li>
     </ul>
     <h3>Gadget e rifornimenti</h3>
@@ -352,6 +354,6 @@
 <script src="vendor/cv.js"></script>
 <script src="vendor/aruco.js"></script>
 <script src="js/markers.js"></script>
-<script type="module" src="js/app.js?v=58"></script>
+<script type="module" src="js/app.js?v=59"></script>
 </body>
 </html>

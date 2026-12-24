@@ -612,3 +612,6 @@ html.fs-swipe body::after { content: ''; display: block; height: 300vh; }
 .scope.on { animation: scopein .14s ease-out; }
 @keyframes scopein { from { opacity: 0; transform: scale(1.06); } to { opacity: 1; transform: none; } }
 .fine.ver { margin-top: -6px; opacity: .55; font-size: 12px; }
+
+/* arena: ondata e punteggio a sinistra (in alto ci sono gia' i tasti del test) */
+#v-game.mode-arena .mid-top { position: absolute; left: calc(74px + var(--safe-l)); right: auto; top: calc(10px + var(--safe-t)); transform: none; margin: 0; }

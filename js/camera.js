@@ -11,8 +11,22 @@ export class Camera {
   }
 
   get ready() {
+    if (this.fake) return true;
     const t = this.stream && this.stream.getVideoTracks()[0];
     return !!t && t.readyState === 'live' && this.video.videoWidth > 0;
+  }
+
+  // Al posto della fotocamera un'immagine disegnata dal gioco (l'arena): per il resto del gioco è un
+  // video come gli altri, con le stesse misure e gli stessi nomi
+  virtual(cv) {
+    if (this.stream) this.stop();
+    this.real = this.real || this.video;
+    for (const [k, f] of [['videoWidth', () => cv.width], ['videoHeight', () => cv.height]]) if (!(k in cv)) Object.defineProperty(cv, k, { get: f });
+    cv.id = this.real.id;
+    this.video.replaceWith(cv);
+    this.video = cv;
+    this.fake = true;
+    this.apply();
   }
 
   async start() {
@@ -25,6 +39,7 @@ export class Camera {
   // Dopo un'altra app, una chiamata o lo schermo spento iOS può fermare la fotocamera o mettere in
   // pausa il video: al ritorno la riaccendo (senza richiedere il permesso se era stato negato).
   async resume() {
+    if (this.fake) return true;
     if (this.denied) return false;
     const live = this.stream && this.stream.getVideoTracks().some(t => t.readyState === 'live');
     if (!live) {
@@ -79,6 +94,14 @@ export class Camera {
   }
 
   stop() {
+    if (this.fake) {
+      this.video.replaceWith(this.real);
+      this.video = this.real;
+      this.real = null;
+      this.fake = false;
+      this.apply();
+      return;
+    }
     if (this.stream) this.stream.getTracks().forEach(t => t.stop());
     this.stream = null;
     this.video.srcObject = null;

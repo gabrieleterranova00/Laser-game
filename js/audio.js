@@ -122,6 +122,8 @@ export const sfx = {
       click(0, 3000, 0.15);
     }
   },
+  // sparo dei soldati dell'arena: più lontano e più cupo del proprio
+  farShot() { noise({ dur: 0.12, vol: 0.2, hp: 200, lp: 2400, decay: 2 }); tone({ type: 'sine', f0: 130, f1: 50, dur: 0.08, vol: 0.16 }); },
   casing() { const d = 0.35 + Math.random() * 0.2; [0, 0.09, 0.15].forEach((x, i) => tone({ type: 'triangle', f0: 3800 + Math.random() * 900, dur: 0.05, vol: 0.06 / (i + 1), delay: d + x })); },
   pump(delay = 0.25) { noise({ dur: 0.08, vol: 0.3, hp: 900, lp: 4000, delay, decay: 2 }); click(delay + 0.03, 1600, 0.3); noise({ dur: 0.08, vol: 0.3, hp: 900, lp: 4000, delay: delay + 0.18, decay: 2 }); click(delay + 0.22, 1900, 0.35); },
   bolt(delay = 0.3) { click(delay, 1500, 0.3); noise({ dur: 0.12, vol: 0.18, hp: 1200, delay: delay + 0.05 }); click(delay + 0.22, 2100, 0.3); click(delay + 0.38, 1300, 0.35); },
