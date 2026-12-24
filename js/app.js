@@ -1,18 +1,18 @@
-import { Net } from './net.js?v=52';
-import { Host, loadSavedHost, clearSavedHost } from './host.js?v=52';
-import { Camera } from './camera.js?v=52';
-import { Vision, NO_EYE } from './detect.js?v=52';
-import { Drones } from './drones.js?v=52';
-import { WeaponView } from './weapon.js?v=52';
-import { Chi } from './chi.js?v=52';
-import { Geo, makeKeys, seal } from './geo.js?v=52';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=52';
-import { Defuser } from './defuser.js?v=52';
-import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=52';
+import { Net } from './net.js?v=53';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=53';
+import { Camera } from './camera.js?v=53';
+import { Vision, NO_EYE } from './detect.js?v=53';
+import { Drones } from './drones.js?v=53';
+import { WeaponView } from './weapon.js?v=53';
+import { Chi } from './chi.js?v=53';
+import { Geo, makeKeys, seal } from './geo.js?v=53';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=53';
+import { Defuser } from './defuser.js?v=53';
+import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=53';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, teamMode,
   HEAD_MULT, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js?v=52';
+} from './data.js?v=53';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -2991,7 +2991,7 @@ window.addEventListener('beforeunload', () => {
 // ---------------------------------------------------------------- versione
 // Il telefono tiene in memoria la pagina per un po': se online c'è una versione più nuova, la
 // ricarico con un indirizzo diverso, così arriva quella giusta. Mai durante una partita.
-const APP_VERSION = 52;
+const APP_VERSION = 53;
 async function checkUpdate() {
   if (A.camMode || A.room) return;
   try {

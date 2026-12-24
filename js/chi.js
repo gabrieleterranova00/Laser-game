@@ -4,7 +4,7 @@
 // Una prova da sola vale poco (al chiuso la bussola sbaglia anche di 20-30 gradi), quindi si sommano,
 // persona per persona: ognuna si ritrova dall'aspetto, imparato da solo mentre si gioca.
 // Il colpo non aspetta mai: si risponde subito con quello che si sa.
-import { colorDist } from './sagoma.js?v=52';
+import { colorDist } from './sagoma.js?v=53';
 
 const RAD = Math.PI / 180;
 export const adiff = (a, b) => ((a - b) % 360 + 540) % 360 - 180;

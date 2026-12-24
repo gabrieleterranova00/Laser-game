@@ -281,53 +281,24 @@ function sniperSide(k, pc) {
   </svg>`;
 }
 
-// ---------------------------------------------------------------- POMPA
-function shotgunRear(k, pc) {
-  return `<svg viewBox="0 0 400 400" class="rear">${defs(k, pc)}
-  <!-- volata e mirino a perla -->
-  <circle cx="200" cy="62" r="11" fill="#15171a"/><circle cx="200" cy="62" r="5" fill="#050506"/>
-  <circle cx="200" cy="52" r="4.5" fill="#e8c46a" stroke="#6b5420" stroke-width="1.5"/>
-  <!-- bindella che converge verso la perla -->
-  <path d="M186 104 L197 58 H203 L214 104Z" fill="#202328" stroke="#0b0c0e" stroke-width="1.5"/>
-  <path d="M195 100 L199 62 M205 100 L201 62" stroke="#3a3f47" stroke-width="1.5"/>
-  <!-- pompa con mano sinistra, lontana -->
-  <rect x="178" y="76" width="44" height="22" rx="6" fill="#2a2e35" stroke="#0b0c0e" stroke-width="2"/>
-  ${gloveBack(k, 'M196 84 C178 82 160 92 156 108 C154 122 164 132 180 134 C198 134 214 124 216 108 C216 96 208 86 196 84Z', 'g', [], '')}
-  <!-- castello largo -->
-  <path d="M146 104 H254 Q266 104 266 116 V196 H134 V116 Q134 104 146 104Z" fill="url(#${k}m)" stroke="#0b0c0e" stroke-width="2.5"/>
-  <path d="M146 104 H254 L262 112 H138Z" fill="url(#${k}t)"/>
-  <rect x="178" y="134" width="44" height="50" rx="6" fill="#20242a" stroke="#0b0c0e" stroke-width="2"/>
-  <!-- mano destra sul calcio -->
-  ${gloveBack(k, 'M164 210 C190 200 236 200 262 214 C284 236 296 300 310 400 H178 C176 330 170 260 164 210Z', 'g2', [[252, 244, 46, 24, 14], [262, 288, 46, 24, 10], [268, 330, 46, 24, 8]], 'M178 384 C218 372 270 372 314 382 L316 400 H178Z')}
-  <path d="M172 232 C156 224 150 206 156 194 C160 186 172 186 178 194 C184 206 184 220 182 232Z" fill="#3a3e45" stroke="#0b0c0e" stroke-width="2.5"/>
-  <path d="M134 196 H266 V214 H134Z" fill="#1a1c20" stroke="#0b0c0e" stroke-width="2"/>
-  ${flash(k, 200, 46, 1.35)}
+// ---------------------------------------------------------------- POMPA (foto)
+// La foto da dietro (1024x1024) serve a fianco e in mira: il puntino rosso del mirino (512,262)
+// cade su (200,52), come nel mitra.
+function shotgunPhotoRear(k, pc) {
+  return `<svg viewBox="0 0 400 400" class="rear photo">${defs(k, pc)}
+  ${placed('hipimg', 'img/pompa-dietro.webp', SR)}
+  ${flash(k, 200, 66, 1)}
   </svg>`;
 }
-
-function shotgunSide(k, pc) {
-  return `<svg viewBox="0 0 520 360" class="side">${defs(k, pc)}
-  <!-- calcio -->
-  <path d="M0 112 H140 L156 168 L110 210 C80 218 36 208 0 194Z" fill="#1d2024" stroke="#0b0c0e" stroke-width="2.5"/>
-  <g class="newmag"><rect x="210" y="176" width="22" height="50" rx="3" fill="#c8323a" stroke="#0b0c0e" stroke-width="2"/><rect x="210" y="214" width="22" height="14" rx="2" fill="#d9b25a" stroke="#0b0c0e" stroke-width="2"/></g>
-  <!-- castello, canna, serbatoio -->
-  <path d="M140 102 H300 V170 H140Z" fill="url(#${k}mv)" stroke="#0b0c0e" stroke-width="2.5"/>
-  <rect x="300" y="104" width="220" height="22" rx="4" fill="#16181b" stroke="#0b0c0e" stroke-width="2.5"/>
-  <rect x="300" y="128" width="200" height="20" rx="4" fill="#1a1c20" stroke="#0b0c0e" stroke-width="2.5"/>
-  <circle cx="508" cy="100" r="4" fill="#e8c46a"/>
-  <rect x="200" y="166" width="60" height="10" rx="3" fill="#0f1013"/>
-  <!-- pompa (si muove) -->
-  <g class="slide"><rect x="320" y="124" width="110" height="40" rx="8" fill="#2a2e35" stroke="#0b0c0e" stroke-width="2.5"/>
-    <path d="M336 128v32M352 128v32M368 128v32M384 128v32M400 128v32M416 128v32" stroke="#16181b" stroke-width="4"/></g>
-  <!-- mano destra -->
-  <path d="M108 160 C98 196 104 236 122 262 C152 272 184 262 194 242 L202 168 C178 150 134 150 108 160Z" fill="url(#${k}g2)" stroke="#0b0c0e" stroke-width="2.5"/>
-  <path d="M192 170 C214 168 224 180 220 194 C216 204 204 206 192 202Z M190 210 C212 210 220 222 216 234 C212 242 200 244 188 240Z" fill="#3d424a" stroke="#0b0c0e" stroke-width="2.2"/>
-  <path d="M108 254 C138 274 184 274 200 254 L210 320 H100Z" fill="url(#${k}c)" stroke="#0b0c0e" stroke-width="2.5"/>
-  <!-- mano sinistra con la cartuccia -->
-  <g class="handl">
-    <path d="M184 236 C190 214 222 206 248 214 C270 222 276 250 262 270 L196 276Z" fill="url(#${k}g)" stroke="#0b0c0e" stroke-width="2.5"/>
-    <path d="M236 214 C250 206 270 212 272 226 C272 236 260 238 248 234Z" fill="#3d424a" stroke="#0b0c0e" stroke-width="2.2"/>
-  </g>
+// Di lato (900x594). La foto ha il braccio allungato di 300 px a sinistra e in basso. Ricaricando,
+// le cartucce partono dalla fila (quella che resta si accorcia) ed entrano sotto il castello.
+export const SHELLS = { n: 6, from: [738, 372], port: [560, 318], ang: -32, top: 318, step: 21.4 };
+function shotgunPhotoSide(k) {
+  return `<svg viewBox="0 0 900 594" class="side photo">
+  <defs><clipPath id="${k}cl" clipPathUnits="userSpaceOnUse"><rect class="left" x="700" y="${SHELLS.top}" width="90" height="400"/></clipPath></defs>
+  <image href="img/pompa-lato.webp" x="-154" y="-46" width="1059.2" height="979.2"/>
+  <image href="img/pompa-cartucce.webp" x="711" y="${SHELLS.top}" width="53.3" height="278.6" clip-path="url(#${k}cl)"/>
+  <g class="shell" opacity="0"><image href="img/pompa-cartuccia.webp" x="-40" y="-16" width="80" height="32" transform="scale(-1 1)"/></g>
   </svg>`;
 }
 
@@ -347,5 +318,9 @@ export const ART = {
   },
   rafficaSvg: { rear: smgRear, side: smgSide, muzzle: [200, 44], port: [272, 150], mag: [0.25, 1], inMag: [0.25, 1], slide: [-40, 0] },
   cecchino: { rear: sniperRear, side: sniperSide, muzzle: [200, 118], port: [256, 150], mag: [0, 1], inMag: [0, 1], slide: [-40, 0] },
-  pompa: { rear: shotgunRear, side: shotgunSide, muzzle: [200, 46], port: [266, 150], mag: [0.3, 1], inMag: [0, 1], slide: [-60, 0], shells: true },
+  pompa: {
+    rear: shotgunPhotoRear, side: shotgunPhotoSide, photo: true, sideVB: [900, 594],
+    muzzle: [200, 66], port: [232, 136], shells: true,
+    cfg: { hx: 0.16, hy: 0.6, hs: 0.78, as: 0.92, hr: -4 },
+  },
 };

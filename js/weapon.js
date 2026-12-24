@@ -1,10 +1,13 @@
 // Arma in prima persona: posizione (fianco / mira), rinculo, fiammata,
 // bossoli, scintille, fumo, traccianti e animazione di ricarica.
-import { ART, MAG } from './weapon-art.js?v=52';
-import { sfx } from './audio.js?v=52';
-import { WEAPONS } from './data.js?v=52';
+import { ART, MAG, SHELLS } from './weapon-art.js?v=53';
+import { sfx } from './audio.js?v=53';
+import { WEAPONS } from './data.js?v=53';
 
 let uidc = 0;
+// il bossolo della pompa che salta fuori è quello della foto
+const shellImg = new Image();
+shellImg.src = 'img/pompa-cartuccia.webp';
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
 const out = (t) => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
@@ -79,7 +82,7 @@ export class WeaponView {
     this.adsImg = this.rear.querySelector('.adsimg');
     this.adsMix = -1;
     const q = (s) => this.side.querySelector(s);
-    this.parts = { mag: q('.mag'), handl: q('.handl'), newmag: q('.newmag'), slide: q('.slide') };
+    this.parts = { mag: q('.mag'), handl: q('.handl'), newmag: q('.newmag'), slide: q('.slide'), shell: q('.shell'), left: q('.left') };
     this.cfg = { ...this.baseCfg, ...(this.art.cfg || {}) };
     this.size = 0;
     this.sideKey = '';
@@ -337,7 +340,7 @@ export class WeaponView {
     if (rp >= 0) {
       rearOff = rp < 0.88 ? out(seg(rp, 0, 0.12)) : 1 - out(seg(rp, 0.88, 1));
       sideOn = rp < 0.86 ? out(seg(rp, 0.08, 0.2)) : 1 - out(seg(rp, 0.82, 0.92));
-      if (photo) this.animReloadPhoto(rp); else this.animReload(rp);
+      if (this.art.shells && photo) this.animReloadShells(rp); else if (photo) this.animReloadPhoto(rp); else this.animReload(rp);
     }
     sy += rearOff * size * 0.95;
     r += rearOff * 22 * Math.PI / 180;
@@ -480,6 +483,45 @@ export class WeaponView {
     this.jerk = J;
   }
 
+  // Ricarica della pompa con le foto: le cartucce vanno dalla fila al castello una alla volta, poi
+  // il colpo di pompa
+  animReloadShells(p) {
+    const { shell, left } = this.parts;
+    const J = { x: 0, y: 0, r: 0 };
+    const q = seg(p, 0.2, 0.68) * SHELLS.n;
+    const i = Math.min(SHELLS.n - 1, Math.floor(q)), u = q - i;
+    const going = p > 0.2 && p < 0.68;
+    // le cartucce già prese spariscono dall'alto della fila
+    const taken = p <= 0.2 ? 0 : p >= 0.68 ? SHELLS.n : i + 1;
+    if (left) left.setAttribute('y', SHELLS.top + taken * SHELLS.step);
+    if (shell) {
+      const go = out(seg(u, 0, 0.72)), push = seg(u, 0.72, 1);
+      const [ax, ay] = SHELLS.from, [bx, by] = SHELLS.port;
+      const a = SHELLS.ang * Math.PI / 180;
+      // arriva sotto il castello, poi il pollice la spinge dentro (in su, lungo la canna)
+      const x = ax + (bx - ax) * go + Math.cos(a) * 26 * push;
+      const y = ay + (by - ay) * go + Math.sin(a) * 26 * push + Math.sin(Math.PI * go) * 34 - 20 * push;
+      shell.setAttribute('transform', `translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${(SHELLS.ang * go).toFixed(1)})`);
+      shell.setAttribute('opacity', going ? (1 - push * push).toFixed(2) : 0);
+    }
+    if (going && u > 0.72) {
+      // un piccolo sobbalzo e il suono a ogni cartuccia che entra
+      const bit = 1 << (4 + i);
+      if (!(this.reloadEv & bit)) { this.reloadEv |= bit; sfx.shell(); }
+      const k = Math.sin(Math.PI * seg(u, 0.72, 1));
+      J.y -= k * 0.008;
+      J.r -= k * 0.8;
+    }
+    const r = seg(p, 0.7, 0.82);
+    if (r > 0) {
+      const k = Math.sin(Math.PI * r);
+      J.x -= k * 0.035;
+      J.r -= k * 6;
+      if (!(this.reloadEv & 4)) { this.reloadEv |= 4; sfx.pump(0); }
+    }
+    this.jerk = J;
+  }
+
   // Fiammata: si disegna sulla tela DIETRO all'arma, così il carrello la copre in parte come
   // succede davvero (la bocca è lontana, il carrello vicino a te).
   drawFlash(ctx, dt) {
@@ -610,7 +652,9 @@ export class WeaponView {
         ctx.rotate(f.rot);
         ctx.globalAlpha = 1 - Math.max(0, k - 0.7) / 0.3;
         const rr = Math.min(T / 2, 3 * f.sc);
-        if (f.shell) {
+        if (f.shell && shellImg.complete && shellImg.naturalWidth) {
+          ctx.drawImage(shellImg, -L / 2, -T / 2, L, T);
+        } else if (f.shell) {
           ctx.fillStyle = '#b8282f'; ctx.beginPath(); rrect(ctx, -L / 2, -T / 2, L * 0.72, T, rr); ctx.fill();
           ctx.fillStyle = 'rgba(255,255,255,.25)'; ctx.fillRect(-L / 2 + 2, -T / 2 + 1, L * 0.68, T * 0.22);
           const gb = ctx.createLinearGradient(0, -T / 2, 0, T / 2);
