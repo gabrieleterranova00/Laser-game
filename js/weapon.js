@@ -1,8 +1,8 @@
 // Arma in prima persona: posizione (fianco / mira), rinculo, fiammata,
 // bossoli, scintille, fumo, traccianti e animazione di ricarica.
-import { ART, MAG, SHELLS } from './weapon-art.js?v=54';
-import { sfx } from './audio.js?v=54';
-import { WEAPONS } from './data.js?v=54';
+import { ART, MAG, SHELLS } from './weapon-art.js?v=55';
+import { sfx } from './audio.js?v=55';
+import { WEAPONS } from './data.js?v=55';
 
 let uidc = 0;
 // il bossolo della pompa che salta fuori è quello della foto
@@ -82,7 +82,7 @@ export class WeaponView {
     this.adsImg = this.rear.querySelector('.adsimg');
     this.adsMix = -1;
     const q = (s) => this.side.querySelector(s);
-    this.parts = { mag: q('.mag'), handl: q('.handl'), newmag: q('.newmag'), slide: q('.slide'), shell: q('.shell'), left: q('.left') };
+    this.parts = { mag: q('.mag'), handl: q('.handl'), newmag: q('.newmag'), slide: q('.slide'), shell: q('.shell'), left: q('.left'), box: q('.box') };
     this.cfg = { ...this.baseCfg, ...(this.art.cfg || {}) };
     this.size = 0;
     this.sideKey = '';
@@ -134,7 +134,8 @@ export class WeaponView {
     this.kickSpring('z', rnd(R.back) * k);
     this.kickSpring('r', R.roll * k * (Math.random() < 0.5 ? -1 : 1) * (0.5 + Math.random() * 0.5));
     this.kickSpring('x', R.yaw * k * (Math.random() * 2 - 1));
-    const m = this.pt(this.art.muzzle);
+    // dentro il cannocchiale il proiettile parte da sotto il centro, non dalla cima della foto
+    const m = this.pt((a > 0.85 && this.art.adsMuzzle) || this.art.muzzle);
     if (!m) return;
     const W = this.W, H = this.H;
     const sc = this.last.size / 400;
@@ -340,7 +341,7 @@ export class WeaponView {
     if (rp >= 0) {
       rearOff = rp < 0.88 ? out(seg(rp, 0, 0.12)) : 1 - out(seg(rp, 0.88, 1));
       sideOn = rp < 0.86 ? out(seg(rp, 0.08, 0.2)) : 1 - out(seg(rp, 0.82, 0.92));
-      if (this.art.shells && photo) this.animReloadShells(rp); else if (photo) this.animReloadPhoto(rp); else this.animReload(rp);
+      if (this.parts.box) this.animReloadBox(rp); else if (this.art.shells && photo) this.animReloadShells(rp); else if (photo) this.animReloadPhoto(rp); else this.animReload(rp);
     }
     sy += rearOff * size * 0.95;
     r += rearOff * 22 * Math.PI / 180;
@@ -377,8 +378,10 @@ export class WeaponView {
       this.side.style.visibility = '';
     } else this.side.style.visibility = 'hidden';
 
-    this.scopeEl.classList.toggle('on', this.scoped);
-    this.el.classList.toggle('scoped', this.scoped);
+    // col cannocchiale in foto la mira è la foto stessa
+    const ring = this.scoped && !this.art.photo;
+    this.scopeEl.classList.toggle('on', ring);
+    this.el.classList.toggle('scoped', ring);
   }
 
   animReload(p) {
@@ -519,6 +522,44 @@ export class WeaponView {
       J.r -= k * 6;
       if (!(this.reloadEv & 4)) { this.reloadEv |= 4; sfx.pump(0); }
     }
+    this.jerk = J;
+  }
+
+  // Ricarica del cecchino: il caricatore si sfila e cade, quello nuovo sale, scatta e si riarma
+  animReloadBox(p) {
+    const box = this.parts.box;
+    const ev = (n, fn) => { if (!(this.reloadEv & n)) { this.reloadEv |= n; fn(); } };
+    const J = { x: 0, y: 0, r: 0 };
+    let x = 0, y = 0, rot = 0, op = 1;
+    if (p < 0.44) {
+      const a = seg(p, 0.18, 0.27), b = seg(p, 0.27, 0.44);
+      y = 45 * a * a + 520 * b * b;
+      x = 22 * a - 40 * b;
+      rot = -30 * b;
+      if (p > 0.18) ev(1, () => sfx.magOut());
+    } else if (p < 0.64) {
+      // fuori vista, poi sale fino al pozzetto e l'ultimo tratto entra di scatto
+      const a = out(seg(p, 0.44, 0.58)), b = seg(p, 0.58, 0.64);
+      y = 40 * (1 - b * b) + 380 * (1 - a);
+      x = 20 * (1 - b * b) - 60 * (1 - a);
+      rot = -18 * (1 - a);
+      op = p < 0.45 ? 0 : 1;
+    }
+    if (p > 0.62) {
+      ev(2, () => sfx.magIn());
+      const k = Math.sin(Math.PI * seg(p, 0.62, 0.7));
+      J.y -= k * 0.014;
+      J.r -= k * 1.4;
+    }
+    const r = seg(p, 0.7, 0.82);
+    if (r > 0) {
+      const k = Math.sin(Math.PI * r);
+      J.x -= k * 0.02;
+      J.r += k * 5;
+      ev(4, () => sfx.bolt(0));
+    }
+    box.setAttribute('transform', `translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${rot.toFixed(1)} 568 357)`);
+    box.style.opacity = op;
     this.jerk = J;
   }
 

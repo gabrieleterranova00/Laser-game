@@ -230,57 +230,6 @@ function smgSide(k, pc) {
   </svg>`;
 }
 
-// ---------------------------------------------------------------- CECCHINO
-function sniperRear(k, pc) {
-  return `<svg viewBox="0 0 400 400" class="rear">${defs(k, pc)}
-  ${flash(k, 200, 118, 1.25)}
-  <rect x="190" y="112" width="20" height="18" rx="4" fill="#15171a"/>
-  <!-- mano sinistra sotto -->
-  ${gloveBack(k, 'M200 186 C170 184 140 198 132 226 C124 260 130 300 150 330 L230 330 C248 290 250 236 236 204 C228 192 216 186 200 186Z', 'g', [[150, 236, 44, 22, -8]], '')}
-  <!-- castello -->
-  <path d="M152 112 H248 Q256 112 256 120 V182 H144 V120 Q144 112 152 112Z" fill="url(#${k}m)" stroke="#0b0c0e" stroke-width="2.5"/>
-  <!-- otturatore -->
-  <g class="boltr"><path d="M254 150 H300 Q306 150 306 156 V164 H254Z" fill="#2f343b" stroke="#0b0c0e" stroke-width="2"/><circle cx="316" cy="166" r="17" fill="#22252a" stroke="#0b0c0e" stroke-width="2.5"/><circle cx="311" cy="160" r="5" fill="#5a616c" opacity=".7"/></g>
-  <!-- cannocchiale -->
-  <rect x="160" y="96" width="80" height="22" rx="4" fill="#1a1c20" stroke="#0b0c0e" stroke-width="2"/>
-  <rect x="236" y="30" width="20" height="30" rx="4" fill="#25282d" stroke="#0b0c0e" stroke-width="2"/>
-  <rect x="185" y="-8" width="30" height="20" rx="4" fill="#25282d" stroke="#0b0c0e" stroke-width="2"/>
-  <circle cx="200" cy="52" r="62" fill="url(#${k}m)" stroke="#0b0c0e" stroke-width="3"/>
-  <circle cx="200" cy="52" r="50" fill="#0b1418" stroke="#2c3036" stroke-width="6"/>
-  <circle cx="200" cy="52" r="40" fill="#10262e"/>
-  <path d="M170 30 Q186 18 206 20" stroke="#9ee8ff" stroke-width="5" fill="none" opacity=".35" stroke-linecap="round"/>
-  <path d="M200 22v60M170 52h60" stroke="#000" stroke-width="1.6" opacity=".8"/>
-  <!-- mano destra -->
-  ${gloveBack(k, 'M180 204 C204 196 240 198 262 212 C284 236 296 300 308 400 H184 C184 330 180 260 180 204Z', 'g2', [[252, 244, 46, 24, 14], [262, 288, 46, 24, 10], [268, 330, 46, 24, 8]], 'M184 384 C224 372 274 372 312 382 L314 400 H184Z')}
-  <path d="M144 182 H256 V200 H144Z" fill="url(#${k}tan)" stroke="#0b0c0e" stroke-width="2"/>
-  </svg>`;
-}
-
-function sniperSide(k, pc) {
-  return `<svg viewBox="0 0 520 360" class="side">${defs(k, pc)}
-  <g class="mag"><rect x="236" y="150" width="54" height="56" rx="4" fill="#22252a" stroke="#0b0c0e" stroke-width="2.5"/><path d="M244 158 h38" stroke="#c9a14a" stroke-width="6"/></g>
-  <g class="newmag"><rect x="236" y="150" width="54" height="56" rx="4" fill="#22252a" stroke="#0b0c0e" stroke-width="2.5"/><path d="M244 158 h38" stroke="#c9a14a" stroke-width="6"/></g>
-  <!-- calcio -->
-  <path d="M0 110 H150 L170 170 L120 214 C90 222 40 210 0 196Z" fill="url(#${k}tan)" stroke="#0b0c0e" stroke-width="2.5"/>
-  <!-- castello e canna lunga -->
-  <path d="M150 110 H360 V156 H150Z" fill="url(#${k}mv)" stroke="#0b0c0e" stroke-width="2.5"/>
-  <rect x="360" y="118" width="160" height="18" rx="5" fill="#16181b" stroke="#0b0c0e" stroke-width="2.5"/>
-  <!-- otturatore -->
-  <g class="slide"><path d="M300 140 L330 190" stroke="#2f343b" stroke-width="10" stroke-linecap="round"/><circle cx="334" cy="196" r="12" fill="#22252a" stroke="#0b0c0e" stroke-width="2.5"/></g>
-  <!-- cannocchiale -->
-  <path d="M150 74 L186 66 H330 L366 74 V96 L330 104 H186 L150 96Z" fill="url(#${k}mv)" stroke="#0b0c0e" stroke-width="2.5"/>
-  <rect x="190" y="100" width="18" height="12" fill="#1a1c20"/><rect x="304" y="100" width="18" height="12" fill="#1a1c20"/>
-  <rect x="248" y="52" width="22" height="16" rx="3" fill="#25282d" stroke="#0b0c0e" stroke-width="2"/>
-  <!-- mano destra sull'impugnatura del calcio -->
-  <path d="M120 160 C110 196 116 236 134 262 C164 272 196 262 206 242 L214 168 C190 150 146 150 120 160Z" fill="url(#${k}g2)" stroke="#0b0c0e" stroke-width="2.5"/>
-  <path d="M204 170 C226 168 236 180 232 194 C228 204 216 206 204 202Z M202 210 C224 210 232 222 228 234 C224 242 212 244 200 240Z" fill="#3d424a" stroke="#0b0c0e" stroke-width="2.2"/>
-  <path d="M120 254 C150 274 196 274 212 254 L222 320 H112Z" fill="url(#${k}c)" stroke="#0b0c0e" stroke-width="2.5"/>
-  <g class="handl">
-    <path d="M220 206 C226 186 256 180 286 188 C306 196 312 222 300 244 L232 252Z" fill="url(#${k}g)" stroke="#0b0c0e" stroke-width="2.5"/>
-  </g>
-  </svg>`;
-}
-
 // ---------------------------------------------------------------- POMPA (foto)
 // La foto da dietro (1024x1024) serve a fianco e in mira: il puntino rosso del mirino (512,262)
 // cade su (200,52), come nel mitra.
@@ -302,6 +251,25 @@ function shotgunPhotoSide(k) {
   </svg>`;
 }
 
+// ---------------------------------------------------------------- CECCHINO (foto)
+// Due foto da dietro: a fianco (il centro dell'oculare, 512,437, va su 200,52) e in mira, dentro il
+// cannocchiale (il centro del reticolo, 512,511), più grande: la lente è trasparente.
+const CH = { w: 1024, h: 1024, sx: 512, sy: 437, u: 0.6 };
+const CA = { w: 1024, h: 1024, sx: 512, sy: 511.5, u: 0.94 };
+function sniperPhotoRear(k, pc) {
+  return `<svg viewBox="0 0 400 400" class="rear photo">${defs(k, pc)}
+  ${placed('hipimg', 'img/cecchino-dietro.webp', CH)}
+  ${placed('adsimg', 'img/cecchino-mira.webp', CA).replace('/>', ' opacity="0"/>')}
+  </svg>`;
+}
+// Di lato (900x594, braccio allungato di 300 px): il caricatore è un pezzo a parte, che esce e rientra
+function sniperPhotoSide(k) {
+  return `<svg viewBox="0 0 900 594" class="side photo">
+  <image href="img/cecchino-lato.webp" x="-101" y="-49" width="993" height="918"/>
+  <g class="box"><image href="img/cecchino-caricatore.webp" x="527.5" y="310.3" width="82.5" height="92.3"/></g>
+  </svg>`;
+}
+
 export const ART = {
   impulso: {
     rear: pistolPhotoRear, side: pistolPhotoSide, photo: true, sideVB: [900, 594],
@@ -317,7 +285,11 @@ export const ART = {
     cfg: { hx: 0.16, hy: 0.6, hs: 0.78, as: 0.92, hr: -4 },
   },
   rafficaSvg: { rear: smgRear, side: smgSide, muzzle: [200, 44], port: [272, 150], mag: [0.25, 1], inMag: [0.25, 1], slide: [-40, 0] },
-  cecchino: { rear: sniperRear, side: sniperSide, muzzle: [200, 118], port: [256, 150], mag: [0, 1], inMag: [0, 1], slide: [-40, 0] },
+  cecchino: {
+    rear: sniperPhotoRear, side: sniperPhotoSide, photo: true, sideVB: [900, 594],
+    muzzle: [200, -87], adsMuzzle: [200, 190], port: [229, 186],
+    cfg: { hx: 0.16, hy: 0.6, hs: 0.78, as: 0.92, hr: -4 },
+  },
   pompa: {
     rear: shotgunPhotoRear, side: shotgunPhotoSide, photo: true, sideVB: [900, 594],
     muzzle: [200, 66], port: [232, 136], shells: true,
