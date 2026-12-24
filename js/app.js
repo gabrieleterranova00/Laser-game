@@ -1,18 +1,18 @@
-import { Net } from './net.js?v=55';
-import { Host, loadSavedHost, clearSavedHost } from './host.js?v=55';
-import { Camera } from './camera.js?v=55';
-import { Vision, NO_EYE } from './detect.js?v=55';
-import { Drones } from './drones.js?v=55';
-import { WeaponView } from './weapon.js?v=55';
-import { Chi } from './chi.js?v=55';
-import { Geo, makeKeys, seal } from './geo.js?v=55';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=55';
-import { Defuser } from './defuser.js?v=55';
-import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=55';
+import { Net } from './net.js?v=56';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=56';
+import { Camera } from './camera.js?v=56';
+import { Vision, NO_EYE } from './detect.js?v=56';
+import { Drones } from './drones.js?v=56';
+import { WeaponView } from './weapon.js?v=56';
+import { Chi } from './chi.js?v=56';
+import { Geo, makeKeys, seal } from './geo.js?v=56';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=56';
+import { Defuser } from './defuser.js?v=56';
+import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=56';
 import {
-  WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, teamMode,
+  WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, DM_TIME, teamMode,
   HEAD_MULT, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js?v=55';
+} from './data.js?v=56';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -753,10 +753,8 @@ function renderHostSettings() {
   if (bomba) h += roomsHtml();
   // niente più bersagli stampati o magliette: si riconosce la sagoma
   if (st.det !== 'sagoma' && !A._detFix) { A._detFix = true; setSetting('det', 'sagoma'); }
-  if (!z && !bomba) h += `<h4>Vite</h4>${seg('lives', [[1, '1'], [3, '3'], [5, '5'], [0, 'Infinite']], st.lives)}`;
-  h += `<h4>${bomba ? 'Tempo per piazzare il disinnescatore' : 'Durata'}</h4>${seg('time', [[180, '3 min'], [300, '5 min'], [600, '10 min'], [0, 'Senza limite']], st.time, z || bomba ? [0] : [])}`;
-  if (!bomba) h += `<h4>Rientro dopo l’eliminazione</h4>${seg('resp', [[5, '5 s'], [8, '8 s'], [15, '15 s'], [30, '30 s']], st.resp)}`;
-  if (!z && !bomba) h += `<h4>Punti per vincere</h4>${seg('target', [[0, 'Nessun limite'], [5, '5'], [10, '10'], [20, '20']], st.target)}`;
+  if (st.mode === 'dm') h += '<h4>Durata</h4><p class="hint">10 minuti, rientro dopo 5 secondi.</p>';
+  else h += `<h4>${bomba ? 'Tempo per piazzare il disinnescatore' : 'Durata'}</h4>${seg('time', [[180, '3 min'], [300, '5 min'], [600, '10 min'], [0, 'Senza limite']], st.time, z || bomba ? [0] : [])}`;
   const tg = (key, label, sub, on) => `<label class="toggle-row"><span>${label}<small>${sub}</small></span><input type="checkbox" class="sw" data-tog="${key}" ${on ? 'checked' : ''}></label>`;
   h += '<h4>Extra</h4>';
   if (bomba) h += tg('roomCheck', 'Controllo della stanza', 'Il disinnescatore si piazza (e si vede) solo nella stanza giusta. Spento: vale la parola dei giocatori', st.roomCheck !== false);
@@ -2245,7 +2243,7 @@ function renderHud() {
 
   // tempo
   let tt = '';
-  if (s.phase === 'countdown') tt = st.time ? fmtTime(st.time * 1000) : '';
+  if (s.phase === 'countdown') tt = st.mode === 'dm' ? fmtTime(DM_TIME * 1000) : st.time ? fmtTime(st.time * 1000) : '';
   else if (s.endsAt) tt = fmtTime(s.endsAt - hn);
   const tm = $('#timer');
   if (tm.textContent !== tt) tm.textContent = tt;
@@ -2290,7 +2288,7 @@ function renderHud() {
   $('#vignette').classList.toggle('low', s.phase === 'play' && !m.dead && m.hp > 0 && m.hp / m.max <= 0.3);
   const hpn = String(Math.max(0, m.hp));
   if ($('#hp-num').textContent !== hpn) $('#hp-num').textContent = hpn;
-  const lv = st.mode === 'zombie' ? (m.zombie ? '<span class="inf">zombie</span>' : '') : st.lives === 0 ? '<span class="inf">∞</span>' : Array.from({ length: Math.min(m.lives, 10) }, () => icon('vita')).join('');
+  const lv = st.mode === 'zombie' && m.zombie ? '<span class="inf">zombie</span>' : '';
   if (A._lv !== lv) { A._lv = lv; $('#lives').innerHTML = lv; }
 
   // stati
@@ -2334,7 +2332,7 @@ function renderHud() {
     let key, html;
     if (m.out) {
       key = 'out';
-      html = `<div class="box"><h2>Sei fuori!</h2><p>${killer ? `Ti ha eliminato <b style="color:${pColor(killer)}">${esc(killer.name)}</b>. ` : ''}Hai finito le vite: guarda come va a finire.</p><button class="btn" data-act="board">${icon('board')}Classifica</button></div>`;
+      html = `<div class="box"><h2>Sei fuori!</h2><p>${killer ? `Ti ha eliminato <b style="color:${pColor(killer)}">${esc(killer.name)}</b>. ` : ''}Hai una vita sola: guarda come va a finire.</p><button class="btn" data-act="board">${icon('board')}Classifica</button></div>`;
     } else {
       const n = Math.max(0, Math.ceil((m.respAt - hn) / 1000));
       key = 'd' + n + m.killer;
@@ -2553,6 +2551,8 @@ function renderEnd(fresh) {
   const s = A.S;
   if (!s) return;
   const ps = rank(s.players.filter(p => p.inGame));
+  // tutti contro tutti a una vita: primo è chi è rimasto in piedi
+  if (s.settings.mode === 'ffa' && s.winner?.type === 'player') ps.sort((a, b) => (b.id === s.winner.id) - (a.id === s.winner.id));
   const wt = winnerText(s);
   const won = iWon(s);
   if (fresh) { if (won) sfx.win(); else if (won === false) sfx.lose(); }
@@ -2560,14 +2560,14 @@ function renderEnd(fresh) {
   const myPos = m ? ps.findIndex(p => p.id === m.id) + 1 : 0;
   const why = bombWhy(s);
   $('#end-head').innerHTML = `<p class="sub">${esc(MODES[s.settings.mode].name)} · partita finita</p><h1 style="color:${wt.c}">${esc(wt.t)}</h1>${why ? `<p class="why">${esc(why)}</p>` : ''}
-    ${m && m.inGame ? `<p class="me-res">${won ? 'Hai vinto!' : won === false ? 'Sarà per la prossima!' : ''} ${s.settings.mode === 'ffa' && myPos ? `Posizione: ${myPos}°` : ''}</p>` : ''}`;
+    ${m && m.inGame ? `<p class="me-res">${won ? 'Hai vinto!' : won === false ? 'Sarà per la prossima!' : ''} ${(s.settings.mode === 'ffa' || s.settings.mode === 'dm') && myPos ? `Posizione: ${myPos}°` : ''}</p>` : ''}`;
   const top = [ps[1], ps[0], ps[2]];
   $('#podium').innerHTML = teamMode(s.settings.mode)
     ? [0, 1].map(t => { const k = ps.filter(p => p.team === t).reduce((n, p) => n + p.kills, 0); return `<div class="pod"><span class="who" style="color:${TEAM_COLORS[t]}">${TEAM_NAMES[t]}</span><div class="blk" style="height:${s.winner?.team === t ? 130 : 90}px;background:${TEAM_COLORS[t]}">${k}</div><span class="k">eliminazioni</span></div>`; }).join('')
     : top.map((p, i) => p ? `<div class="pod p${[2, 1, 3][i]}"><span class="who">${esc(p.name)}</span><div class="blk">${[2, 1, 3][i]}</div><span class="k">${pts(p.kills)}</span></div>` : '<div></div>').join('');
   $('#podium').style.gridTemplateColumns = teamMode(s.settings.mode) ? 'repeat(2,minmax(0,1fr))' : '';
-  $('#stats').innerHTML = `<thead><tr><th>Giocatore</th><th>Punti</th><th>Morti</th><th>Precisione</th><th>Danni</th></tr></thead><tbody>${ps.map(p => `
-    <tr class="${p.id === A.pid ? 'me' : ''}"><td><span style="color:${pColor(p)}">■</span> ${esc(p.name)}</td><td>${p.kills}</td><td>${p.deaths}</td><td>${p.shots ? Math.round((p.hits / Math.max(p.shots, p.hits)) * 100) + '%' : '–'}</td><td>${p.dmg}</td></tr>`).join('')}</tbody>`;
+  $('#stats').innerHTML = `<thead><tr><th>Giocatore</th><th>Punti</th><th>Morti</th><th>Precisione</th><th>Danni</th></tr></thead><tbody>${ps.map((p, i) => `
+    <tr class="${p.id === A.pid ? 'me' : ''}"><td>${teamMode(s.settings.mode) ? '' : `${i + 1}° `}<span style="color:${pColor(p)}">■</span> ${esc(p.name)}</td><td>${p.kills}</td><td>${p.deaths}</td><td>${p.shots ? Math.round((p.hits / Math.max(p.shots, p.hits)) * 100) + '%' : '–'}</td><td>${p.dmg}</td></tr>`).join('')}</tbody>`;
   const aw = [];
   const acc = ps.filter(p => p.shots >= 5).sort((a, b) => b.hits / b.shots - a.hits / a.shots)[0];
   if (acc && acc.hits) aw.push(['Mira d’acciaio', acc.name, `${Math.round((acc.hits / Math.max(acc.shots, acc.hits)) * 100)}% dei colpi a segno`]);
@@ -2991,7 +2991,7 @@ window.addEventListener('beforeunload', () => {
 // ---------------------------------------------------------------- versione
 // Il telefono tiene in memoria la pagina per un po': se online c'è una versione più nuova, la
 // ricarico con un indirizzo diverso, così arriva quella giusta. Mai durante una partita.
-const APP_VERSION = 55;
+const APP_VERSION = 56;
 async function checkUpdate() {
   if (A.camMode || A.room) return;
   try {

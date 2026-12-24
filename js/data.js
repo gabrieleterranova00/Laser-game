@@ -11,7 +11,7 @@ export const WEAPONS = {
 
 export const GADGETS = {
   scudo: { name: 'Scudo', desc: 'Invulnerabile per 5 secondi', cd: 40 },
-  cura: { name: 'Medikit', desc: 'Recuperi 50 punti vita', cd: 45 },
+  cura: { name: 'Medikit', desc: 'Recuperi metà della vita', cd: 45 },
   potenza: { name: 'Perforanti', desc: 'Proiettili con danni doppi per 8 secondi', cd: 50 },
   flash: { name: 'Flashbang', desc: 'Acceca i nemici per 2,5 secondi', cd: 60 },
   gelo: { name: 'Nastro', desc: 'Caricatore pieno e colpi infiniti per 6 secondi', cd: 35 },
@@ -21,12 +21,12 @@ export const DROPS = {
   cura: 'Vita piena',
   scudo: 'Scudo da 8 secondi',
   potenza: 'Proiettili perforanti per 10 secondi',
-  vita: 'Una vita in più',
 };
 
 export const MODES = {
-  ffa: { name: 'Tutti contro tutti', desc: 'Ognuno per sé. Vince chi resta in piedi o chi fa più punti.' },
-  team: { name: 'A squadre', desc: 'Rossi contro Blu. Vince la squadra che elimina l’altra o fa più punti.' },
+  dm: { name: 'Death match', desc: 'Ognuno per sé per 10 minuti: chi viene eliminato rientra dopo 5 secondi. Vince chi fa più eliminazioni, con la classifica finale.' },
+  ffa: { name: 'Tutti contro tutti', desc: 'Ognuno per sé, una vita a testa. Vince l’ultimo che resta in piedi.' },
+  team: { name: 'A squadre', desc: 'Rossi contro Blu, una vita a testa: niente rientro. Vince la squadra che elimina tutta l’altra.' },
   zombie: { name: 'Zombie', desc: 'Uno parte zombie. Chi viene eliminato diventa zombie. Gli umani devono resistere fino alla fine.' },
   bomba: { name: 'Assalto', desc: 'Attaccanti contro difensori, una vita a testa. Esce a caso una stanza da difendere: i difensori hanno 10 secondi per andarci. Un attaccante ha il disinnescatore e deve piazzarlo lì (se viene eliminato, il disinnescatore resta a terra e un compagno deve raccoglierlo); poi i difensori hanno 20 secondi per distruggerlo.' },
 };
@@ -34,6 +34,9 @@ export const MODES = {
 // Modalità Assalto: tempi (secondi) e resistenza del disinnescatore
 export const BOMB = { setup: 10, plant: 3, pick: 1.5, fuse: 20, hp: 160 };
 export const teamMode = (mode) => mode === 'team' || mode === 'bomba';
+
+// Vita di partenza, e rientro (Death match e zombie)
+export const HUMAN_MAX = 400, ZOMBIE_MAX = 280, RESPAWN = 5, DM_TIME = 600;
 
 // Colore del bersaglio n° 1..8
 export const MARKER_COLORS = ['#ff4d5e', '#3c8dff', '#2fd98f', '#ffc940', '#b06bff', '#ff8a3d', '#35d6f0', '#ff6fc1'];
@@ -47,12 +50,9 @@ export const DEFAULT_SETTINGS = {
   mode: 'ffa',
   det: 'sagoma',
   phoneCheck: true,
-  lives: 3,
   time: 300,
-  resp: 8,
   ff: false,
   drops: true,
-  target: 0,
   hostPlays: true,
   roomCheck: true,
 };

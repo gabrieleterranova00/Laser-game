@@ -2,11 +2,9 @@
 // riceve i colpi dichiarati dai giocatori, controlla che siano validi,
 // aggiorna vita e punti e manda lo stato a tutti.
 
-import { WEAPONS, GADGETS, DEFAULT_SETTINGS, MAX_PLAYERS, weaponDamage, BOMB, teamMode, HEAD_MULT } from './data.js?v=55';
-import { makeKeys, open, matchShot } from './geo.js?v=55';
+import { HUMAN_MAX, ZOMBIE_MAX, RESPAWN, DM_TIME, WEAPONS, GADGETS, DEFAULT_SETTINGS, MAX_PLAYERS, weaponDamage, BOMB, teamMode, HEAD_MULT } from './data.js?v=56';
+import { makeKeys, open, matchShot } from './geo.js?v=56';
 
-const ZOMBIE_MAX = 70;
-const HUMAN_MAX = 100;
 const SAVE_KEY = 'fotone:host';
 
 const clampInt = (v, lo, hi, def) => {
@@ -240,13 +238,10 @@ export class Host {
     const s = this.state;
     if (s.phase !== 'lobby' || !n) return;
     const o = s.settings;
-    if (['ffa', 'team', 'zombie', 'bomba'].includes(n.mode)) o.mode = n.mode;
+    if (['dm', 'ffa', 'team', 'zombie', 'bomba'].includes(n.mode)) o.mode = n.mode;
     if (['sagoma', 'marker', 'color', 'gps'].includes(n.det)) o.det = n.det;
     if (typeof n.phoneCheck === 'boolean') o.phoneCheck = n.phoneCheck;
-    if (n.lives !== undefined) o.lives = clampInt(n.lives, 0, 20, 3);
     if (n.time !== undefined) o.time = clampInt(n.time, 0, 3600, 300);
-    if (n.resp !== undefined) o.resp = clampInt(n.resp, 3, 60, 8);
-    if (n.target !== undefined) o.target = clampInt(n.target, 0, 100, 0);
     if (typeof n.ff === 'boolean') o.ff = n.ff;
     if (typeof n.drops === 'boolean') o.drops = n.drops;
     if (typeof n.roomCheck === 'boolean') o.roomCheck = n.roomCheck;
@@ -274,7 +269,7 @@ export class Host {
     for (const p of s.players) {
       p.inGame = ps.includes(p);
       Object.assign(p, {
-        hp: HUMAN_MAX, max: HUMAN_MAX, lives: st.lives, dead: false, out: false, respAt: 0,
+        hp: HUMAN_MAX, max: HUMAN_MAX, lives: 1, dead: false, out: false, respAt: 0,
         kills: 0, deaths: 0, dmg: 0, hits: 0, shots: 0, shieldUntil: 0, odUntil: 0, zombie: false, gcd: {}, killer: null, lastHit: 0,
       });
     }
@@ -289,7 +284,6 @@ export class Host {
     s.bomb = null;
     if (st.mode === 'bomba') {
       // una vita a testa; chi difende cambia a ogni partita; stanza e portatore a caso
-      for (const p of ps) p.lives = 1;
       const def = s.round % 2;
       const room = s.rooms[Math.floor(Math.random() * s.rooms.length)];
       const att = ps.filter(p => p.team !== def);
@@ -418,16 +412,13 @@ export class Host {
         b.max = ZOMBIE_MAX;
         this.emit({ t: 'infect', by: a.id, to: b.id });
       }
-      b.respAt = now + st.resp * 1000;
-    } else if (st.mode === 'bomba') {
+      b.respAt = now + RESPAWN * 1000;
+    } else if (st.mode === 'dm') {
+      b.respAt = now + RESPAWN * 1000;
+    } else {
+      // una vita sola: chi è eliminato resta fuori
       b.lives = 0;
       b.out = true;
-    } else {
-      if (st.lives > 0) {
-        b.lives--;
-        if (b.lives <= 0) b.out = true;
-      }
-      if (!b.out) b.respAt = now + st.resp * 1000;
     }
     this.emit({ t: 'kill', by: a.id, to: b.id, out: b.out });
     const B = s.bomb;
@@ -503,7 +494,7 @@ export class Host {
     if (a.gcd[gk] && now < a.gcd[gk]) return;
     a.gcd[gk] = now + g.cd * 1000 - 800;
     if (gk === 'scudo') a.shieldUntil = now + 5000;
-    if (gk === 'cura') a.hp = Math.min(a.max, a.hp + 50);
+    if (gk === 'cura') a.hp = Math.min(a.max, a.hp + a.max / 2);
     if (gk === 'potenza') a.odUntil = now + 8000;
     this.emit({ t: 'gad', by: a.id, g: gk });
   }
@@ -516,7 +507,6 @@ export class Host {
     if (k === 'cura') a.hp = a.max;
     if (k === 'scudo') a.shieldUntil = now + 8000;
     if (k === 'potenza') a.odUntil = now + 10000;
-    if (k === 'vita') a.lives++;
     this.emit({ t: 'dropTaken', by: a.id, kind: k });
     s.drop = null;
     this.nextDropAt = now + rand(45000, 90000);
@@ -532,7 +522,8 @@ export class Host {
     }
     if (s.phase === 'countdown' && now >= s.startAt) {
       s.phase = 'play';
-      s.endsAt = s.settings.time > 0 ? now + s.settings.time * 1000 : 0;
+      const secs = s.settings.mode === 'dm' ? DM_TIME : s.settings.time;
+      s.endsAt = secs > 0 ? now + secs * 1000 : 0;
       if (s.bomb) { s.bomb.setupEnds = now + BOMB.setup * 1000; s.endsAt = s.bomb.setupEnds; }
       this.nextDropAt = now + rand(35000, 60000);
       this.emit({ t: 'go' });
@@ -553,7 +544,6 @@ export class Host {
           this.emit({ t: 'dropGone' });
         } else if (!s.drop && now >= this.nextDropAt && this.nextDropAt) {
           const kinds = ['cura', 'scudo', 'potenza'];
-          if (s.settings.lives > 0 && s.settings.mode !== 'zombie' && s.settings.mode !== 'bomba') kinds.push('vita');
           s.drop = { id: Math.random().toString(36).slice(2, 8), kind: kinds[Math.floor(Math.random() * kinds.length)], until: now + 12000 };
           this.emit({ t: 'drop', kind: s.drop.kind });
         }
@@ -594,26 +584,13 @@ export class Host {
     const ps = this.participants();
     const multi = ps.length >= 2;
     if (st.mode === 'ffa') {
-      if (multi && st.lives > 0) {
-        const alive = ps.filter(p => !p.out);
-        if (alive.length <= 1) return this.end(alive[0] ? { type: 'player', id: alive[0].id } : { type: 'draw' });
-      }
-      if (st.target > 0) {
-        const w = ps.find(p => p.kills >= st.target);
-        if (w) return this.end({ type: 'player', id: w.id });
-      }
+      const alive = ps.filter(p => !p.out);
+      if (multi && alive.length <= 1) return this.end(alive[0] ? { type: 'player', id: alive[0].id } : { type: 'draw' });
     } else if (st.mode === 'team') {
-      const has = [0, 1].map(t => ps.some(p => p.team === t));
-      if (has[0] && has[1]) {
-        if (st.lives > 0) {
-          const alive = [0, 1].filter(t => ps.some(p => p.team === t && !p.out));
-          if (alive.length === 1) return this.end({ type: 'team', team: alive[0] });
-          if (alive.length === 0) return this.end({ type: 'draw' });
-        }
-        if (st.target > 0) {
-          const k = [0, 1].map(t => ps.filter(p => p.team === t).reduce((n, p) => n + p.kills, 0));
-          if (k[0] >= st.target || k[1] >= st.target) return this.end({ type: 'team', team: k[0] >= st.target ? 0 : 1 });
-        }
+      if ([0, 1].every(t => ps.some(p => p.team === t))) {
+        const alive = [0, 1].filter(t => ps.some(p => p.team === t && !p.out));
+        if (alive.length === 1) return this.end({ type: 'team', team: alive[0] });
+        if (alive.length === 0) return this.end({ type: 'draw' });
       }
     } else if (st.mode === 'zombie') {
       if (multi && !ps.some(p => !p.zombie)) return this.end({ type: 'zombies' });
