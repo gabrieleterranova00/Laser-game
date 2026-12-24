@@ -7,7 +7,7 @@
 // Messaggi: { t: 'scout', id, bmp, g, cap, px, py, judge } → { t: 'scout', id, cap, map, yes, no, part }
 // Messaggi: { t: 'load', opts } · { t: 'look', id, bmp, g, cap, q } (q: vedi SagomaEngine.refresh)
 // Risposte: { t: 'state', seg } · { t: 'look', id, cap, ms, map }
-import { SagomaEngine } from './sagoma.js?v=50';
+import { SagomaEngine } from './sagoma.js?v=51';
 
 let eng = null;
 const queue = [];

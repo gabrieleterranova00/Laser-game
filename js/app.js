@@ -1,17 +1,17 @@
-import { Net } from './net.js?v=50';
-import { Host, loadSavedHost, clearSavedHost } from './host.js?v=50';
-import { Camera } from './camera.js?v=50';
-import { Vision, NO_EYE, chroma, colorDist } from './detect.js?v=50';
-import { Drones } from './drones.js?v=50';
-import { WeaponView } from './weapon.js?v=50';
-import { Geo, makeKeys, seal } from './geo.js?v=50';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=50';
-import { Defuser } from './defuser.js?v=50';
-import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=50';
+import { Net } from './net.js?v=51';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=51';
+import { Camera } from './camera.js?v=51';
+import { Vision, NO_EYE, chroma, colorDist } from './detect.js?v=51';
+import { Drones } from './drones.js?v=51';
+import { WeaponView } from './weapon.js?v=51';
+import { Geo, makeKeys, seal } from './geo.js?v=51';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=51';
+import { Defuser } from './defuser.js?v=51';
+import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=51';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, teamMode,
   HEAD_MULT, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js?v=50';
+} from './data.js?v=51';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -727,10 +727,11 @@ function renderMySetup() {
       const close = s.players.filter(p => p.id !== m.id && p.col && colorDist(p.col.lab, col.lab) < 20 && !(teamMode(st.mode) && p.team === m.team));
       if (close.length) warn = `I tuoi vestiti sono troppo simili a quelli di ${close.map(p => p.name).join(', ')}: il gioco potrebbe confondervi. Uno dei due dovrebbe cambiarsi la maglia.`;
     }
-    h += `<h4>Come ti riconoscono</h4><p class="hint">Il gioco riconosce il corpo intero (testa, busto, braccia e gambe)${st.phoneCheck !== false ? ' di chi tiene il telefono in orizzontale con due mani davanti a sé, come quando giochi. Chi ha le braccia giù o il telefono in tasca non è un giocatore e non prende colpi' : ''}. In testa il colpo fa più danno, e anche sul telefono che tiene in mano: vale come un colpo in testa.</p>
-      <div class="colorline"><span class="swatch-big${col ? '' : ' empty'}" style="--c:${col ? esc(col.hex) : '#333'}"></span>
+    h += `<h4>Come ti riconoscono</h4><p class="hint">Il gioco riconosce da solo la figura intera: testa, busto, braccia e gambe. In testa il colpo fa più danno.</p>`;
+    // con un solo avversario non c'è niente da registrare: chi è nel mirino è lui
+    if (need) h += `<div class="colorline"><span class="swatch-big${col ? '' : ' empty'}" style="--c:${col ? esc(col.hex) : '#333'}"></span>
       <button class="btn${col || !need ? '' : ' primary'}" data-act="calib">${col ? 'Registra di nuovo i vestiti' : 'Registra i vestiti'}</button></div>
-      ${warn ? `<p class="warnbox">${esc(warn)}</p>` : `<p class="hint">${need ? '<b>Serve</b>: avete più di un avversario a testa, e il gioco capisce chi hai colpito dal colore della maglia.' : 'Per ora non serve: con un solo avversario il gioco sa già chi colpisci.'} Meglio colori diversi tra avversari.</p>`}`;
+      ${warn ? `<p class="warnbox">${esc(warn)}</p>` : `<p class="hint"><b>Serve</b>: avete più di un avversario a testa, e il gioco capisce chi hai colpito dal colore della maglia. Meglio colori diversi tra avversari.</p>`}`;
   } else if (st.det === 'marker') {
     const taken = new Set(s.players.filter(p => p.id !== m.id).map(p => p.mk));
     h += `<h4>Il tuo bersaglio</h4><div class="nums">${MARKER_COLORS.map((c, i) => `<button style="--c:${c}" data-act="mk" data-mk="${i}" class="${m.mk === i ? 'on' : ''}" ${taken.has(i) ? 'disabled' : ''} aria-label="Bersaglio ${i + 1}">${i + 1}</button>`).join('')}</div>
@@ -3051,7 +3052,7 @@ window.addEventListener('beforeunload', () => {
 // ---------------------------------------------------------------- versione
 // Il telefono tiene in memoria la pagina per un po': se online c'è una versione più nuova, la
 // ricarico con un indirizzo diverso, così arriva quella giusta. Mai durante una partita.
-const APP_VERSION = 50;
+const APP_VERSION = 51;
 async function checkUpdate() {
   if (A.camMode || A.room) return;
   try {

@@ -6,7 +6,7 @@
 // Risposte: { t: 'state', person, pose, delegate } · { t: 'done', id, kind, ms, shot, diag, xray, snap, dbg, live }
 // { t: 'early', id, aim, ms } risposta rapida, solo se è un sì
 // live: mappe dei colpi di ogni persona (per il colpo immediato nel thread principale)
-import { SagomaEngine } from './sagoma.js?v=50';
+import { SagomaEngine } from './sagoma.js?v=51';
 
 let eng = null;
 

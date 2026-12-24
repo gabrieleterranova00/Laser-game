@@ -3,7 +3,7 @@
 // Con il giroscopio resta fermo in un punto della stanza (ti devi girare per trovarlo);
 // senza, si muove piano sullo schermo (quello a terra sta fermo).
 
-import { rotMatrix, dirOf } from './drones.js?v=50';
+import { rotMatrix, dirOf } from './drones.js?v=51';
 
 const DEG = Math.PI / 180;
 
