@@ -5,7 +5,7 @@
 // Il riconoscimento completo (sagoma-worker) resta, più lento, per sapere chi ha il telefono in mano,
 // dov'è la testa e di che colore è vestito.
 
-import { rgbToLab } from './sagoma.js?v=56';
+import { rgbToLab } from './sagoma.js?v=57';
 
 // errore del confronto delle miniature (pixel della miniatura), come in detect.js
 const regErr = c => 0.15 + 0.6 * Math.max(0, 1 - c);
@@ -110,7 +110,7 @@ export const Occhio = {
     try {
       if (this.eyeCrash) { end(false, `pagina chiusa: ${this.eyeCrash}`); return; }
       if (!wasm && !navigator.gpu) { end(false, 'niente scheda grafica'); return; }
-      const w = this.eyeW = new Worker(new URL('./occhio-worker.js?v=56', import.meta.url), { type: 'module' });
+      const w = this.eyeW = new Worker(new URL('./occhio-worker.js?v=57', import.meta.url), { type: 'module' });
       w.onmessage = e => { const d = e.data; if (d.t === 'state') { this.eyeEp = d.ep || ''; end(d.ok, d.why); } else this.eyeSeen(d); };
       w.onerror = e => { if (this.eyeState === 'loading') end(false, (e && e.message) || 'thread'); else this.eyeFail((e && e.message) || 'thread'); };
       this.eyeNote('scarico');

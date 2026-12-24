@@ -252,9 +252,9 @@ function shotgunPhotoSide(k) {
 }
 
 // ---------------------------------------------------------------- CECCHINO (foto)
-// Due foto da dietro: a fianco (il centro dell'oculare, 512,437, va su 200,52) e in mira, dentro il
+// Due foto da dietro: a fianco (il centro dell'oculare, 512,451, va su 200,52) e in mira, dentro il
 // cannocchiale (il centro del reticolo, 512,511), più grande: la lente è trasparente.
-const CH = { w: 1024, h: 1024, sx: 512, sy: 437, u: 0.6 };
+const CH = { w: 1024, h: 1024, sx: 512, sy: 451, u: 0.6 };
 const CA = { w: 1024, h: 1024, sx: 512, sy: 511.5, u: 0.94 };
 function sniperPhotoRear(k, pc) {
   return `<svg viewBox="0 0 400 400" class="rear photo">${defs(k, pc)}
@@ -287,8 +287,8 @@ export const ART = {
   rafficaSvg: { rear: smgRear, side: smgSide, muzzle: [200, 44], port: [272, 150], mag: [0.25, 1], inMag: [0.25, 1], slide: [-40, 0] },
   cecchino: {
     rear: sniperPhotoRear, side: sniperPhotoSide, photo: true, sideVB: [900, 594],
-    muzzle: [200, -87], adsMuzzle: [200, 190], port: [229, 186],
-    cfg: { hx: 0.16, hy: 0.6, hs: 0.78, as: 0.92, hr: -4 },
+    muzzle: [200, -37], adsMuzzle: [200, 190], port: [229, 177],
+    cfg: { hx: 0.16, hy: 0.68, hs: 0.76, as: 0.92, hr: -4 },
   },
   pompa: {
     rear: shotgunPhotoRear, side: shotgunPhotoSide, photo: true, sideVB: [900, 594],

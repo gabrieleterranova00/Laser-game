@@ -2,8 +2,8 @@
 // riceve i colpi dichiarati dai giocatori, controlla che siano validi,
 // aggiorna vita e punti e manda lo stato a tutti.
 
-import { HUMAN_MAX, ZOMBIE_MAX, RESPAWN, DM_TIME, WEAPONS, GADGETS, DEFAULT_SETTINGS, MAX_PLAYERS, weaponDamage, BOMB, teamMode, HEAD_MULT } from './data.js?v=56';
-import { makeKeys, open, matchShot } from './geo.js?v=56';
+import { HUMAN_MAX, ZOMBIE_MAX, RESPAWN, DM_TIME, WEAPONS, GADGETS, DEFAULT_SETTINGS, MAX_PLAYERS, weaponDamage, BOMB, teamMode, HEAD_MULT } from './data.js?v=57';
+import { makeKeys, open, matchShot } from './geo.js?v=57';
 
 const SAVE_KEY = 'fotone:host';
 
@@ -476,7 +476,7 @@ export class Host {
     if ((w.pump || w.bolt) && now - (a.lastDHit || 0) < w.rate * 0.6) return;
     a.lastDHit = now;
     a.hits++;
-    let dmg = w.dmg;
+    let dmg = w.bdmg || w.dmg; // il disinnescatore resta resistente come prima
     if (a.odUntil > now) dmg *= 2;
     B.hp = Math.max(0, B.hp - dmg);
     this.emit({ t: 'dhit', by: a.id, hp: B.hp });
