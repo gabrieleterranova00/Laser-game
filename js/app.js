@@ -1,17 +1,17 @@
-import { Net } from './net.js?v=49';
-import { Host, loadSavedHost, clearSavedHost } from './host.js?v=49';
-import { Camera } from './camera.js?v=49';
-import { Vision, chroma, colorDist } from './detect.js?v=49';
-import { Drones } from './drones.js?v=49';
-import { WeaponView } from './weapon.js?v=49';
-import { Geo, makeKeys, seal } from './geo.js?v=49';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=49';
-import { Defuser } from './defuser.js?v=49';
-import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=49';
+import { Net } from './net.js?v=50';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=50';
+import { Camera } from './camera.js?v=50';
+import { Vision, NO_EYE, chroma, colorDist } from './detect.js?v=50';
+import { Drones } from './drones.js?v=50';
+import { WeaponView } from './weapon.js?v=50';
+import { Geo, makeKeys, seal } from './geo.js?v=50';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=50';
+import { Defuser } from './defuser.js?v=50';
+import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=50';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, teamMode,
   HEAD_MULT, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js?v=49';
+} from './data.js?v=50';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -299,6 +299,7 @@ function onNet(sub, m) {
     onEvents(m.list);
   } else if (sub === 'c') {
     if (A.isHost && A.host) A.host.handle(m);
+    else if (m.t === 'hit' && m.target === A.pid) hurtEarly(m);
   } else if (sub.startsWith('room/')) {
     // impronte di una stanza scansionata dall'host
     if (A.isHost || m.t !== 'room' || typeof m.id !== 'string' || !Array.isArray(m.vecs)) return;
@@ -534,7 +535,7 @@ function onEvents(list) {
     const by = P(e.by), to = P(e.to);
     switch (e.t) {
       case 'hit':
-        if (e.to === A.pid) { A.plant = null; hurt(e.dmg, by); }
+        if (e.to === A.pid) { A.plant = null; if (!hurtSeen(e.by)) hurt(e.dmg, !!e.head); }
         if (e.by === A.pid) {
           // già mostrato subito allo sparo: qui si corregge solo il numero, se diverso
           if (optimDone(e)) break;
@@ -788,7 +789,7 @@ function renderHostSettings() {
   if (!z && !bomba) h += `<h4>Punti per vincere</h4>${seg('target', [[0, 'Nessun limite'], [5, '5'], [10, '10'], [20, '20']], st.target)}`;
   const tg = (key, label, sub, on) => `<label class="toggle-row"><span>${label}<small>${sub}</small></span><input type="checkbox" class="sw" data-tog="${key}" ${on ? 'checked' : ''}></label>`;
   h += '<h4>Extra</h4>';
-  h += tg('phoneCheck', 'Solo chi ha il telefono in mano', 'Conta solo chi tiene il telefono davanti a sé con due mani: chi passa e non gioca non vale', st.phoneCheck !== false);
+  h += tg('phoneCheck', 'Solo chi ha il telefono in mano', 'Conta solo chi tiene il telefono davanti a sé con due mani: chi passa e non gioca non vale. Sui telefoni col riconoscimento veloce questo controllo per ora non c’è', st.phoneCheck !== false);
   if (bomba) h += tg('roomCheck', 'Controllo della stanza', 'Il disinnescatore si piazza (e si vede) solo nella stanza giusta. Spento: vale la parola dei giocatori', st.roomCheck !== false);
   if (teamMode(st.mode)) h += tg('ff', 'Fuoco amico', 'Si possono colpire i compagni', st.ff);
   h += tg('drops', 'Casse di rifornimento', 'Ogni tanto arriva un bonus: lo prende chi tocca per primo', st.drops);
@@ -1416,16 +1417,40 @@ function addFeed(html, mine) {
   setTimeout(() => d.remove(), 6000);
 }
 
-// Colpito: tutto lo schermo diventa rosso per un attimo
-function hurt(dmg, by) {
-  const v = $('#vignette');
-  v.classList.remove('hurt');
-  void v.offsetWidth;
-  v.classList.add('hurt');
-  clearTimeout(A.hurtT);
-  A.hurtT = setTimeout(() => v.classList.remove('hurt'), 700);
+// I bordi rossi di quando ti colpiscono: subito al massimo, poi sfumano. Più danno, più forti; una
+// raffica li riaccende ogni volta senza farli spegnere in mezzo
+let hurtAn = null;
+function hurtFx(k = 0.8) {
+  const old = hurtAn;
+  const top = Math.max(0.6, Math.min(1, k));
+  hurtAn = $('#hurtfx').animate([{ opacity: top }, { opacity: top, offset: 0.16 }, { opacity: top * 0.45, offset: 0.5 }, { opacity: 0 }], { duration: 620, easing: 'linear' });
+  if (old) old.cancel();
+}
+// Colpito: prima i bordi, poi suono e vibrazione
+function hurt(dmg, head) {
+  hurtFx(0.6 + dmg / 80 + (head ? 0.2 : 0));
   sfx.hurt();
   haptic('hurt');
+}
+// Il messaggio di chi ti ha colpito arriva a tutta la stanza: i bordi partono da lì, senza aspettare che
+// il telefono che ospita lo rimandi indietro. Vita e punti li decide sempre lui
+const early = new Map();
+function hurtEarly(m) {
+  const a = P(m.pid), b = me(), s = A.S;
+  if (A.isHost || A.camMode !== 'game' || !s || s.phase !== 'play' || !a || !b || !isActive(a) || !isActive(b) || !canHurt(a, b)) return;
+  if (b.shieldUntil > hostNow() || (s.bomb && s.bomb.phase === 'setup')) return;
+  const L = (early.get(m.pid) || []).filter(t => performance.now() - t < 1500);
+  L.push(performance.now());
+  early.set(m.pid, L);
+  hurt(weaponDamage(m.w || a.lo.w, Number.isFinite(m.r) ? m.r : 0.1) || 20, m.head === true);
+}
+// già mostrato (il messaggio dell'host è la conferma dello stesso colpo)?
+function hurtSeen(by) {
+  const L = (early.get(by) || []).filter(t => performance.now() - t < 1500);
+  const y = L.length > 0;
+  L.shift();
+  early.set(by, L);
+  return y;
 }
 
 function doFlash() {
@@ -1638,7 +1663,7 @@ function hitCommit(sh, aim, s) {
   const who = whoIsIt(aim);
   if (A.camMode === 'practice') {
     // nella prova "chi non gioca" (nessun avversario) passa dallo stesso controllo (nel test no)
-    const check = !A.test && (who.check || (who.why === 'alone' && A.S && A.S.settings.phoneCheck !== false && !aim.player));
+    const check = !A.test && (who.check || (who.why === 'alone' && A.S && A.S.settings.phoneCheck !== false && !aim.player && !vision.eyeSolo));
     if (check) pendCheck(aim.track, () => {}, () => { undoDmg(sh.key, sh.dmg); voidHit(); });
     return;
   }
@@ -2073,7 +2098,8 @@ function whoIsIt(aim) {
   // prima la hitbox: se non si è visto il telefono ma nemmeno che non ce l'ha, il colpo vale e si
   // controlla ancora un attimo (check); si scarta subito solo chi si vede bene che non ce l'ha
   let check = false;
-  if (st.phoneCheck !== false && !aim.player) {
+  // (l'occhio da solo non sa dire chi ha il telefono in mano: vale chi è nel mirino, senza attese)
+  if (st.phoneCheck !== false && !aim.player && !vision.eyeSolo) {
     if (aim.verdict !== 'unknown') return { why: 'nophone' };
     check = true;
   }
@@ -2618,9 +2644,7 @@ async function startSolo() {
       if (A._ch !== hint) { A._ch = hint; $('#chips').innerHTML = hint; }
     },
     onHurt: () => {
-      const v = $('#vignette');
-      v.classList.add('on');
-      setTimeout(() => v.classList.remove('on'), 120);
+      hurtFx(0.9);
     },
     onEnd: async res => {
       const best = Math.max(store.get('best', 0), res.score);
@@ -3027,7 +3051,7 @@ window.addEventListener('beforeunload', () => {
 // ---------------------------------------------------------------- versione
 // Il telefono tiene in memoria la pagina per un po': se online c'è una versione più nuova, la
 // ricarico con un indirizzo diverso, così arriva quella giusta. Mai durante una partita.
-const APP_VERSION = 49;
+const APP_VERSION = 50;
 async function checkUpdate() {
   if (A.camMode || A.room) return;
   try {
@@ -3043,7 +3067,7 @@ async function checkUpdate() {
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && A.view === 'home') checkUpdate(); });
 {
   const ver = $('#app-ver');
-  if (ver) ver.textContent = 'Versione ' + APP_VERSION + (vision.eyeCrash ? ` · l'occhio ha chiuso la pagina: ${vision.eyeCrash}` : '');
+  if (ver) ver.textContent = 'Versione ' + APP_VERSION + (vision.eyeCrash ? ` · riconoscimento classico (quello veloce ha chiuso la pagina ${vision.eyeCrash})` : '');
   if (IS_IOS && !IS_APP) $('#btn-full').hidden = false;
 }
 
@@ -3051,7 +3075,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 (async function init() {
   checkUpdate();
   // il modello dell'occhio si scarica già dalla schermata iniziale: in partita è pronto subito
-  if (new URLSearchParams(location.search).has('occhio')) setTimeout(() => vision.eyeFetch().catch(() => {}), 1200);
+  if (!NO_EYE && !vision.eyeCrash) setTimeout(() => vision.eyeFetch().catch(() => {}), 1200);
   $('#in-name').value = A.name;
   $('#in-name2').value = A.name;
   const code = (new URLSearchParams(location.search).get('r') || '').toUpperCase();

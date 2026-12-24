@@ -5,7 +5,8 @@
 //
 // Messaggi: { t: 'load', wasm } → { t: 'state', ok, ep, why }
 //   { t: 'look', id, cap, bmp, g, px, py, sides, shot } → per ogni ritaglio (in bmp, già pronti in fila)
-//   { t: 'seen', id, cap, shot, side, ms, men: [{ s, box, cut, map }], hit, near, last }
+//   { t: 'seen', id, cap, shot, side, ms, men: [{ s, box, cut, map, cols }], hit, near, last }
+//     cols: il colore della persona dall'alto in basso, in 12 fasce (rgb), per riconoscere i vestiti
 //     hit: la persona (indice in men) che ha il punto addosso, -1 se nessuna; near: il punto è nel
 //     riquadro di una persona ma fuori dalla sua sagoma. Uno sparo si ferma al primo ritaglio che dice sì
 //   { t: 'drop' }: butta quello che aspetta
@@ -18,7 +19,7 @@ const N = 320, NM = 32, NC = 84;
 // diversa. Il bracciolo di un divano o un volante visti da vicino arrivano al 73%, ma in una sola
 // inquadratura; le persone vere stanno quasi tutte sopra l'80%
 const SURE = 0.8, YES = 0.6, ALSO = 0.4;
-let ort = null, ses = null, inp = '', dev = null, gin = null, tin = null;
+let ort = null, ses = null, inp = '', dev = null, gin = null, tin = null, pix = null;
 const cv = new OffscreenCanvas(N, N), cx = cv.getContext('2d', { willReadFrequently: true });
 const buf = new Float32Array(3 * N * N);
 // appoggi per le sagome, riusati a ogni giro
@@ -75,8 +76,26 @@ async function infer() {
 // il ritaglio numero i (li prepara il gioco, vedi eyeSend in occhio.js)
 function crop(bmp, i) {
   cx.drawImage(bmp, i * N, 0, N, N, 0, 0, N, N);
-  const q = cx.getImageData(0, 0, N, N).data, P = N * N;
+  const q = pix = cx.getImageData(0, 0, N, N).data, P = N * N;
   for (let i = 0, j = 0; i < P; i++, j += 4) { buf[i] = q[j] / 255; buf[P + i] = q[j + 1] / 255; buf[2 * P + i] = q[j + 2] / 255; }
+}
+
+// il colore mediano di una fascia della sagoma (solo la metà centrale: ai lati ci sono braccia e sfondo)
+const BANDS = 12, mid = v => v.sort((a, b) => a - b)[v.length >> 1];
+function bands(data, cols, rows, c0, r0, k) {
+  const z = N / k, out = [];
+  for (let b = 0; b < BANDS; b++) {
+    const R = [], G = [], B = [];
+    for (let r = Math.floor(b * rows / BANDS), e = Math.max(r + 1, Math.floor((b + 1) * rows / BANDS)); r < e; r++) {
+      let x0 = -1, x1 = -1;
+      for (let c = 0; c < cols; c++) if (data[r * cols + c]) { if (x0 < 0) x0 = c; x1 = c; }
+      if (x0 < 0) continue;
+      const w = (x1 - x0) / 4;
+      for (let c = Math.round(x0 + w); c <= x1 - w; c++) if (data[r * cols + c]) { const i = (Math.floor((r0 + r + 0.5) * z) * N + Math.floor((c0 + c + 0.5) * z)) * 4; R.push(pix[i]); G.push(pix[i + 1]); B.push(pix[i + 2]); }
+    }
+    out.push(R.length > 2 ? [mid(R), mid(G), mid(B)] : null);
+  }
+  return out;
 }
 
 function people({ a, n, p, k }, px, py, S) {
@@ -109,7 +128,7 @@ function people({ a, n, p, k }, px, py, S) {
     const e = 3;
     men.push({ s: b.s, box: { x: X0 + (b.x - b.w / 2) * S / N, y: Y0 + (b.y - b.h / 2) * S / N, w: b.w * S / N, h: b.h * S / N },
       // lati del riquadro tagliati dal bordo del ritaglio: lì la persona continua
-      cut: { l: b.x - b.w / 2 < e, r: b.x + b.w / 2 > N - e, t: b.y - b.h / 2 < e, b: b.y + b.h / 2 > N - e },
+      cut: { l: b.x - b.w / 2 < e, r: b.x + b.w / 2 > N - e, t: b.y - b.h / 2 < e, b: b.y + b.h / 2 > N - e }, cols: bands(data, cols, rows, c0, r0, k),
       map: { x0: X0 + c0 * st, y0: Y0 + r0 * st, step: st, cols, rows, data } });
   }
   return { men, hit, near: near && hit < 0 };

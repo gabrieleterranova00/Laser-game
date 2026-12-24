@@ -10,9 +10,9 @@
 //  - "gps": basta colpire una persona; chi sia lo decide l'host con la posizione dei telefoni
 //    (chi non gioca non ha un telefono in partita in quella direzione, quindi non conta).
 
-import { SagomaEngine, mpLoad as mpLoadAt, rgbToLab, colorDist, chroma, median, sampleColor, bodyFrame, holdsPhone, PHONE_GRACE } from './sagoma.js?v=49';
-import { Occhio } from './occhio.js?v=49';
-import { lumaHalf, register as regImg, bodyWeights, bodyOnly } from './register.js?v=49';
+import { SagomaEngine, mpLoad as mpLoadAt, rgbToLab, colorDist, chroma, median, sampleColor, bodyFrame, holdsPhone, PHONE_GRACE } from './sagoma.js?v=50';
+import { Occhio } from './occhio.js?v=50';
+import { lumaHalf, register as regImg, bodyWeights, bodyOnly } from './register.js?v=50';
 
 export { rgbToLab, colorDist, chroma, bodyFrame, holdsPhone, PHONE_GRACE };
 
@@ -58,9 +58,9 @@ const SCOUT_AIM = r => ({ pid: null, track: 0, head: false, player: false, verdi
 // quanto si aspetta al massimo il suo parere prima di chiudere un colpo
 const JUDGE_MS = 700;
 // ?noocchio: senza l'occhio sulla scheda grafica (come nella v44); ?occhio=n16: occhio senza scheda (prove)
-// (spento per ora se non lo si chiede con ?occhio. Quando c'è lavora da solo: insieme agli altri
-// riconoscitori l'iPhone chiudeva la pagina. Gli altri si caricano solo se lui non parte)
-export const NO_EYE = q.has('noocchio') || !q.has('occhio');
+// (l'occhio lavora da solo: insieme agli altri riconoscitori l'iPhone chiudeva la pagina. Gli altri si
+// caricano solo se lui non parte)
+export const NO_EYE = q.has('noocchio');
 // quanto si aspetta che l'occhio sia pronto, e pausa del riconoscimento completo quando c'è lui
 const EYE_WAIT_MS = 90000, WHO_GAP_MS = 80;
 // per quanto una sagoma confermata dalla sentinella resta "provata"
@@ -204,6 +204,9 @@ export class Vision {
     return best;
   }
 
+  // l'occhio lavora da solo, senza i riconoscitori di prima
+  get eyeSolo() { return this.eyeOn && !this.sgW && !this.eng; }
+
   // a che punto è l'occhio, in due parole (riga del Test)
   get eyeTxt() {
     if (this.eyeOn) return `occhio ${Math.round(this.eyeMs)} ms`;
@@ -261,7 +264,7 @@ export class Vision {
     try {
       // le opzioni per le prove (?nofast, ?nomv, ?noshift) arrivano anche al thread a parte
       const q = new URLSearchParams(location.search), dq = ['nofast', 'nomv', 'noshift', 'slow'].filter(k => q.has(k)).map(k => '&' + k + (q.get(k) ? '=' + q.get(k) : '')).join('');
-      const w = new Worker(new URL('./sagoma-worker.js?v=49' + dq + (q.get('lag') ? '&lag=' + q.get('lag') : ''), import.meta.url), { type: 'module' });
+      const w = new Worker(new URL('./sagoma-worker.js?v=50' + dq + (q.get('lag') ? '&lag=' + q.get('lag') : ''), import.meta.url), { type: 'module' });
       w.onmessage = e => this.onSagoma(e.data);
       w.onerror = e => { console.warn('sagoma worker', e && e.message); this.sagomaHere(); };
       this.sgW = w;
@@ -295,7 +298,7 @@ export class Vision {
   startLook() {
     if (this.lkW || NO_LOOK || !SEG_MODEL) return;
     try {
-      const w = new Worker(new URL('./sguardo-worker.js?v=49' + (q.get('slow') ? '&slow=' + q.get('slow') : ''), import.meta.url), { type: 'module' });
+      const w = new Worker(new URL('./sguardo-worker.js?v=50' + (q.get('slow') ? '&slow=' + q.get('slow') : ''), import.meta.url), { type: 'module' });
       w.onmessage = e => this.onLook(e.data);
       w.onerror = () => { this.lkOn = false; };
       w.postMessage({ t: 'load', opts: SG_OPTS });
@@ -309,7 +312,7 @@ export class Vision {
   startScout() {
     if (this.scW || NO_SCOUT || !VER_MODEL) return;
     try {
-      const w = new Worker(new URL('./sguardo-worker.js?v=49&sentinella' + (q.get('slow') ? '&slow=' + q.get('slow') : ''), import.meta.url), { type: 'module' });
+      const w = new Worker(new URL('./sguardo-worker.js?v=50&sentinella' + (q.get('slow') ? '&slow=' + q.get('slow') : ''), import.meta.url), { type: 'module' });
       w.onmessage = e => { const d = e.data; if (d.t === 'state') this.scOn = !!d.scout; else this.onLook(d); };
       w.onerror = () => { this.scOn = false; };
       w.postMessage({ t: 'load', opts: SG_OPTS, scout: true });

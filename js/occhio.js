@@ -5,6 +5,8 @@
 // Il riconoscimento completo (sagoma-worker) resta, più lento, per sapere chi ha il telefono in mano,
 // dov'è la testa e di che colore è vestito.
 
+import { rgbToLab } from './sagoma.js?v=50';
+
 // errore del confronto delle miniature (pixel della miniatura), come in detect.js
 const regErr = c => 0.15 + 0.6 * Math.max(0, 1 - c);
 
@@ -31,7 +33,7 @@ const MODELS = { half: ['m16b', 'm32'], full: ['m32'] };
 
 // A che punto era l'occhio, scritto sul telefono: se la pagina si chiude da sola (memoria finita) nessun
 // errore arriva mai, e alla riapertura questa è l'unica traccia
-const TRACE = 'fotone:occhio-traccia';
+const TRACE = 'fotone:occhio-traccia', BLOCK = 'fotone:occhio-no', VER = new URL(import.meta.url).search;
 const trace = s => { try { if (s) localStorage.setItem(TRACE, s); else localStorage.removeItem(TRACE); } catch (e) {} };
 
 export const Occhio = {
@@ -49,6 +51,12 @@ export const Occhio = {
     this.eyeStage = '';
     try { this.eyeCrash = localStorage.getItem(TRACE) || ''; } catch (e) {}
     trace('');
+    // e così finché non esce una versione nuova (?occhio la riprova lo stesso)
+    try {
+      if (this.eyeCrash) localStorage.setItem(BLOCK, VER + '|' + this.eyeCrash);
+      const [v, w] = (localStorage.getItem(BLOCK) || '').split('|');
+      if (v === VER && !new URLSearchParams(location.search).has('occhio')) this.eyeCrash = w;
+    } catch (e) {}
     // uscire o cambiare app non è un crash
     addEventListener('pagehide', () => trace(''));
     addEventListener('pageshow', () => trace(this.eyeStage));
@@ -102,7 +110,7 @@ export const Occhio = {
     try {
       if (this.eyeCrash) { end(false, `pagina chiusa: ${this.eyeCrash}`); return; }
       if (!wasm && !navigator.gpu) { end(false, 'niente scheda grafica'); return; }
-      const w = this.eyeW = new Worker(new URL('./occhio-worker.js?v=49', import.meta.url), { type: 'module' });
+      const w = this.eyeW = new Worker(new URL('./occhio-worker.js?v=50', import.meta.url), { type: 'module' });
       w.onmessage = e => { const d = e.data; if (d.t === 'state') { this.eyeEp = d.ep || ''; end(d.ok, d.why); } else this.eyeSeen(d); };
       w.onerror = e => { if (this.eyeState === 'loading') end(false, (e && e.message) || 'thread'); else this.eyeFail((e && e.message) || 'thread'); };
       this.eyeNote('scarico');
@@ -219,7 +227,7 @@ export const Occhio = {
       M.said = (M.said || []).filter(q => q.side !== d.side && d.cap - q.cap < SAID_MS);
       const o = Math.max(0, ...M.said.map(q => q.s));
       M.said.push({ side: d.side, s: m.s, cap: d.cap });
-      return { sure: m.s >= 0.8 || (Math.max(m.s, o) >= 0.6 && o >= 0.4), ...m.map, id: M.id, man: M, score: m.s, box: m.box, cut: m.cut, side: d.side, cap: d.cap, k: g.k, rot: g.rot, posed: true, hu: true, verdict: 'unknown', player: false, labs: null, r: 0 };
+      return { sure: m.s >= 0.8 || (Math.max(m.s, o) >= 0.6 && o >= 0.4), ...m.map, cols12: m.cols, id: M.id, man: M, score: m.s, box: m.box, cut: m.cut, side: d.side, cap: d.cap, k: g.k, rot: g.rot, posed: true, hu: true, verdict: 'unknown', player: false, labs: null, r: 0 };
     });
     for (const m of maps) this.eyeInfo(m, g);
     this.eyeMaps = this.eyeMaps.filter(m => now - m.cap < KEEP_MS && !(m.side === d.side && m.cap <= d.cap)).concat(maps.filter(m => m.sure));
@@ -301,6 +309,13 @@ export const Occhio = {
       const dy = !h.cut.t && !m.cut.t ? b.y - a.y : 0;
       if (Math.abs(dx) < h.r * 2 && Math.abs(dy) < h.r) m.head = { x: h.x + dx, y: h.y + dy, r: h.r };
     }
+    if (!m.labs) {
+      // il busto cambia un po' da un'inquadratura all'altra: valgono i colori delle ultime tre
+      const L = M.lab || (M.lab = {}), v = this.eyeLabs(m);
+      if (v) L[m.side] = { v, cap: m.cap };
+      const all = Object.values(L).filter(q => m.cap - q.cap < 1500).flatMap(q => q.v);
+      m.labs = all.length ? all : null;
+    }
     if (m.head) {
       const { x, y, r } = m.head;
       for (let j = 0; j < m.rows; j++) for (let i = 0; i < m.cols; i++) if (m.data[j * m.cols + i] && Math.hypot(m.x0 + (i + 0.5) * m.step - x, m.y0 + (j + 0.5) * m.step - y) <= r) m.data[j * m.cols + i] = 2;
@@ -325,15 +340,31 @@ export const Occhio = {
       for (let j = top; j < Math.min(m.rows, top + n); j++) { const o = row(j); if (o) { sx += (o.a + o.b + 1) / 2; sn++; } }
       return sn ? { x: m.x0 + sx / sn * m.step, y: m.y0 + top * m.step + r, r } : null;
     }
-    // larghezza in cima e più sotto, in parti dell'altezza della sagoma
-    if (m.cut.b && m.rows * m.step < g.H * 0.5) return null;
-    const H = m.rows - top, ws = [];
-    for (let j = top; j < top + Math.max(3, Math.round(H * 0.12)) && j < m.rows; j++) { const o = row(j); if (o) ws.push(o); }
-    if (ws.length < 3) return null;
-    const hw = ws.map(o => o.w).sort((a, b) => a - b)[Math.floor(ws.length * 0.7)], low = row(Math.min(m.rows - 1, top + Math.round(hw * 1.9)));
-    if (!low || low.w < hw * 1.35 || hw > H * 0.4) return null;
-    const mid = ws[ws.length >> 1];
-    return { x: m.x0 + (mid.a + mid.b + 1) / 2 * m.step, y: m.y0 + top * m.step + hw * 0.6 * m.step, r: hw * 0.62 * m.step };
+    // Senza misure si riconosce dalla forma: una colonna larga hw che di colpo si allarga nelle spalle.
+    // Va bene a ogni distanza, anche col viso che riempie lo schermo
+    const ws = [];
+    for (let j = top; j < m.rows; j++) {
+      const o = row(j);
+      if (!o) break;
+      ws.push(o);
+      const n = ws.length;
+      if (n < 5) continue;
+      const hw = ws.slice(Math.floor(n * 0.25), Math.ceil(n * 0.8)).map(q => q.w).sort((a, b) => a - b)[Math.floor((Math.ceil(n * 0.8) - Math.floor(n * 0.25)) / 2)];
+      if (n > hw * 2.6 + 2) return null;
+      const next = row(Math.min(m.rows - 1, j + Math.max(1, Math.round(hw * 0.25))));
+      if (n < hw * 0.85 || o.w < hw * 1.3 || !next || next.w < hw * 1.45) continue;
+      const c = ws[Math.floor(n * 0.45)];
+      return { x: m.x0 + (c.a + c.b + 1) / 2 * m.step, y: m.y0 + (top + hw * 0.62) * m.step, r: hw * 0.64 * m.step };
+    }
+    return null;
+  },
+
+  // Il colore dei vestiti: le fasce sotto la testa, dove sta il busto
+  eyeLabs(m) {
+    if (!m.cols12) return null;
+    const H = m.rows * m.step, h = m.head, y = h ? [h.y + h.r * 1.5 - m.y0, h.y + h.r * 4 - m.y0] : m.cut.t ? [H * 0.1, H * 0.5] : m.cut.b ? [H * 0.45, H * 0.9] : [H * 0.22, H * 0.45];
+    const L = m.cols12.map((c, i) => ({ c, y: (i + 0.5) / 12 * H })).filter(q => q.c && q.y >= y[0] && q.y <= y[1]).map(q => rgbToLab(...q.c));
+    return L.length ? L : null;
   },
 
   eyeAim(m, x, y) {

@@ -55,7 +55,7 @@ export class Camera {
         : 'Non riesco ad aprire la fotocamera (' + (e && e.name || 'errore') + ').';
       return false;
     }
-    const v = this.video;
+    const v = this.fresh();
     v.setAttribute('playsinline', '');
     v.muted = true;
     v.srcObject = this.stream;
@@ -64,6 +64,18 @@ export class Camera {
     const st = this.stream;
     st.getVideoTracks()[0]?.addEventListener('ended', () => { if (this.stream === st) this.stream = null; });
     return this.ready;
+  }
+
+  // Riaccendendo la fotocamera sullo stesso <video>, Safari a volte la disegna rimpicciolita con i bordi
+  // neri (ricorda le misure di prima). A ogni accensione dopo la prima ne metto uno nuovo al suo posto
+  fresh() {
+    if (this.used) {
+      const v = this.video.cloneNode(false);
+      this.video.replaceWith(v);
+      this.video = v;
+    }
+    this.used = true;
+    return this.video;
   }
 
   stop() {
