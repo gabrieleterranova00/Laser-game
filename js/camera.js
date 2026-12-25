@@ -21,6 +21,7 @@ export class Camera {
   virtual(cv) {
     if (this.stream) this.stop();
     this.real = this.real || this.video;
+    this.frameNo = 0;
     for (const [k, f] of [['videoWidth', () => cv.width], ['videoHeight', () => cv.height]]) if (!(k in cv)) Object.defineProperty(cv, k, { get: f });
     cv.id = this.real.id;
     this.video.replaceWith(cv);
@@ -76,9 +77,26 @@ export class Camera {
     v.srcObject = this.stream;
     try { await v.play(); } catch (e) {}
     for (let i = 0; i < 50 && !v.videoWidth; i++) await new Promise(r => setTimeout(r, 100));
+    this.count(v);
+    this.flat();
     const st = this.stream;
     st.getVideoTracks()[0]?.addEventListener('ended', () => { if (this.stream === st) this.stream = null; });
     return this.ready;
+  }
+
+  // conta i fotogrammi arrivati dalla fotocamera (0: il browser non lo dice)
+  count(v) {
+    if (!v.requestVideoFrameCallback) return;
+    const f = () => { if (this.video !== v) return; this.frameNo = (this.frameNo || 0) + 1; v.requestVideoFrameCallback(f); };
+    v.requestVideoFrameCallback(f);
+  }
+
+  // certi Android aprono la fotocamera già ingrandita: la riporto a 1×
+  flat() {
+    try {
+      const t = this.stream.getVideoTracks()[0], c = t.getCapabilities ? t.getCapabilities() : {}, s = t.getSettings();
+      if (c.zoom && s.zoom > 1 && c.zoom.min <= 1) t.applyConstraints({ advanced: [{ zoom: 1 }] }).catch(() => {});
+    } catch (e) {}
   }
 
   // Riaccendendo la fotocamera sullo stesso <video>, Safari a volte la disegna rimpicciolita con i bordi

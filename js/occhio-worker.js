@@ -15,7 +15,7 @@
 // lavoro e chiude la pagina (github.com/microsoft/onnxruntime/issues/26827)
 // (?occhio=m32, le prove senza scheda grafica, usa quella nuova: su più thread va solo lì)
 const cdn = v => `https://cdn.jsdelivr.net/npm/onnxruntime-web@${v}/dist/`, V = '1.20.1', V_TEST = '1.31.1';
-import { clothes } from './abiti.js?v=63';
+import { clothes } from './abiti.js?v=64';
 const N = 320, NM = 32, NC = 84;
 // Quando è una persona: un sì molto sicuro, oppure un sì buono e un altro discreto da un'inquadratura
 // diversa. Il bracciolo di un divano o un volante visti da vicino arrivano al 73%, ma in una sola

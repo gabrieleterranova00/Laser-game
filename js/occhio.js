@@ -5,8 +5,8 @@
 // Il riconoscimento completo (sagoma-worker) resta, più lento, per sapere chi ha il telefono in mano,
 // dov'è la testa e di che colore è vestito.
 
-import { remember } from './abiti.js?v=63';
-import { rgbToLab } from './sagoma.js?v=63';
+import { remember } from './abiti.js?v=64';
+import { rgbToLab } from './sagoma.js?v=64';
 
 // errore del confronto delle miniature (pixel della miniatura), come in detect.js
 const regErr = c => 0.15 + 0.6 * Math.max(0, 1 - c);
@@ -19,6 +19,8 @@ const TURNS = [0.6, 1, 0.4], SHOT = [0.6, 0.4, 1];
 const KEEP_MS = 420;
 // uno sparo su cui l'occhio dice no aspetta ancora un attimo le immagini subito prima e dopo
 const SLOW_MS = 260, HEAD_MS = 400, SAID_MS = 500;
+// scheda grafica lenta (ms a sguardo): uno sparo alla volta, e un po' di respiro tra uno sguardo e l'altro
+const TIRED_MS = 70, HELD_MS = 900;
 const NEAR_MS = 260, WAIT_MS = 340, GIVEUP_MS = 2500;
 // quello che si sa di una persona dal riconoscimento completo
 const WHO_MS = 4000;
@@ -111,7 +113,7 @@ export const Occhio = {
     try {
       if (this.eyeCrash) { end(false, `pagina chiusa: ${this.eyeCrash}`); return; }
       if (!wasm && !navigator.gpu) { end(false, 'niente scheda grafica'); return; }
-      const w = this.eyeW = new Worker(new URL('./occhio-worker.js?v=63', import.meta.url), { type: 'module' });
+      const w = this.eyeW = new Worker(new URL('./occhio-worker.js?v=64', import.meta.url), { type: 'module' });
       w.onmessage = e => { const d = e.data; if (d.t === 'state') { this.eyeEp = d.ep || ''; end(d.ok, d.why); } else this.eyeSeen(d); };
       w.onerror = e => { if (this.eyeState === 'loading') end(false, (e && e.message) || 'thread'); else this.eyeFail((e && e.message) || 'thread'); };
       this.eyeNote('scarico');
@@ -176,10 +178,34 @@ export const Occhio = {
     if (m.px == null) { m.px = g.W / 2; m.py = g.H / 2; }
     this.eyeR.set(id, m);
     this.eyeStrip(m).then(bmp => {
-      if (!this.eyeW) { bmp.close(); return; }
-      this.eyeW.postMessage({ t: 'look', id, cap: m.cap, bmp, g, px: m.px, py: m.py, sides: m.sides, shot: !!m.shot }, [bmp]);
+      if (!this.eyeW || m.end) { bmp.close(); return; }
+      // Raffica su un telefono lento: tre sguardi a proiettile farebbero una fila di secondi. Se uno sparo
+      // è già al lavoro questo aspetta con la sua immagine: o lo decidono le sagome dell'immagine vicina
+      // (riportate al suo istante), o tocca a lui appena la scheda si libera
+      if (m.shot && this.eyeMs > TIRED_MS && [...this.eyeR.values()].some(q => q !== m && q.shot && !q.done && q.sent)) {
+        m.done = true;
+        m.held = bmp;
+        setTimeout(() => { if (m.held) m.finish(null, 'noperson'); }, HELD_MS);
+        return;
+      }
+      this.eyePost(m, bmp);
     }).catch(() => { this.eyeR.delete(id); if (m.finish) m.finish(null, 'nocam'); else this.eyeBusy = 0; });
     return m;
+  },
+
+  eyePost(m, bmp) {
+    m.sent = true;
+    this.eyeW.postMessage({ t: 'look', id: m.id, cap: m.cap, bmp, g: m.g, px: m.px, py: m.py, sides: m.sides, shot: !!m.shot }, [bmp]);
+  },
+  // il prossimo sparo in attesa: il più nuovo (le sue sagome servono anche ai prossimi)
+  eyeNext() {
+    if (!this.eyeW || [...this.eyeR.values()].some(q => q.shot && q.sent && !q.done)) return;
+    const m = [...this.eyeR.values()].filter(q => q.held && !q.end).sort((a, b) => b.cap - a.cap)[0];
+    if (!m) return;
+    const bmp = m.held;
+    m.held = null;
+    m.done = false;
+    this.eyePost(m, bmp);
   },
 
   eyeStep(now) {
@@ -193,6 +219,7 @@ export const Occhio = {
     }
     // durante una raffica bastano le immagini degli spari
     for (const R of this.eyeR.values()) if (R.shot && !R.done) return;
+    if (this.eyeMs > TIRED_MS && now - (this.eyeDoneAt || 0) < this.eyeMs * 0.8) return;
     if (now - this.eyeAt < (this.cam.zoom > 1.05 || now - this.eyeHotAt < 2500 ? HOT_MS : COOL_MS)) return;
     this.eyeAt = this.eyeBusy = now;
     this.eyeSend({ sides: [TURNS[this.eyeTurn++ % TURNS.length]] });
@@ -204,10 +231,11 @@ export const Occhio = {
       this.eyeR.delete(d.id);
       if (!R) return;
       if (R.finish) R.finish(null, 'timeout'); else this.eyeBusy = 0;
+      this.eyeNext();
       if (d.why !== 'saltato' && ++this.eyeBad >= 3) this.eyeFail(d.why);
       return;
     }
-    if (!R) return;
+    if (!R) { this.eyeNext(); return; }
     this.eyeBad = 0;
     if (++this.eyeLooks === 1 || this.eyeLooks % 20 === 0) this.eyeNote(`dopo ${this.eyeLooks} sguardi`);
     // scheda grafica lenta: i riconoscitori di prima fanno meglio, e non si riprova
@@ -216,6 +244,7 @@ export const Occhio = {
       if ([...this.eyeLast].sort((a, b) => a - b)[7] > this.eyeMax) { this.eyeAgain = 9; this.eyeFail('lento'); return; }
     }
     this.eyeMs = this.eyeMs ? this.eyeMs * 0.85 + d.ms * 0.15 : d.ms;
+    if (d.last) this.eyeDoneAt = performance.now();
     if (d.last) { if (!R.shot) { this.eyeR.delete(d.id); this.eyeBusy = 0; } else R.done = true; }
     // va bene da un pezzo: i riavvii di prima non contano più
     if (this.eyeAgain && this.eyeAgain < 9 && ++this.eyeGood > 150) this.eyeAgain = 0;
@@ -248,6 +277,7 @@ export const Occhio = {
       const a = this.eyeQuick(q.px, q.py, this.eyeT(q), NEAR_MS);
       if (a.aim) { q.saw = `vicina ${a.map.side} ${Math.round(a.map.score * 100)}% ${a.why}`; q.finish(a.aim, 'hit'); }
     }
+    this.eyeNext();
   },
 
   // la stessa persona da un'immagine all'altra (e da un ritaglio all'altro)
@@ -386,7 +416,7 @@ export const Occhio = {
     T0 = T0 || this.nowTarget(now);
     const g = T0.g, C = { x: g.W / 2, y: g.H / 2 }, memo = this.regNow || (this.regNow = new Map());
     for (const [k, r] of memo) if (now - r.at > 1500) memo.delete(k);
-    const reg = (key, make) => { const c = memo.get(key); if (c && (T0.key || now - c.at < 40)) return c.v; const v = make(); memo.set(key, { v, at: now }); return v; };
+    const reg = (key, make) => { const c = memo.get(key); if (c && (T0.key || key[0] === 'T' || now - c.at < 40)) return c.v; const v = make(); memo.set(key, { v, at: now }); return v; };
     const f = Math.max(g.vw, g.vh) * 0.74 * g.k;
     const list = this.eyeMaps.map(m => {
       const F = this.frameAt(m.cap) || { cap: m.cap, T: null, k: m.k, rot: m.rot, turn: 0, rv: null }, age = T0.cap - m.cap, aa = Math.abs(age), mn = Math.min(m.box.w, m.box.h);
@@ -394,7 +424,7 @@ export const Occhio = {
       if (F.rot !== T0.rot) return out(0, 0, 0, 'zoom', 'verso');
       if (aa > KEEP_MS + 150) return out(0, 0, 0, 'old', 'vecchia');
       if (aa < 4) return out(0, 0, 0, null, 'esatta');
-      const T = F.T ? T0.thumb(F.k) : null, key = `${T0.key || 'now'}|${m.cap}|${F.k}`;
+      const T = F.T ? T0.thumb(F.k) : null, key = `${T ? 'T' + T.n : T0.key || 'now'}|${m.cap}|${F.k}`;
       const B0 = T ? reg(`${key}|${m.id}|${m.side}`, () => this.regBody(F.T, T, m)) : null, B = B0 && !B0.fail ? B0 : null;
       const S0 = T ? reg(key, () => this.reg(F.T, T, this.eyeMaps.filter(q => Math.abs(q.cap - m.cap) < 200 && Math.abs(q.k - F.k) < F.k * 0.01).map(q => ({ m: q, pad: 2 / F.T.s, offs: [{ dx: 0, dy: 0 }] })))) : null, S = S0 && !S0.fail ? S0 : null;
       // chi si muove rispetto alla scena: fino a un quarto della sua larghezza al secondo
@@ -436,6 +466,7 @@ export const Occhio = {
         if (R.end) return;
         R.end = true;
         this.eyeR.delete(R.id);
+        if (R.held) { try { R.held.close(); } catch (e) {} R.held = null; }
         info.ms = performance.now() - t0;
         info.inferMs = R.ms || null;
         info.diag = aim ? 'hit' : diag;

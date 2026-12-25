@@ -1,20 +1,20 @@
-import { Net } from './net.js?v=63';
-import { Host, loadSavedHost, clearSavedHost } from './host.js?v=63';
-import { Camera } from './camera.js?v=63';
-import { Vision, NO_EYE } from './detect.js?v=63';
-import { Drones } from './drones.js?v=63';
-import { Arena } from './arena.js?v=63';
-import { WeaponView } from './weapon.js?v=63';
-import { Chi } from './chi.js?v=63';
-import { Abiti, clothes, remember, pick } from './abiti.js?v=63';
-import { Geo, makeKeys, seal } from './geo.js?v=63';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=63';
-import { Defuser } from './defuser.js?v=63';
-import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=63';
+import { Net } from './net.js?v=64';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=64';
+import { Camera } from './camera.js?v=64';
+import { Vision, NO_EYE } from './detect.js?v=64';
+import { Drones } from './drones.js?v=64';
+import { Arena } from './arena.js?v=64';
+import { WeaponView } from './weapon.js?v=64';
+import { Chi } from './chi.js?v=64';
+import { Abiti, clothes, remember, pick } from './abiti.js?v=64';
+import { Geo, makeKeys, seal } from './geo.js?v=64';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=64';
+import { Defuser } from './defuser.js?v=64';
+import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=64';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, DM_TIME, teamMode,
   headDamage, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js?v=63';
+} from './data.js?v=64';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -930,6 +930,8 @@ function exitCamera() {
   A.camMode = null;
   A.scan = null;
   A.cl = null;
+  vision.slow = false;
+  A.slowN = 0;
   A.plant = null;
   defuser.hide();
   dropView.hide();
@@ -988,7 +990,7 @@ function loop(t) {
   if (DEBUG) debugFps(t);
   lastT = t;
   const W = canvas.clientWidth, H = canvas.clientHeight;
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const dpr = Math.min(vision.slow ? 1 : 2, window.devicePixelRatio || 1);
   if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
     canvas.width = Math.round(W * dpr);
     canvas.height = Math.round(H * dpr);
@@ -1004,7 +1006,10 @@ function loop(t) {
   const now = performance.now();
   // fotogrammi al secondo per la riga Info, aggiornati una volta ogni 2 secondi
   A.fpsN = (A.fpsN || 0) + 1;
-  if (now - (A.fpsAt || 0) > 2000) { A.fps = A.fpsAt ? A.fpsN * 1000 / (now - A.fpsAt) : 0; A.fpsN = 0; A.fpsAt = now; }
+  if (now - (A.fpsAt || 0) > 2000) { A.fps = A.fpsAt ? A.fpsN * 1000 / (now - A.fpsAt) : 0; A.fpsN = 0; A.fpsAt = now;
+    // telefono che non sta dietro (due misure di fila): effetti più leggeri, fino all'uscita
+    A.slowN = A.fps && A.fps < 27 && !vision.loading && !document.hidden ? (A.slowN || 0) + 1 : 0;
+    if (A.slowN >= 2) vision.slow = true; }
   // l'arena si disegna prima di tutto: il riconoscimento guarda il fotogramma di adesso
   if (A.camMode === 'arena' && arena && arena.im) {
     if (!vision.loading) arena.go();
@@ -1180,6 +1185,10 @@ function syncWeapon() {
   }
 }
 
+// Mirando l'immagine si ingrandisce; su Android molto meno (in casa, a un metro, non si vedeva più
+// l’avversario). Cannocchiale e pompa (il suo danno dipende da quanto è grande la persona) uguali per tutti
+const ANDROID = /Android/i.test(navigator.userAgent);
+const adsZoom = w => ANDROID && !w.bolt && !w.close ? 1 + (w.ads - 1) * 0.35 : w.ads;
 function setAds(on) {
   const w = WEAPONS[curWeapon()] || WEAPONS.impulso;
   on = !!on && !!A.camMode;
@@ -1187,7 +1196,7 @@ function setAds(on) {
   gun.setAds(on);
   // lo zoom dell'immagine va di pari passo con l'arma che sale al viso
   cam.video.style.transition = `transform ${on ? gun.adsMs : 150}ms cubic-bezier(.65,0,.35,1), filter .3s`;
-  cam.setZoom(on ? w.ads : 1);
+  cam.setZoom(on ? adsZoom(w) : 1);
   $('#btn-aim').classList.toggle('on', on);
 }
 
@@ -1479,7 +1488,8 @@ function fire(tap, manual = false) {
     startReload();
     return;
   }
-  A.lastShot = now;
+  // telefono lento: il mitra tenuto premuto recupera il ritardo del fotogramma, se no spara la metà dei colpi
+  A.lastShot = !manual && w.auto && vision.slow && now - A.lastShot < w.rate * 2 ? A.lastShot + w.rate : now;
   A.shots++;
   if (!inf) A.ammo--;
   if (A.ammo <= Math.ceil(w.mag * 0.25) && A.ammo > 0 && !A.lowWarned) { A.lowWarned = true; sfx.lowAmmo(); }
@@ -2114,7 +2124,7 @@ setInterval(() => {
 const clothMems = new Map(), clothCv = document.createElement('canvas');
 let clothAt = 0;
 function clothTick(now) {
-  if (vision.eyeOn || vision.mode !== 'sagoma' || now - clothAt < 250) return;
+  if (vision.eyeOn || vision.mode !== 'sagoma' || now - clothAt < (vision.slow ? 600 : 250)) return;
   clothAt = now;
   for (const [k, q] of clothMems) if (now - q.at > 5000) clothMems.delete(k);
   const V = vision.liveView();
@@ -3278,7 +3288,7 @@ window.addEventListener('beforeunload', () => {
 // ---------------------------------------------------------------- versione
 // Il telefono tiene in memoria la pagina per un po': se online c'è una versione più nuova, la
 // ricarico con un indirizzo diverso, così arriva quella giusta. Mai durante una partita.
-const APP_VERSION = 63;
+const APP_VERSION = 64;
 async function checkUpdate() {
   if (A.camMode || A.room) return;
   try {

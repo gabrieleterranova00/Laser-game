@@ -3,9 +3,9 @@
 // persone, hitbox, armi e danni sono gli stessi delle partite vere, perché guardano questa immagine
 // come guarderebbero la stanza. Ci si gira col telefono (giroscopio); senza, si trascina il dito.
 
-import { sfx } from './audio.js?v=63';
-import { rotMatrix } from './drones.js?v=63';
-import { HUMAN_MAX, WEAPONS, HEAD_MULT } from './data.js?v=63';
+import { sfx } from './audio.js?v=64';
+import { rotMatrix } from './drones.js?v=64';
+import { HUMAN_MAX, WEAPONS, HEAD_MULT } from './data.js?v=64';
 
 const DEG = Math.PI / 180;
 // gradi inquadrati sul lato lungo, come una fotocamera
@@ -69,7 +69,7 @@ const blocked = (x, z) => Math.abs(x) > WALL - .8 || Math.abs(z) > WALL - .8 || 
 let assets = null;
 function load() {
   if (assets) return assets;
-  const img = (n, e = 'webp') => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = `img/${n}.${e}?v=63`; });
+  const img = (n, e = 'webp') => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = `img/${n}.${e}?v=64`; });
   const names = ['muro-a', 'muro-b', 'muro-c', 'pavimento', 'cemento', 'sacchi', 'container', 'lamiera', 'legno', 'tetto'];
   assets = Promise.all([import('../vendor/three.module.min.js'), img('soldato-corre'), img('soldato-mira'), ...names.map(n => img('3d-' + n))]).then(([T, run, aim, ...ims]) => {
     // forma dei soldati (dove sono pieni), per sapere chi c'è sotto il mirino
