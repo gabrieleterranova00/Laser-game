@@ -10,9 +10,9 @@
 //  - "gps": basta colpire una persona; chi sia lo decide l'host con la posizione dei telefoni
 //    (chi non gioca non ha un telefono in partita in quella direzione, quindi non conta).
 
-import { SagomaEngine, mpLoad as mpLoadAt, rgbToLab, colorDist, chroma, median, sampleColor, bodyFrame, holdsPhone, PHONE_GRACE } from './sagoma.js?v=64';
-import { Occhio } from './occhio.js?v=64';
-import { lumaHalf, register as regImg, bodyWeights, bodyOnly } from './register.js?v=64';
+import { SagomaEngine, mpLoad as mpLoadAt, rgbToLab, colorDist, chroma, median, sampleColor, bodyFrame, holdsPhone, PHONE_GRACE } from './sagoma.js?v=65';
+import { Occhio } from './occhio.js?v=65';
+import { lumaHalf, register as regImg, bodyWeights, bodyOnly } from './register.js?v=65';
 
 export { rgbToLab, colorDist, chroma, bodyFrame, holdsPhone, PHONE_GRACE };
 
@@ -209,7 +209,7 @@ export class Vision {
 
   // a che punto è l'occhio, in due parole (riga del Test)
   get eyeTxt() {
-    if (this.eyeOn) return `occhio ${Math.round(this.eyeMs)} ms`;
+    if (this.eyeOn) return `occhio${/^cpu/.test(this.eyeEp) ? ' leggero' : ''} ${Math.round(this.eyeMs)} ms`;
     if (NO_EYE) return 'occhio spento';
     if (this.eyeState === 'loading') return this.eyeDown != null ? `occhio: scarico ${this.eyeDown}%` : this.eyeWhy ? `occhio: riprovo (${this.eyeWhy})` : 'occhio: si avvia';
     return `occhio fermo: ${this.eyeWhy || '?'}`;
@@ -264,7 +264,7 @@ export class Vision {
     try {
       // le opzioni per le prove (?nofast, ?nomv, ?noshift) arrivano anche al thread a parte
       const q = new URLSearchParams(location.search), dq = ['nofast', 'nomv', 'noshift', 'slow'].filter(k => q.has(k)).map(k => '&' + k + (q.get(k) ? '=' + q.get(k) : '')).join('');
-      const w = new Worker(new URL('./sagoma-worker.js?v=64' + dq + (q.get('lag') ? '&lag=' + q.get('lag') : ''), import.meta.url), { type: 'module' });
+      const w = new Worker(new URL('./sagoma-worker.js?v=65' + dq + (q.get('lag') ? '&lag=' + q.get('lag') : ''), import.meta.url), { type: 'module' });
       w.onmessage = e => this.onSagoma(e.data);
       w.onerror = e => { console.warn('sagoma worker', e && e.message); this.sagomaHere(); };
       this.sgW = w;
@@ -298,7 +298,7 @@ export class Vision {
   startLook() {
     if (this.lkW || NO_LOOK || !SEG_MODEL) return;
     try {
-      const w = new Worker(new URL('./sguardo-worker.js?v=64' + (q.get('slow') ? '&slow=' + q.get('slow') : ''), import.meta.url), { type: 'module' });
+      const w = new Worker(new URL('./sguardo-worker.js?v=65' + (q.get('slow') ? '&slow=' + q.get('slow') : ''), import.meta.url), { type: 'module' });
       w.onmessage = e => this.onLook(e.data);
       w.onerror = () => { this.lkOn = false; };
       w.postMessage({ t: 'load', opts: SG_OPTS });
@@ -312,7 +312,7 @@ export class Vision {
   startScout() {
     if (this.scW || NO_SCOUT || !VER_MODEL) return;
     try {
-      const w = new Worker(new URL('./sguardo-worker.js?v=64&sentinella' + (q.get('slow') ? '&slow=' + q.get('slow') : ''), import.meta.url), { type: 'module' });
+      const w = new Worker(new URL('./sguardo-worker.js?v=65&sentinella' + (q.get('slow') ? '&slow=' + q.get('slow') : ''), import.meta.url), { type: 'module' });
       w.onmessage = e => { const d = e.data; if (d.t === 'state') this.scOn = !!d.scout; else this.onLook(d); };
       w.onerror = () => { this.scOn = false; };
       w.postMessage({ t: 'load', opts: SG_OPTS, scout: true });

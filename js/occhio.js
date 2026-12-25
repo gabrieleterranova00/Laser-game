@@ -5,11 +5,16 @@
 // Il riconoscimento completo (sagoma-worker) resta, più lento, per sapere chi ha il telefono in mano,
 // dov'è la testa e di che colore è vestito.
 
-import { remember } from './abiti.js?v=64';
-import { rgbToLab } from './sagoma.js?v=64';
+import { remember } from './abiti.js?v=65';
+import { rgbToLab } from './sagoma.js?v=65';
 
 // errore del confronto delle miniature (pixel della miniatura), come in detect.js
 const regErr = c => 0.15 + 0.6 * Math.max(0, 1 - c);
+
+// Android: la scheda grafica non regge insieme il riconoscimento e lo schermo (10 fotogrammi al secondo,
+// 300 ms a sguardo). Lì guarda il modello piccolo, sul processore. (?occhio=gpu: come sugli altri; ?leggero: per prova)
+const QS = new URLSearchParams(location.search);
+export const LITE = QS.has('leggero') || (/Android/i.test(navigator.userAgent) && !QS.get('occhio'));
 
 // ogni quanto guarda (ms): mentre si mira o si spara, e altrimenti (il telefono scalda meno)
 const HOT_MS = 45, COOL_MS = 110;
@@ -17,10 +22,12 @@ const HOT_MS = 45, COOL_MS = 110;
 const TURNS = [0.6, 1, 0.4], SHOT = [0.6, 0.4, 1];
 // per quanto vale una sagoma: colpo immediato, disegno
 const KEEP_MS = 420;
+// le stesse soglie di occhio-worker.js
+const [SURE, YES, ALSO] = LITE ? [0.7, 0.5, 0.3] : [0.8, 0.6, 0.4];
 // uno sparo su cui l'occhio dice no aspetta ancora un attimo le immagini subito prima e dopo
 const SLOW_MS = 260, HEAD_MS = 400, SAID_MS = 500;
 // scheda grafica lenta (ms a sguardo): uno sparo alla volta, e un po' di respiro tra uno sguardo e l'altro
-const TIRED_MS = 70, HELD_MS = 900;
+const CPU_MAX_MS = 900, TIRED_MS = 70, HELD_MS = 900;
 const NEAR_MS = 260, WAIT_MS = 340, GIVEUP_MS = 2500;
 // quello che si sa di una persona dal riconoscimento completo
 const WHO_MS = 4000;
@@ -31,7 +38,7 @@ const same = (a, b) => inter(a, b) / Math.max(1, Math.min(a.w * a.h, b.w * b.h))
 
 // il modello: si scarica una volta sola, poi resta sul telefono
 // (a mezza precisione se il telefono la sa fare; se così non parte, quello intero)
-const STORE = 'fotone-occhio-3', MB = 20.35e6;
+const STORE = 'fotone-occhio-3', MB = { m16b: 20.35e6, m32: 20.35e6, v320: 11.08e6, v256: 11.06e6 };
 const MODELS = { half: ['m16b', 'm32'], full: ['m32'] };
 
 // A che punto era l'occhio, scritto sul telefono: se la pagina si chiude da sola (memoria finita) nessun
@@ -70,16 +77,16 @@ export const Occhio = {
   eyeFetch() {
     if (this.eyeFile) return this.eyeFile;
     this.eyeFile = (async () => {
-      const a = navigator.gpu && await navigator.gpu.requestAdapter();
-      if (!a) throw new Error('niente scheda grafica');
-      const L = a.features.has('shader-f16') ? MODELS.half : MODELS.full, m = L[(this.eyeAlt || 0) % L.length], url = new URL(`../models/${m}.onnx`, import.meta.url).href;
+      const a = LITE ? null : navigator.gpu && await navigator.gpu.requestAdapter();
+      if (!a && !LITE) throw new Error('niente scheda grafica');
+      const L = LITE ? ['v320', 'v256'] : a.features.has('shader-f16') ? MODELS.half : MODELS.full, m = L[(this.eyeAlt || 0) % L.length], url = new URL(`../models/${m}.onnx`, import.meta.url).href;
       let c = null;
       try { caches.delete('fotone-occhio-2'); c = await caches.open(STORE); if (await c.match(url)) return m; } catch (e) { return m; }
       this.eyeDown = 0;
       const r = await fetch(url);
       if (!r.ok) throw new Error('file ' + r.status);
       const rd = r.body.getReader(), parts = [];
-      for (let n = 0; ;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); n += value.length; this.eyeDown = Math.min(99, Math.round(n / MB * 100)); }
+      for (let n = 0; ;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); n += value.length; this.eyeDown = Math.min(99, Math.round(n / MB[m] * 100)); }
       this.eyeDown = null;
       try { await c.put(url, new Response(new Blob(parts))); } catch (e) {}
       return m;
@@ -106,19 +113,20 @@ export const Occhio = {
   // wasm: solo per le prove (senza scheda grafica); done(ok) quando si sa se funziona
   eyeStart(wasm, done) {
     if (this.eyeState === 'loading' || this.eyeState === 'ready') return;
+    if (wasm === 'gpu') wasm = '';
     this.eyeState = 'loading';
     this.eyeLooks = 0;
-    this.eyeMax = wasm ? +new URLSearchParams(location.search).get('occhiomax') || Infinity : SLOW_MS;
+    this.eyeMax = wasm ? +new URLSearchParams(location.search).get('occhiomax') || Infinity : LITE ? CPU_MAX_MS : SLOW_MS;
     const end = (ok, why) => { if (this.eyeState !== 'loading') return; this.eyeState = ok ? 'ready' : 'failed'; this.eyeWhy = why || ''; if (ok) this.eyeNote('appena acceso'); else this.eyeStop(why); done(ok); };
     try {
       if (this.eyeCrash) { end(false, `pagina chiusa: ${this.eyeCrash}`); return; }
-      if (!wasm && !navigator.gpu) { end(false, 'niente scheda grafica'); return; }
-      const w = this.eyeW = new Worker(new URL('./occhio-worker.js?v=64', import.meta.url), { type: 'module' });
+      if (!wasm && !LITE && !navigator.gpu) { end(false, 'niente scheda grafica'); return; }
+      const w = this.eyeW = new Worker(new URL('./occhio-worker.js?v=65', import.meta.url), { type: 'module' });
       w.onmessage = e => { const d = e.data; if (d.t === 'state') { this.eyeEp = d.ep || ''; end(d.ok, d.why); } else this.eyeSeen(d); };
       w.onerror = e => { if (this.eyeState === 'loading') end(false, (e && e.message) || 'thread'); else this.eyeFail((e && e.message) || 'thread'); };
       this.eyeNote('scarico');
       if (wasm) { this.eyeNote('avvio ' + wasm); w.postMessage({ t: 'load', wasm }); }
-      else this.eyeFetch().then(model => { if (this.eyeW !== w) return; this.eyeNote('avvio ' + model); w.postMessage({ t: 'load', model }); }, e => end(false, String((e && e.message) || e)));
+      else this.eyeFetch().then(model => { if (this.eyeW !== w) return; this.eyeNote('avvio ' + model); w.postMessage({ t: 'load', model, cpu: LITE }); }, e => end(false, String((e && e.message) || e)));
     } catch (e) { end(false, String(e && e.message)); }
   },
   eyeStop(why) {
@@ -219,7 +227,8 @@ export const Occhio = {
     }
     // durante una raffica bastano le immagini degli spari
     for (const R of this.eyeR.values()) if (R.shot && !R.done) return;
-    if (this.eyeMs > TIRED_MS && now - (this.eyeDoneAt || 0) < this.eyeMs * 0.8) return;
+    // (sul processore basta poco: lo schermo non lo usa)
+    if (this.eyeMs > TIRED_MS && now - (this.eyeDoneAt || 0) < (LITE ? 25 : this.eyeMs * 0.8)) return;
     if (now - this.eyeAt < (this.cam.zoom > 1.05 || now - this.eyeHotAt < 2500 ? HOT_MS : COOL_MS)) return;
     this.eyeAt = this.eyeBusy = now;
     this.eyeSend({ sides: [TURNS[this.eyeTurn++ % TURNS.length]] });
@@ -257,8 +266,8 @@ export const Occhio = {
       M.said = (M.said || []).filter(q => q.side !== d.side && d.cap - q.cap < SAID_MS);
       const o = Math.max(0, ...M.said.map(q => q.s));
       M.said.push({ side: d.side, s: m.s, cap: d.cap });
-      if (m.s >= 0.6) remember(M, m.wear, d.cap, m.tel > 0);
-      return { sure: m.s >= 0.8 || (Math.max(m.s, o) >= 0.6 && o >= 0.4), ...m.map, cols12: m.cols, tel: m.tel || 0, id: M.id, man: M, score: m.s, box: m.box, cut: m.cut, side: d.side, cap: d.cap, k: g.k, rot: g.rot, posed: true, hu: true, verdict: 'unknown', player: false, labs: null, r: 0 };
+      if (m.s >= YES) remember(M, m.wear, d.cap, m.tel > 0);
+      return { sure: m.s >= SURE || (Math.max(m.s, o) >= YES && o >= ALSO), ...m.map, cols12: m.cols, tel: m.tel || 0, id: M.id, man: M, score: m.s, box: m.box, cut: m.cut, side: d.side, cap: d.cap, k: g.k, rot: g.rot, posed: true, hu: true, verdict: 'unknown', player: false, labs: null, r: 0 };
     });
     for (const m of maps) this.eyeInfo(m, g);
     this.eyeMaps = this.eyeMaps.filter(m => now - m.cap < KEEP_MS && !(m.side === d.side && m.cap <= d.cap)).concat(maps.filter(m => m.sure));
@@ -426,10 +435,11 @@ export const Occhio = {
       if (aa < 4) return out(0, 0, 0, null, 'esatta');
       const T = F.T ? T0.thumb(F.k) : null, key = `${T ? 'T' + T.n : T0.key || 'now'}|${m.cap}|${F.k}`;
       const B0 = T ? reg(`${key}|${m.id}|${m.side}`, () => this.regBody(F.T, T, m)) : null, B = B0 && !B0.fail ? B0 : null;
-      const S0 = T ? reg(key, () => this.reg(F.T, T, this.eyeMaps.filter(q => Math.abs(q.cap - m.cap) < 200 && Math.abs(q.k - F.k) < F.k * 0.01).map(q => ({ m: q, pad: 2 / F.T.s, offs: [{ dx: 0, dy: 0 }] })))) : null, S = S0 && !S0.fail ? S0 : null;
       // chi si muove rispetto alla scena: fino a un quarto della sua larghezza al secondo
       const walk = 0.25 * mn * aa / 1000;
-      if (B && B.c >= 0.75) return out(B.dx, B.dy, regErr(B.c) / F.T.s + 0.05 * Math.hypot(B.dx, B.dy) + 0.2 * walk, null, 'corpo', S, B);
+      if (B && B.c >= 0.75) return out(B.dx, B.dy, regErr(B.c) / F.T.s + 0.05 * Math.hypot(B.dx, B.dy) + 0.2 * walk, null, 'corpo', null, B);
+      // (il confronto di tutta la scena serve solo se il corpo non si ritrova)
+      const S0 = T ? reg(key, () => this.reg(F.T, T, this.eyeMaps.filter(q => Math.abs(q.cap - m.cap) < 200 && Math.abs(q.k - F.k) < F.k * 0.01).map(q => ({ m: q, pad: 2 / F.T.s, offs: [{ dx: 0, dy: 0 }] })))) : null, S = S0 && !S0.fail ? S0 : null;
       if (S) { const u = regErr(S.c) / F.T.s + 0.05 * Math.hypot(S.dx, S.dy) + walk; return out(S.dx, S.dy, u, u > mn * 0.25 ? 'moving' : null, 'scena', S, null); }
       const gy = F.rv && T0.rv, dg = gy ? Math.hypot(T0.rv[0] - F.rv[0], T0.rv[1] - F.rv[1]) : Math.abs((T0.turn || 0) - (F.turn || 0)), u = f * dg * Math.PI / 180 + (gy ? 0 : 0.05 * aa) + walk;
       return out(0, 0, u, u > mn * 0.2 ? 'turn' : null, 'ferma', null, null);

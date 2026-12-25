@@ -79,5 +79,5 @@ Suoni col silenzioso: su iPhone il gioco imposta `navigator.audioSession.type = 
 
 ## Riconoscimento sulla scheda grafica
 
-Sui telefoni con WebGPU i colpi li decide un solo modello di sagome (`js/occhio-worker.js`, ONNX Runtime Web); sugli altri resta la catena MediaPipe.
+Sui telefoni con WebGPU i colpi li decide un solo modello di sagome (`js/occhio-worker.js`, ONNX Runtime Web); sugli altri resta la catena MediaPipe. Su Android guarda un modello piccolo (YOLO26n-seg) sul processore, così la scheda grafica resta allo schermo; se il telefono è lento passa da 320 a 256 pixel.
 I modelli in `models/` sono YOLO11s-seg di Ultralytics, convertiti in ONNX: licenza [AGPL-3.0](https://github.com/ultralytics/ultralytics/blob/main/LICENSE).

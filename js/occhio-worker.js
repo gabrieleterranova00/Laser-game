@@ -15,15 +15,17 @@
 // lavoro e chiude la pagina (github.com/microsoft/onnxruntime/issues/26827)
 // (?occhio=m32, le prove senza scheda grafica, usa quella nuova: su più thread va solo lì)
 const cdn = v => `https://cdn.jsdelivr.net/npm/onnxruntime-web@${v}/dist/`, V = '1.20.1', V_TEST = '1.31.1';
-import { clothes } from './abiti.js?v=64';
-const N = 320, NM = 32, NC = 84;
+import { clothes } from './abiti.js?v=65';
+// lato dell'immagine che guarda il modello (256 per quello più leggero); i ritagli arrivano sempre da SRC
+const SRC = 320, NM = 32, NC = 84;
+let N = SRC;
 // Quando è una persona: un sì molto sicuro, oppure un sì buono e un altro discreto da un'inquadratura
 // diversa. Il bracciolo di un divano o un volante visti da vicino arrivano al 73%, ma in una sola
 // inquadratura; le persone vere stanno quasi tutte sopra l'80%
-const SURE = 0.8, YES = 0.6, ALSO = 0.4;
+let SURE = 0.8, YES = 0.6, ALSO = 0.4;
 let ort = null, ses = null, inp = '', dev = null, gin = null, tin = null, pix = null;
 const cv = new OffscreenCanvas(N, N), cx = cv.getContext('2d', { willReadFrequently: true });
-const buf = new Float32Array(3 * N * N);
+let buf = new Float32Array(3 * N * N);
 // appoggi per le sagome, riusati a ogni giro
 const TEL = 4 + 67, TEL_MIN = 0.25; // la riga dei telefoni nell'uscita del modello
 const co = new Float32Array(NM), lay = new Float32Array(160 * 160);
@@ -40,6 +42,7 @@ async function file(url) {
 }
 
 async function load(d) {
+  if (d.cpu) return loadCpu(d.model);
   let ep = 'webgpu', m = d.model;
   if (d.wasm) { ep = 'wasm'; m = d.wasm; } else if (!self.navigator.gpu) throw new Error('niente scheda grafica nel thread');
   const CDN = cdn(d.wasm ? V_TEST : V);
@@ -68,6 +71,34 @@ async function load(d) {
   return `${ep}${tin ? '+' : ''} ${m} ${Math.round(ms)} ms`;
 }
 
+// Senza scheda grafica (Android): il modello piccolo sul processore, in questo thread. La scheda resta
+// tutta per lo schermo. Se il telefono è lento anche così, quello con l'immagine più piccola
+const CPU_MS = 170;
+async function loadCpu(m) {
+  const CDN = cdn(V_TEST);
+  // il modello piccolo dà voti più bassi: con queste soglie sbaglia quanto l'altro (misurato su 190 fotogrammi veri)
+  SURE = 0.7; YES = 0.5; ALSO = 0.3;
+  ort = await import(CDN + 'ort.wasm.bundle.min.mjs');
+  ort.env.wasm.wasmPaths = CDN;
+  ort.env.wasm.numThreads = self.crossOriginIsolated ? 2 : 1;
+  ort.env.logLevel = 'error';
+  let ms = 0;
+  for (const name of m === 'v256' ? ['v256'] : ['v320', 'v256']) {
+    if (ses) await ses.release();
+    N = +name.slice(1);
+    cv.width = cv.height = N;
+    buf = new Float32Array(3 * N * N).fill(0.5);
+    ses = await ort.InferenceSession.create(await file(new URL(`../models/${name}.onnx`, import.meta.url).href), { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
+    inp = ses.inputNames[0];
+    ms = 1e9;
+    for (let i = 0; i < 5; i++) { const t = performance.now(); await infer(); if (i) ms = Math.min(ms, performance.now() - t); }
+    m = name;
+    if (ms < CPU_MS) break;
+  }
+  if (!Number.isFinite((await infer()).a[0])) throw new Error('numeri sbagliati');
+  return `cpu ${m} ${Math.round(ms)} ms`;
+}
+
 async function infer() {
   if (tin) dev.queue.writeBuffer(gin, 0, buf);
   const o = await ses.run({ [inp]: tin || new ort.Tensor('float32', buf, [1, 3, N, N]) });
@@ -78,7 +109,7 @@ async function infer() {
 
 // il ritaglio numero i (li prepara il gioco, vedi eyeSend in occhio.js)
 function crop(bmp, i) {
-  cx.drawImage(bmp, i * N, 0, N, N, 0, 0, N, N);
+  cx.drawImage(bmp, i * SRC, 0, SRC, SRC, 0, 0, N, N);
   const q = pix = cx.getImageData(0, 0, N, N).data, P = N * N;
   for (let i = 0, j = 0; i < P; i++, j += 4) { buf[i] = q[j] / 255; buf[P + i] = q[j + 1] / 255; buf[2 * P + i] = q[j + 2] / 255; }
 }

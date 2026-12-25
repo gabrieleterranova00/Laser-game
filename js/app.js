@@ -1,20 +1,20 @@
-import { Net } from './net.js?v=64';
-import { Host, loadSavedHost, clearSavedHost } from './host.js?v=64';
-import { Camera } from './camera.js?v=64';
-import { Vision, NO_EYE } from './detect.js?v=64';
-import { Drones } from './drones.js?v=64';
-import { Arena } from './arena.js?v=64';
-import { WeaponView } from './weapon.js?v=64';
-import { Chi } from './chi.js?v=64';
-import { Abiti, clothes, remember, pick } from './abiti.js?v=64';
-import { Geo, makeKeys, seal } from './geo.js?v=64';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=64';
-import { Defuser } from './defuser.js?v=64';
-import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=64';
+import { Net } from './net.js?v=65';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=65';
+import { Camera } from './camera.js?v=65';
+import { Vision, NO_EYE } from './detect.js?v=65';
+import { Drones } from './drones.js?v=65';
+import { Arena } from './arena.js?v=65';
+import { WeaponView } from './weapon.js?v=65';
+import { Chi } from './chi.js?v=65';
+import { Abiti, clothes, remember, pick } from './abiti.js?v=65';
+import { Geo, makeKeys, seal } from './geo.js?v=65';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=65';
+import { Defuser } from './defuser.js?v=65';
+import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=65';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, DM_TIME, teamMode,
   headDamage, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js?v=64';
+} from './data.js?v=65';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -990,7 +990,7 @@ function loop(t) {
   if (DEBUG) debugFps(t);
   lastT = t;
   const W = canvas.clientWidth, H = canvas.clientHeight;
-  const dpr = Math.min(vision.slow ? 1 : 2, window.devicePixelRatio || 1);
+  const dpr = Math.min(vision.slow ? 1 : ANDROID ? 1.25 : 2, window.devicePixelRatio || 1);
   if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
     canvas.width = Math.round(W * dpr);
     canvas.height = Math.round(H * dpr);
@@ -3288,7 +3288,7 @@ window.addEventListener('beforeunload', () => {
 // ---------------------------------------------------------------- versione
 // Il telefono tiene in memoria la pagina per un po': se online c'è una versione più nuova, la
 // ricarico con un indirizzo diverso, così arriva quella giusta. Mai durante una partita.
-const APP_VERSION = 64;
+const APP_VERSION = 65;
 async function checkUpdate() {
   if (A.camMode || A.room) return;
   try {

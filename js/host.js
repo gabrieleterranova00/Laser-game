@@ -2,8 +2,8 @@
 // riceve i colpi dichiarati dai giocatori, controlla che siano validi,
 // aggiorna vita e punti e manda lo stato a tutti.
 
-import { HUMAN_MAX, ZOMBIE_MAX, RESPAWN, DM_TIME, WEAPONS, GADGETS, DEFAULT_SETTINGS, MAX_PLAYERS, weaponDamage, BOMB, teamMode, headDamage } from './data.js?v=64';
-import { makeKeys, open, matchShot } from './geo.js?v=64';
+import { HUMAN_MAX, ZOMBIE_MAX, RESPAWN, DM_TIME, WEAPONS, GADGETS, DEFAULT_SETTINGS, MAX_PLAYERS, weaponDamage, BOMB, teamMode, headDamage } from './data.js?v=65';
+import { makeKeys, open, matchShot } from './geo.js?v=65';
 
 const SAVE_KEY = 'fotone:host';
 
