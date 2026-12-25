@@ -73,7 +73,8 @@ async function load(d) {
 
 // Senza scheda grafica (Android): il modello piccolo sul processore, in questo thread. La scheda resta
 // tutta per lo schermo. Se il telefono è lento anche così, quello con l'immagine più piccola
-const CPU_MS = 170;
+// (prende meno: 65 colpi buoni su 100 contro 82, quindi solo se serve davvero)
+const CPU_MS = 350;
 async function loadCpu(m) {
   const CDN = cdn(V_TEST);
   // il modello piccolo dà voti più bassi: con queste soglie sbaglia quanto l'altro (misurato su 190 fotogrammi veri)
