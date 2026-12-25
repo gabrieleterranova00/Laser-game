@@ -15,6 +15,7 @@
 // lavoro e chiude la pagina (github.com/microsoft/onnxruntime/issues/26827)
 // (?occhio=m32, le prove senza scheda grafica, usa quella nuova: su più thread va solo lì)
 const cdn = v => `https://cdn.jsdelivr.net/npm/onnxruntime-web@${v}/dist/`, V = '1.20.1', V_TEST = '1.31.1';
+import { clothes } from './abiti.js?v=63';
 const N = 320, NM = 32, NC = 84;
 // Quando è una persona: un sì molto sicuro, oppure un sì buono e un altro discreto da un'inquadratura
 // diversa. Il bracciolo di un divano o un volante visti da vicino arrivano al 73%, ma in una sola
@@ -113,7 +114,7 @@ function people({ a, n, p, k }, px, py, S) {
   // i telefoni: dallo stesso calcolo, non costano niente
   const T = [];
   for (let i = 0; i < n; i++) if (a[TEL * n + i] >= TEL_MIN) T.push({ s: a[TEL * n + i], x: a[i], y: a[n + i], w: a[2 * n + i], h: a[3 * n + i] });
-  const f = k / N, st = S / k, X0 = px - S / 2, Y0 = py - S / 2, KK = k * k, men = [];
+  const f = k / N, f1 = N / k, st = S / k, X0 = px - S / 2, Y0 = py - S / 2, KK = k * k, men = [];
   let hit = -1, near = false;
   for (const b of K) {
     const c0 = Math.max(0, Math.floor((b.x - b.w / 2) * f)), c1 = Math.min(k, Math.ceil((b.x + b.w / 2) * f)), r0 = Math.max(0, Math.floor((b.y - b.h / 2) * f)), r1 = Math.min(k, Math.ceil((b.y + b.h / 2) * f));
@@ -137,6 +138,8 @@ function people({ a, n, p, k }, px, py, S) {
     men.push({ s: b.s, tel, box: { x: X0 + (b.x - b.w / 2) * S / N, y: Y0 + (b.y - b.h / 2) * S / N, w: b.w * S / N, h: b.h * S / N },
       // lati del riquadro tagliati dal bordo del ritaglio: lì la persona continua
       cut: { l: b.x - b.w / 2 < e, r: b.x + b.w / 2 > N - e, t: b.y - b.h / 2 < e, b: b.y + b.h / 2 > N - e }, cols: bands(data, cols, rows, c0, r0, k),
+      // i vestiti: tutti i colori del busto (vedi abiti.js)
+      wear: clothes(data, cols, rows, b.y - b.h / 2 < e, pix, N, N, (c, r) => ({ x: (c0 + c) * f1, y: (r0 + r) * f1 }), f1),
       map: { x0: X0 + c0 * st, y0: Y0 + r0 * st, step: st, cols, rows, data } });
   }
   return { men, hit, near: near && hit < 0 };

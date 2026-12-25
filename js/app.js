@@ -1,19 +1,20 @@
-import { Net } from './net.js?v=62';
-import { Host, loadSavedHost, clearSavedHost } from './host.js?v=62';
-import { Camera } from './camera.js?v=62';
-import { Vision, NO_EYE } from './detect.js?v=62';
-import { Drones } from './drones.js?v=62';
-import { Arena } from './arena.js?v=62';
-import { WeaponView } from './weapon.js?v=62';
-import { Chi } from './chi.js?v=62';
-import { Geo, makeKeys, seal } from './geo.js?v=62';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=62';
-import { Defuser } from './defuser.js?v=62';
-import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=62';
+import { Net } from './net.js?v=63';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=63';
+import { Camera } from './camera.js?v=63';
+import { Vision, NO_EYE } from './detect.js?v=63';
+import { Drones } from './drones.js?v=63';
+import { Arena } from './arena.js?v=63';
+import { WeaponView } from './weapon.js?v=63';
+import { Chi } from './chi.js?v=63';
+import { Abiti, clothes, remember, pick } from './abiti.js?v=63';
+import { Geo, makeKeys, seal } from './geo.js?v=63';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=63';
+import { Defuser } from './defuser.js?v=63';
+import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=63';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, DM_TIME, teamMode,
   headDamage, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js?v=62';
+} from './data.js?v=63';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -192,6 +193,7 @@ async function enterRoom(code, asHost, opts = {}) {
   await leaveRoom(true);
   A.room = code;
   chi.reset();
+  clothLoad();
   A.isHost = asHost;
   document.body.classList.toggle('is-host', asHost);
   setUrlRoom(code);
@@ -299,9 +301,12 @@ function onNet(sub, m) {
   } else if (sub === 'e') {
     if (A.isHost || !Array.isArray(m.list)) return;
     onEvents(m.list);
+  } else if (sub === 'c' && (m.t === 'sig' || m.t === 'sigreq')) {
+    clothNet(m);
   } else if (sub === 'c' && m.t === 'dir') {
     if (m.pid !== A.pid) dirIn(m);
   } else if (sub === 'c') {
+    if (m.t === 'scan') clothNet(m);
     if (A.isHost && A.host) A.host.handle(m);
     else if (m.t === 'hit' && m.target === A.pid) hurtEarly(m);
   } else if (sub.startsWith('room/')) {
@@ -524,6 +529,7 @@ const XRAY_COL = [null, [255, 77, 94], [255, 150, 60], [51, 225, 120], [255, 220
 
 const NOHIT = {
   nobody: 'Non è un giocatore',
+  cloth: 'Non vedo i vestiti',
   dead: 'È già eliminato',
   ally: 'È un alleato!',
   mypos: 'Aspetto la tua posizione GPS…',
@@ -666,7 +672,10 @@ function renderLobby() {
     const ready = p.spec ? '' : isHostP ? '' : p.ready ? '<span class="pill ok">Pronto</span>' : '<span class="pill">In attesa</span>';
     const off = !p.on ? '<span class="pill warn">Offline</span>' : '';
     const kick = A.isHost && !isMe ? `<button class="icon-btn kick" data-act="kick" data-who="${esc(p.id)}" aria-label="Togli ${esc(p.name)}">${icon('x')}</button>` : '';
-    return `<li class="pl${isMe ? ' me' : ''}${p.on ? '' : ' off'}">${badge}<span class="nm">${esc(p.name)}<small>${esc(tags)}</small></span>${team}${off || ready}${kick}</li>`;
+    // la scansione dei vestiti la fa un altro: ognuno inquadra i compagni
+    const sc = st.det !== 'sagoma' || p.spec ? '' : isMe ? (p.sc ? '<span class="pill ok">Vestiti ✓</span>' : '<span class="pill warn">Vestiti ✗</span>')
+      : `<button class="btn scanb${p.sc ? '' : ' primary'}" data-act="cloth-scan" data-who="${esc(p.id)}">${p.sc ? 'Vestiti ✓' : 'Scansiona'}</button>`;
+    return `<li class="pl${isMe ? ' me' : ''}${p.on ? '' : ' off'}">${badge}<span class="nm">${esc(p.name)}<small>${esc(tags)}</small></span>${team}${sc}${off || ready}${kick}</li>`;
   }).join('');
 
   renderMySetup();
@@ -720,7 +729,7 @@ function renderMySetup() {
     }
   }
   if (st.det === 'sagoma') {
-    h += `<h4>Come ti riconoscono</h4><p class="hint">Il gioco riconosce da solo la figura intera: testa, busto, braccia e gambe. In testa il colpo fa più danno.</p>`;
+    h += `<h4>Come ti riconoscono</h4><p class="hint">Dai vestiti: un compagno tocca Scansiona accanto al tuo nome e ti inquadra, davanti e di spalle. Chi non è scansionato non conta come giocatore. In testa il colpo fa più danno.</p>`;
   } else if (st.det === 'marker') {
     const taken = new Set(s.players.filter(p => p.id !== m.id).map(p => p.mk));
     h += `<h4>Il tuo bersaglio</h4><div class="nums">${MARKER_COLORS.map((c, i) => `<button style="--c:${c}" data-act="mk" data-mk="${i}" class="${m.mk === i ? 'on' : ''}" ${taken.has(i) ? 'disabled' : ''} aria-label="Bersaglio ${i + 1}">${i + 1}</button>`).join('')}</div>
@@ -798,10 +807,15 @@ async function mainButton() {
   if (A.isHost) {
     const ps = s.players.filter(p => !p.spec && p.on);
     const notReady = ps.filter(p => p.id !== s.hostPid && !p.ready);
+    const noSc = s.settings.det === 'sagoma' && ps.length > 1 ? ps.filter(p => !p.sc) : [];
     const noGps = s.settings.det === 'gps' ? ps.filter(p => !p.gps) : [];
     if (s.settings.mode === 'bomba' && myRooms().length < 2) {
       await modal('Servono le stanze', '<p>Per giocare ad Assalto scansiona prima almeno 2 stanze della casa: le trovi qui sotto, in “Stanze della casa”.</p>', [{ label: 'Ok', primary: true }]);
       return;
+    }
+    if (noSc.length) {
+      const r = await modal('Vestiti da scansionare', `<p>${esc(nameList(noSc))}: vestiti non ancora scansionati. Finché manca qualcuno, un colpo su un estraneo può contare come colpo su di lui.</p>`, [{ label: 'Aspetto', value: 0 }, { label: 'Avvia lo stesso', primary: true, value: 1 }]);
+      if (!r) return;
     }
     if (noGps.length) {
       const r = await modal('Posizione mancante', `<p>Non ho ancora la posizione GPS di ${esc(noGps.map(p => p.name).join(', '))}: finché non arriva nessuno potrà colpirlo. Controllate di aver dato il permesso alla posizione e di essere all’aperto.</p>`, [{ label: 'Aspetto', value: 0 }, { label: 'Avvia lo stesso', primary: true, value: 1 }]);
@@ -864,10 +878,10 @@ async function enterCamera(mode) {
   $('#board').classList.remove('on');
   $('#dead').classList.remove('on');
   $('#countdown').classList.remove('on');
-  $('#scan').classList.toggle('on', mode === 'scan');
+  $('#scan').classList.toggle('on', mode === 'scan' || mode === 'abiti');
   $('#scan-bar').style.width = '0%';
   A._scanKey = null;
-  g.classList.toggle('calibrating', mode === 'scan');
+  g.classList.toggle('calibrating', mode === 'scan' || mode === 'abiti');
   A.plant = null;
   A._bomb = null;
   A.boomSec = null;
@@ -879,7 +893,7 @@ async function enterCamera(mode) {
   $('#drop').classList.remove('on');
   $('#btn-board').style.display = mode === 'game' ? '' : 'none';
   syncWeapon();
-  gun.setVisible(mode !== 'scan');
+  gun.setVisible(mode !== 'scan' && mode !== 'abiti');
   renderGads();
   wake(true);
   startLoop();
@@ -898,7 +912,7 @@ async function enterCamera(mode) {
   }
   if (mode === 'game') vision.setMode(A.S.settings.det);
   if (mode === 'practice') vision.setMode(A.S?.settings.det || 'sagoma');
-  if (mode === 'arena') vision.setMode('sagoma');
+  if (mode === 'arena' || mode === 'abiti') vision.setMode('sagoma');
 }
 
 // "Gabri", "Gabri e Sofia", "Gabri, Sofia e Luca"
@@ -915,6 +929,7 @@ function isActiveParticipant() {
 function exitCamera() {
   A.camMode = null;
   A.scan = null;
+  A.cl = null;
   A.plant = null;
   defuser.hide();
   dropView.hide();
@@ -1017,11 +1032,13 @@ function loop(t) {
   } else if (cam.ready && !$('#v-game').classList.contains('spectate')) {
     vision.step();
     roomTick(now);
+    clothTick(now);
+    if (A.camMode === 'abiti') clothStep(now);
   }
   if (A.camMode === 'game') bombFrame(now, W, H);
   if (A.firing && w.auto) fire();
   const g = $('#v-game');
-  gun.setVisible(A.camMode !== 'scan' && !g.classList.contains('spectate') && !g.classList.contains('dead'));
+  gun.setVisible(A.camMode !== 'scan' && A.camMode !== 'abiti' && !g.classList.contains('spectate') && !g.classList.contains('dead'));
   gun.update(now, W, H, dt);
   // dietro all'arma: traccianti, punto d'arrivo e fiammata; davanti: i bossoli
   gun.drawFx(ctx, dt, false);
@@ -2029,8 +2046,8 @@ function hitHaptic(head) {
   haptic(head ? 'head' : 'hit');
 }
 
-// Chi è la persona colpita? Se c'è un solo avversario possibile è lui; altrimenti lo dice il
-// colore dei vestiti registrato prima della partita.
+// Chi è la persona colpita? Lo dicono i vestiti scansionati prima della partita: chi non è vestito
+// come un giocatore non prende danno e non ne fa prendere a nessuno.
 function whoIsIt(aim, shot) {
   // arena: il riconoscimento ha detto che lì c'è una persona; quale soldato è lo sa il disegno
   if (A.camMode === 'arena') return shot.who ? (shot.who.s.dead ? { why: 'dead' } : { t: shot.who.s }) : { why: 'nobody' };
@@ -2041,6 +2058,21 @@ function whoIsIt(aim, shot) {
   const practice = A.camMode === 'practice';
   const others = s.players.filter(p => p.id !== A.pid && !p.spec && (practice ? p.on : p.inGame && !p.out));
   const foes = practice ? others : others.filter(p => isActive(p) && canHurt(m, p));
+  const scanned = others.filter(p => p.sc), bare = foes.filter(p => !p.sc);
+  if (scanned.length) {
+    const t0 = performance.now(), mem = aim.man || clothMem(aim, shot), w = clothDb.who(mem, scanned.map(p => p.id), A.pid, t0);
+    if (w && w.id) {
+      let id = w.id;
+      // due vestiti quasi uguali: tra loro decide da che parte guardano i telefoni
+      if (w.near.length) id = chi.who({ labs: aim.labs, key: aim.track, b: shotDir(aim.x != null ? aim.x : cam.geom().W / 2).h, ids: [w.id, ...w.near] }, t0).id;
+      const t = others.find(p => p.id === id);
+      return practice || !isActive(t) || canHurt(m, t) ? { t } : { why: 'ally' };
+    }
+    // nessuno di quelli scansionati: può essere solo chi non si è fatto scansionare
+    if (!bare.length) return { why: w ? 'nobody' : 'cloth' };
+    if (bare.length === 1) return { t: bare[0] };
+    foes.splice(0, foes.length, ...bare);
+  }
   const now = performance.now(), seen = { labs: aim.labs, key: aim.track, b: shotDir(aim.x != null ? aim.x : cam.geom().W / 2).h, ids: others.map(p => p.id) };
   if (foes.length && others.length > 1) {
     // uno già eliminato che aspetta di rientrare, se è sicuro; se no l'avversario più probabile, subito
@@ -2054,6 +2086,123 @@ function whoIsIt(aim, shot) {
   // l'avversario c'è ma è appena stato eliminato (aspetta di rientrare): lo dico, non "non gioca"
   if (!foes.length) return { why: practice ? 'alone' : others.some(p => !isActive(p) && canHurt(m, p)) ? 'dead' : 'nobody' };
   return { why: 'nobody' };
+}
+
+// ---- vestiti (vedi abiti.js)
+const clothDb = new Abiti(), CLOTH_KEY = 'fotone-abiti';
+function clothSave() { try { localStorage.setItem(CLOTH_KEY, JSON.stringify({ room: A.room, at: Date.now(), list: clothDb.dump() })); } catch (e) {} }
+function clothLoad() {
+  clothDb.clear();
+  try { const o = JSON.parse(localStorage.getItem(CLOTH_KEY) || 'null'); if (o && o.room === A.room && Date.now() - o.at < 12 * 3600e3) for (const q of o.list) clothDb.put(q.who, q.by, q.ver, q.v); } catch (e) {}
+}
+// scan: qualcuno ha scansionato un giocatore; sigreq: a un telefono manca una scansione; sig: la risposta dell'host
+function clothNet(m) {
+  if (m.t === 'sigreq') {
+    if (A.isHost && A.net) for (const q of clothDb.dump()) if (q.who === m.who) A.net.pub('c', { t: 'sig', pid: A.pid, ...q });
+    return;
+  }
+  if (!A.S || !P(m.who) || typeof m.ver !== 'string') return;
+  if (clothDb.put(m.who, m.t === 'sig' && typeof m.by === 'string' ? m.by : m.pid, m.ver, m.v)) clothSave();
+}
+const clothAsk = new Map();
+setInterval(() => {
+  if (!A.S || A.isHost || !A.net) return;
+  for (const p of A.S.players) if (p.sc && !clothDb.has(p.id) && Date.now() - (clothAsk.get(p.id) || 0) > 4000) { clothAsk.set(p.id, Date.now()); A.net.pub('c', { t: 'sigreq', pid: A.pid, who: p.id }); }
+}, 1000);
+
+// Coi riconoscitori classici i vestiti si leggono qui, quattro volte al secondo (l'occhio lo fa da sé)
+const clothMems = new Map(), clothCv = document.createElement('canvas');
+let clothAt = 0;
+function clothTick(now) {
+  if (vision.eyeOn || vision.mode !== 'sagoma' || now - clothAt < 250) return;
+  clothAt = now;
+  for (const [k, q] of clothMems) if (now - q.at > 5000) clothMems.delete(k);
+  const V = vision.liveView();
+  if (!V) return;
+  const g = cam.geom(), S = 160;
+  if (clothCv.width !== S) clothCv.width = clothCv.height = S;
+  const x = clothCv.getContext('2d', { willReadFrequently: true });
+  for (const it of V.list.filter(i => !i.stale && !i.alt && i.m.hu !== false && !i.m.scout).slice(0, 4)) {
+    const m = it.m, sx = c => V.C.x + (m.x0 + c * m.step + it.dx - V.C.x) / it.z, sy = r => V.C.y + (m.y0 + r * m.step + it.dy - V.C.y) / it.z;
+    const X = sx(0), Y = sy(0), W = sx(m.cols) - X, H = sy(m.rows) - Y, s = S / Math.max(W, H);
+    if (!(W > 8 && H > 16)) continue;
+    x.setTransform(1, 0, 0, 1, 0, 0);
+    x.translate((g.W / 2 - X) * s, (g.H / 2 - Y) * s);
+    x.rotate(-g.rot * Math.PI / 180);
+    x.scale(g.k * s, g.k * s);
+    try { x.drawImage(cam.video, -g.vw / 2, -g.vh / 2, g.vw, g.vh); } catch (e) { return; }
+    const z = m.step / it.z * s, c = clothes(m.data, m.cols, m.rows, Y < 3, x.getImageData(0, 0, S, S).data, S, S, (a, b) => ({ x: a * z, y: b * z }), z);
+    const mem = clothMems.get(m.id) || {};
+    clothMems.set(m.id, mem);
+    Object.assign(mem, { at: now, box: { x: X, y: Y, w: W, h: H } });
+    remember(mem, c, now, !!m.player);
+  }
+}
+function clothMem(aim, shot) {
+  const m = clothMems.get(aim.track);
+  if (m || !shot) return m || null;
+  const now = performance.now();
+  return [...clothMems.values()].filter(q => now - q.at < 900 && shot.px > q.box.x && shot.px < q.box.x + q.box.w && shot.py > q.box.y && shot.py < q.box.y + q.box.h).sort((a, b) => a.box.w * a.box.h - b.box.w * b.box.h)[0] || null;
+}
+
+// ---- scansione di un giocatore: davanti, poi di spalle
+const CLOTH_N = 8;
+async function startCloth(who) {
+  const p = P(who);
+  if (!p) return;
+  askMotion();
+  A.cl = { who, name: p.name, state: 'load', got: [[], []], side: 0, last: 0, t0: 0 };
+  clothUi();
+  await enterCamera('abiti');
+}
+function clothGo() { if (A.cl && A.cl.state === 'ready') { Object.assign(A.cl, { state: 'run', t0: performance.now() }); sfx.beep(false); clothUi(); } }
+function clothUi() {
+  const c = A.cl;
+  if (!c) return;
+  const n = `<b>${esc(c.name)}</b>`, left = c.state === 'turn' ? Math.max(1, Math.ceil((c.turnAt - performance.now()) / 1000)) : 0;
+  const key = [c.state, c.side, left, c.lost].join();
+  if (A._scanKey === key) return;
+  A._scanKey = key;
+  $('#scan-text').innerHTML = c.state === 'load' ? 'Carico il riconoscimento delle persone…'
+    : c.state === 'ready' ? `Inquadra ${n} a 2 metri, dalla testa alle ginocchia, al centro. In giro non devono esserci altri vicino a lui.`
+      : c.state === 'turn' ? `${n}, girati di spalle… ${left}`
+        : c.lost ? `Non vedo ${n}: tienilo al centro, con la testa in vista.` : `${n} ${c.side ? 'di spalle' : 'davanti'}: tieni fermo…`;
+  $('#scan-go').innerHTML = c.state === 'ready' ? '<button class="btn primary" data-act="cloth-go">Inizia</button>' : '';
+}
+function clothStep(now) {
+  const c = A.cl;
+  if (!c) return;
+  if (c.state === 'load' && !vision.loading && cam.ready) c.state = 'ready';
+  if (c.state === 'turn' && now > c.turnAt) { c.state = 'run'; c.side = 1; c.t0 = now; }
+  if (c.state === 'run') {
+    // la persona al centro dello schermo (la più grande)
+    const g = cam.geom(), mid = b => b && b.x < g.W * 0.55 && b.x + b.w > g.W * 0.45 && b.y < g.H * 0.6 && b.y + b.h > g.H * 0.4;
+    const L = vision.eyeOn ? vision.eyeMaps.filter(m => now - m.cap < 700).map(m => ({ mem: m.man, box: m.box })) : [...clothMems.values()].filter(q => now - q.at < 700).map(q => ({ mem: q, box: q.box }));
+    const q = L.filter(o => mid(o.box)).sort((a, b) => b.box.w * b.box.h - a.box.w * a.box.h)[0], h = q && (q.mem.H || []).at(-1), got = c.got[c.side];
+    // con la testa in vista il busto si trova bene; se proprio non si riconosce, dopo 5 secondi va bene lo stesso
+    if (h && h.at > Math.max(c.last, c.t0) + 150 && (h.head || now - Math.max(c.t0, c.last) > 5000)) { got.push(h.L); c.last = h.at; sfx.tick(false); }
+    c.lost = now - Math.max(c.t0, c.last) > 2000;
+    $('#scan-bar').style.width = ((c.side * CLOTH_N + got.length) / (2 * CLOTH_N) * 100).toFixed(0) + '%';
+    if (got.length >= CLOTH_N) {
+      if (!c.side) { c.state = 'turn'; c.turnAt = now + 4000; sfx.beep(true); } else { clothDone(c); return; }
+    }
+  }
+  clothUi();
+}
+async function clothDone(c) {
+  exitCamera();
+  show('lobby');
+  const m = { t: 'scan', who: c.who, ver: uid().slice(0, 8), v: [...pick(c.got[0], 3), ...pick(c.got[1], 3)] };
+  clothDb.put(m.who, A.pid, m.ver, m.v);
+  clothSave();
+  // tutti i telefoni la ricevono; l'host segna che c'è
+  if (A.isHost && A.net) A.net.pub('c', { ...m, pid: A.pid });
+  send(m);
+  sfx.hitConfirm();
+  renderLobby();
+  const s = A.S, tw = s ? clothDb.twins(c.who, s.players.filter(p => !p.spec).map(p => p.id), A.pid).map(i => P(i)).filter(Boolean) : [];
+  if (tw.length) modal('Vestiti troppo simili', `<p>${esc(c.name)} è vestito quasi come ${esc(tw.map(p => p.name).join(', '))}: il gioco può confonderli. Meglio se uno dei due cambia maglia.</p>`, [{ label: 'Ok', primary: true }]);
+  else toast(`Vestiti di ${c.name} registrati`);
 }
 
 // ---- chi è chi (vedi chi.js): ogni telefono dice agli altri dove guarda e in che direzioni vede persone
@@ -2878,6 +3027,8 @@ document.addEventListener('click', async e => {
       geo.start();
       gpsTick();
       break;
+    case 'cloth-scan': startCloth(t.dataset.who); break;
+    case 'cloth-go': clothGo(); break;
     case 'room-scan': startScan(); break;
     case 'room-add': startScan(t.dataset.id); break;
     case 'room-del': {
@@ -2910,7 +3061,7 @@ document.addEventListener('click', async e => {
 
 async function exitGameButton() {
   if (A.test) { A.test = false; exitCamera(); show('home'); return; }
-  if (A.camMode === 'practice' || A.camMode === 'scan') { exitCamera(); show('lobby'); renderLobby(); return; }
+  if (A.camMode === 'practice' || A.camMode === 'scan' || A.camMode === 'abiti') { exitCamera(); show('lobby'); renderLobby(); return; }
   if (A.camMode === 'solo' || A.camMode === 'arena') { exitCamera(); show('home'); return; }
   if (A.isHost) {
     const r = await modal('Terminare la partita?', '<p>Sei l’host: se esci, la partita finisce per tutti. Vince chi è in testa adesso.</p>', [{ label: 'Annulla', value: 0 }, { label: 'Termina', primary: true, value: 1 }]);
@@ -3127,7 +3278,7 @@ window.addEventListener('beforeunload', () => {
 // ---------------------------------------------------------------- versione
 // Il telefono tiene in memoria la pagina per un po': se online c'è una versione più nuova, la
 // ricarico con un indirizzo diverso, così arriva quella giusta. Mai durante una partita.
-const APP_VERSION = 62;
+const APP_VERSION = 63;
 async function checkUpdate() {
   if (A.camMode || A.room) return;
   try {

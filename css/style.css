@@ -622,3 +622,6 @@ html.fs-swipe body::after { content: ''; display: block; height: 300vh; }
 #v-game.mode-arena .stick { display: block; position: absolute; left: 0; bottom: 0; width: 112px; height: 112px; border-radius: 50%; background: rgba(10, 12, 18, .45); box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .4); touch-action: none; pointer-events: auto; }
 .stick i { position: absolute; left: 33px; top: 33px; width: 46px; height: 46px; border-radius: 50%; background: rgba(255, 255, 255, .82); pointer-events: none; }
 #v-game.mode-arena .ctl-row, #v-game.mode-arena .gads { margin-left: 126px; }
+.pl .scanb { padding: 6px 12px; min-height: 36px; font-size: 13px; white-space: nowrap; }
+#v-game.mode-abiti .ctl-left, #v-game.mode-abiti .ctl-right, #v-game.mode-abiti .ammo-warn, #v-game.mode-abiti .hp-wrap { display: none; }
+@media (max-width: 480px) { .pl { flex-wrap: wrap; } .pl .nm { flex: 1 1 96px; } }

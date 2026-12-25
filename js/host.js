@@ -2,8 +2,8 @@
 // riceve i colpi dichiarati dai giocatori, controlla che siano validi,
 // aggiorna vita e punti e manda lo stato a tutti.
 
-import { HUMAN_MAX, ZOMBIE_MAX, RESPAWN, DM_TIME, WEAPONS, GADGETS, DEFAULT_SETTINGS, MAX_PLAYERS, weaponDamage, BOMB, teamMode, headDamage } from './data.js?v=62';
-import { makeKeys, open, matchShot } from './geo.js?v=62';
+import { HUMAN_MAX, ZOMBIE_MAX, RESPAWN, DM_TIME, WEAPONS, GADGETS, DEFAULT_SETTINGS, MAX_PLAYERS, weaponDamage, BOMB, teamMode, headDamage } from './data.js?v=63';
+import { makeKeys, open, matchShot } from './geo.js?v=63';
 
 const SAVE_KEY = 'fotone:host';
 
@@ -189,6 +189,14 @@ export class Host {
           if (!m.spec && s.players.filter(q => !q.spec).length >= MAX_PLAYERS) return;
           p.spec = m.spec;
         }
+        this.mark();
+        break;
+      }
+      case 'scan': {
+        // vestiti di un giocatore scansionati: qui si segna solo che ci sono (i colori restano ai telefoni)
+        const t = this.P(m.who);
+        if (!p || !t || typeof m.ver !== 'string') return;
+        t.sc = m.ver.slice(0, 12);
         this.mark();
         break;
       }
