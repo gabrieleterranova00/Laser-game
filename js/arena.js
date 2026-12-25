@@ -1,90 +1,181 @@
-// Arena: si gioca da soli contro soldati disegnati in un capannone. L'arena prende il posto del video
-// della fotocamera (vedi Camera.virtual): riconoscimento delle persone, hitbox, armi e danni sono gli
-// stessi delle partite vere, perché guardano questa immagine come guarderebbero la stanza.
-// Ti giri col telefono (giroscopio); senza giroscopio si trascina il dito.
+// Arena 3D: si gioca da soli contro i soldati in un capannone dove si cammina con l'analogico.
+// L'arena prende il posto del video della fotocamera (vedi Camera.virtual): riconoscimento delle
+// persone, hitbox, armi e danni sono gli stessi delle partite vere, perché guardano questa immagine
+// come guarderebbero la stanza. Ci si gira col telefono (giroscopio); senza, si trascina il dito.
 
-import { sfx } from './audio.js?v=59';
-import { rotMatrix } from './drones.js?v=59';
-import { HUMAN_MAX, WEAPONS, HEAD_MULT } from './data.js?v=59';
+import { sfx } from './audio.js?v=61';
+import { rotMatrix } from './drones.js?v=61';
+import { HUMAN_MAX, WEAPONS, HEAD_MULT } from './data.js?v=61';
 
 const DEG = Math.PI / 180;
-// un pannello (una foto) copre 60°: 1080 pixel, dal 12% dell'altezza della foto in giù
-const PAN = 60, IW = 1080, IH = 1690, Y0 = 12, PPD = IW / PAN;
 // gradi inquadrati sul lato lungo, come una fotocamera
-const FOV = 62;
-const px = x => x / 100 * IW, py = y => (y - Y0) / (100 - Y0) * IH;
-// altezza a cui guarda il telefono tenuto dritto (parte della foto)
-const LEVEL = py(60);
+const FOV = 62, VFOV = 2 * Math.atan(Math.tan(FOV / 2 * DEG) * 9 / 16) / DEG;
+const EYE = 1.6, TALL = 1.82, WALL = 16, BODY = 0.42, SPEED = 3.6;
 
-// Le tre scene, in percentuali della foto. h: quanto è alta una persona con i piedi a quell'altezza;
-// covers: ripari (y = a che profondità stanno i piedi del riparo); nodes: dove si fermano i soldati
-// (c = dietro un riparo; g = zona, si corre solo dentro la stessa)
-const SCENES = {
-  a: {
-    h: y => 0.64 * (y - 50),
-    covers: [
-      { y: 62.7, p: [55, 54.3, 66, 54.3, 66, 62.8, 55, 62.5] },
-      { y: 63, p: [68, 59, 84, 60, 84, 63.5, 67.5, 62.7] },
-      { y: 66, p: [11.8, 55.5, 18.6, 55.2, 26, 55.2, 26, 61, 25.5, 65, 20, 66, 12, 66.5] },
-      { y: 66.5, p: [26, 60.7, 43.5, 62.3, 45, 67, 40.5, 67.4, 26.5, 65.3] },
-      { y: 68.7, p: [52, 63.2, 72, 65, 71, 69.5, 50.5, 68.5] },
-      { y: 73, p: [60, 68, 63, 67.8, 63, 66.8, 67.3, 67, 71, 68, 71.8, 63.7, 74, 63.4, 91.8, 64.8, 90.3, 75, 71, 72.6, 60, 72] },
-      { y: 78, p: [0, 67.7, 6, 67.2, 16, 67, 22, 69, 31, 69.5, 37, 71, 37, 72, 26, 73.5, 26, 75, 15, 78, 0, 78] },
-      { y: 90, p: [26, 73.6, 44, 69.8, 49.5, 70.3, 52, 74, 61, 75, 61, 77.5, 64, 81, 63.5, 84, 52, 90, 30, 93, 26, 85] },
-    ],
-    nodes: [{ x: 34, y: 64.4, c: 1 }, { x: 57, y: 66.6, c: 1 }, { x: 76, y: 61.9, c: 1 }, { x: 47.5, y: 66 }, { x: 48, y: 69 }],
-  },
-  b: {
-    h: y => 0.32 * (y - 34),
-    covers: [
-      { y: 53.7, p: [25, 47.8, 30.5, 47.5, 30.8, 50.8, 39.5, 50.2, 39.5, 53, 31, 53.7, 25, 54] },
-      { y: 57.5, p: [39.7, 49, 45.3, 49, 45.5, 53, 51, 53, 57.5, 54.2, 57.5, 57.8, 50, 58.3, 45.5, 56.7, 35, 56.8, 35, 53.5, 39.5, 53.3] },
-      { y: 62.8, p: [22.2, 57, 26.3, 57, 26.4, 58, 31, 57.8, 39, 58, 41.5, 60, 42.3, 62, 30, 63, 22.5, 63.3] },
-      { y: 66, p: [0, 45, 14, 47, 16, 50, 21.3, 50.5, 21.8, 63, 8.5, 65.3, 8, 69, 0, 69.5] },
-      { y: 76, p: [34, 71, 38, 69.5, 43, 70, 45, 75.5, 41, 77, 34, 74] },
-      { y: 78, p: [60.3, 50.3, 64.5, 50.5, 75, 51, 84, 48, 88, 48.3, 100, 50, 100, 90, 75, 80, 74, 78, 54, 71.5, 50.7, 70.5, 51, 63.5, 57.5, 63.3, 60.3, 60] },
-      { y: 95, p: [13.5, 64.6, 18.3, 64.4, 18.5, 66.5, 28.5, 71, 31, 70, 34, 70.6, 34.3, 73, 52, 81, 58, 80.3, 60.3, 82, 60.3, 100, 15, 100, 15.5, 82] },
-    ],
-    nodes: [{ x: 33, y: 61.2, c: 1 }, { x: 50, y: 56.2, c: 1 }, { x: 37, y: 55.9, c: 1 }, { x: 47.5, y: 64 }, { x: 46.5, y: 69 }, { x: 25.5, y: 73, c: 1 }, { x: 40, y: 74.5, c: 1 }],
-  },
-  c: {
-    h: y => 0.22 * (y - 25),
-    covers: [
-      { y: 55.5, p: [81.5, 52.5, 85, 51, 90.5, 52, 90, 55, 82, 55.8] },
-      { y: 58, p: [35.5, 57, 38, 55.4, 43.5, 56, 43.5, 59, 41, 59, 36, 58] },
-      { y: 61.5, p: [43.5, 53.4, 53.2, 55.4, 53.7, 61.5, 50.5, 62.2, 45, 61.5, 42, 60.3, 42, 57.4, 43.5, 57.2] },
-      { y: 65.3, p: [86, 59.7, 90.5, 59.2, 95, 59.8, 94.5, 64.5, 91, 65.5, 85.7, 65.3] },
-      { y: 65.5, p: [59.7, 57.1, 71, 59.4, 71, 66.3, 69, 66.5, 58.7, 64] },
-      { y: 68, p: [71, 55, 90, 58.7, 85, 63, 74, 69, 71, 67] },
-      { y: 70, p: [24.3, 57.3, 33, 60.5, 43, 63.3, 44, 69.7, 41.5, 70, 40, 71.5, 33, 73.3, 31, 72.8, 31.3, 69.8, 33, 68.7, 23, 64.5, 23, 62.5, 24.5, 62] },
-      { y: 78, p: [6, 72.6, 22.2, 68.3, 23.8, 76.5, 18, 78.5] },
-      { y: 82, p: [49.7, 75.3, 61.5, 70, 71, 66.1, 73, 68.5, 75.5, 68.5, 83, 71, 82, 76, 75, 78, 58, 84, 48.5, 79.8] },
-    ],
-    nodes: [{ x: 48, y: 58.6, c: 1 }, { x: 64.5, y: 63.4, c: 1 }, { x: 37, y: 65.6, c: 1 }, { x: 55, y: 67 }, { x: 49, y: 71 }, { x: 65, y: 76, c: 1 }, { x: 90, y: 64.4, c: 1, g: 1 }, { x: 89, y: 74, g: 1 }],
-  },
-};
-// tutto intorno: le tre scene, poi le stesse allo specchio
-const RING = [['a', 0], ['b', 0], ['c', 0], ['a', 1], ['b', 1], ['c', 1]];
+// ripari: centro (x, z), larghezza, profondità, altezza. x verso destra, z verso chi inizia
+const OBST = [
+  // davanti alla partenza
+  { t: 'barriera', x: -3.2, z: 5.5, w: 3, d: .7, h: 1.15 }, { t: 'barriera', x: 3.6, z: 4.6, w: 3, d: .7, h: 1.15 },
+  { t: 'sacchi', x: -8.5, z: 3, w: 3.4, d: .9, h: 1.35 }, { t: 'sacchi', x: 8.6, z: 1.6, w: 3.4, d: .9, h: 1.35 },
+  // centro
+  { t: 'container', x: -5.6, z: -2.6, w: 4.6, d: 2, h: 2.4 }, { t: 'cassa', x: .2, z: .2, w: 1.3, d: 1.3, h: 1.3 },
+  { t: 'cassa', x: 1.55, z: .5, w: 1.2, d: 1.2, h: .75 }, { t: 'lamiera', x: 5.6, z: -3.4, w: 3.6, d: .3, h: 2.2 },
+  { t: 'pilastro', x: -1.4, z: -4.8, w: 1, d: 1, h: 2.6 },
+  // fondo
+  { t: 'sacchi', x: 1.8, z: -7.6, w: 3.6, d: .9, h: 1.35 }, { t: 'barriera', x: -8.8, z: -7.8, w: 3, d: .7, h: 1.15 },
+  { t: 'container', x: 9.4, z: -9, w: 2, d: 4.6, h: 2.4 }, { t: 'lamiera', x: -3.2, z: -10.6, w: 3.4, d: .3, h: 2.2 },
+  { t: 'cassa', x: 4.6, z: -11.6, w: 1.3, d: 1.3, h: 1.3 }, { t: 'barriera', x: -11.2, z: -2.6, w: .7, d: 3, h: 1.15 },
+  { t: 'pilastro', x: 11.4, z: 6.4, w: 1, d: 1, h: 2.6 }, { t: 'cassa', x: -11, z: 9.4, w: 1.4, d: 1.4, h: 1.3 },
+];
+// dove si fermano i soldati (c: accanto a un riparo, ci si può accucciare)
+const NODES = [
+  [-3.2, 4.4, 1], [3.6, 3.5, 1], [-8.5, 1.9, 1], [8.6, .5, 1], [-5.6, -4.2, 1], [-2.6, -2.2], [.2, -1.1, 1], [2.7, -.6],
+  [5.6, -4.2, 1], [3.2, -3.6], [8.4, -3.4], [-1.4, -5.9, 1], [1.8, -8.7, 1], [-8.8, -8.8, 1], [-6.2, -8], [8, -10.4, 1],
+  [-3.2, -11.5, 1], [.8, -11], [4.6, -12.8, 1], [-12.4, -2.6, 1], [-11.6, 3.6], [11.8, -3], [12.4, 4.8], [-9, -12.6], [11, -13],
+  [0, -13.4], [-7, 6.6], [7, 7.6], [0, 2.4], [-12.8, 7],
+].map(([x, z, c]) => ({ x, z, c: !!c }));
 
 // fogli dei soldati (piedi, testa e bocca dell'arma in parti della cella)
-const RUN = { w: 300, h: 393, n: 8, foot: 0.965, top: 0.1, cx: 0.46, step: 78 };
-const AIM = { w: 450, h: 590, foot: 0.955, top: 0.097, cx: 0.5, mx: 0.85, my: 0.226 };
+const RUN = { w: 300, h: 393, n: 8, foot: 0.965, top: 0.1, cx: 0.46 };
+const AIM = { w: 450, h: 590, n: 1, foot: 0.955, top: 0.097, cx: 0.5, mx: 0.85, my: 0.226 };
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 const wrap = d => ((d + 540) % 360 + 360) % 360 - 180;
-const inPoly = (p, x, y) => { let c = false; for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) if ((p[i + 1] > y) !== (p[j + 1] > y) && x < (p[j] - p[i]) * (y - p[i + 1]) / (p[j + 1] - p[i + 1]) + p[i]) c = !c; return c; };
+
+// raggio contro un parallelepipedo appoggiato a terra: a che distanza lo tocca (Infinity: mai)
+function rayBox(o, d, b, pad = 0) {
+  let t0 = 0, t1 = Infinity;
+  const lim = [[b.x - b.w / 2 - pad, b.x + b.w / 2 + pad], [-pad, b.h + pad], [b.z - b.d / 2 - pad, b.z + b.d / 2 + pad]];
+  for (let i = 0; i < 3; i++) {
+    const [a, c] = lim[i];
+    if (Math.abs(d[i]) < 1e-9) { if (o[i] < a || o[i] > c) return Infinity; continue; }
+    let u = (a - o[i]) / d[i], v = (c - o[i]) / d[i];
+    if (u > v) [u, v] = [v, u];
+    t0 = Math.max(t0, u); t1 = Math.min(t1, v);
+    if (t0 > t1) return Infinity;
+  }
+  return t0;
+}
+const firstHit = (o, d) => OBST.reduce((m, b) => Math.min(m, rayBox(o, d, b)), Infinity);
+// c'è una linea libera tra due punti (x, y, z)?
+function sees(a, b) {
+  const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], l = Math.hypot(...d);
+  return firstHit(a, d.map(v => v / l)) > l - .05;
+}
+// si può correre dritti da un punto all'altro?
+const clear = (a, b) => { const l = Math.hypot(b.x - a.x, b.z - a.z) || 1e-3, o = [a.x, .5, a.z], d = [(b.x - a.x) / l, 0, (b.z - a.z) / l]; return !OBST.some(q => rayBox(o, d, q, .25) < l); };
+const blocked = (x, z) => Math.abs(x) > WALL - .8 || Math.abs(z) > WALL - .8 || OBST.some(b => Math.abs(x - b.x) < b.w / 2 + BODY && Math.abs(z - b.z) < b.d / 2 + BODY);
 
 let assets = null;
 function load() {
   if (assets) return assets;
-  const img = n => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = `img/${n}.webp?v=59`; });
-  assets = Promise.all(['arena-a', 'arena-b', 'arena-c', 'soldato-corre', 'soldato-mira'].map(img)).then(([a, b, c, run, aim]) => {
+  const img = (n, e = 'webp') => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = `img/${n}.${e}?v=61`; });
+  const names = ['muro-a', 'muro-b', 'muro-c', 'pavimento', 'cemento', 'sacchi', 'container', 'lamiera', 'legno', 'tetto'];
+  assets = Promise.all([import('../vendor/three.module.min.js'), img('soldato-corre'), img('soldato-mira'), ...names.map(n => img('3d-' + n))]).then(([T, run, aim, ...ims]) => {
     // forma dei soldati (dove sono pieni), per sapere chi c'è sotto il mirino
-    const mask = im => { const k = document.createElement('canvas'); k.width = im.naturalWidth; k.height = im.naturalHeight; const x = k.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0); const d = x.getImageData(0, 0, k.width, k.height).data, m = new Uint8Array(k.width * k.height); for (let i = 0; i < m.length; i++) m[i] = d[i * 4 + 3] > 110 ? 1 : 0; return m; };
-    return { a, b, c, run, aim, mRun: mask(run), mAim: mask(aim) };
+    const mask = im => { const k = document.createElement('canvas'); k.width = im.naturalWidth; k.height = im.naturalHeight; const x = k.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0); const d = x.getImageData(0, 0, k.width, k.height).data, m = new Uint8Array(k.width * k.height); for (let i = 0; i < m.length; i++) m[i] = d[i * 4 + 3] > 110 ? 1 : 0; return { m, w: k.width }; };
+    const world = new World(T, Object.fromEntries(names.map((n, i) => [n, ims[i]])), run, aim);
+    return { T, world, mRun: mask(run), mAim: mask(aim) };
   });
   assets.catch(() => { assets = null; });
   return assets;
+}
+
+// il capannone (si costruisce una volta sola)
+class World {
+  constructor(T, ims, run, aim) {
+    this.T = T;
+    const gl = this.gl = document.createElement('canvas');
+    this.r = new T.WebGLRenderer({ canvas: gl, antialias: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
+    this.r.setPixelRatio(1);
+    this.r.setSize(1280, 720, false);
+    const scene = this.scene = new T.Scene();
+    scene.background = new T.Color(0x1b1916);
+    scene.fog = new T.Fog(0x3a352d, 16, 52);
+    this.cam = new T.PerspectiveCamera(VFOV, 16 / 9, .1, 90);
+    this.cam.rotation.order = 'YXZ';
+    const tex = (im, rx = 1, ry = 1) => { const t = new T.Texture(im); t.colorSpace = T.SRGBColorSpace; t.wrapS = t.wrapT = T.RepeatWrapping; t.repeat.set(rx, ry); t.anisotropy = 4; t.needsUpdate = true; return t; };
+    this.run = tex(run); this.aim = tex(aim);
+    scene.add(new T.HemisphereLight(0xfff2dc, 0x4a4236, 1.7));
+    const sun = new T.DirectionalLight(0xffe2b0, 1.5); sun.position.set(-6, 12, 5); scene.add(sun);
+    const lamp = (x, y, z, col, i) => { const l = new T.PointLight(col, i, 14, 1.6); l.position.set(x, y, z); scene.add(l); const s = new T.Mesh(new T.SphereGeometry(.12, 10, 8), new T.MeshBasicMaterial({ color: col })); s.position.set(x, y, z); scene.add(s); };
+    lamp(-13, 3.4, -13, 0xff4030, 14); lamp(13, 3.4, -13, 0xff4030, 14); lamp(-13, 3.4, 6, 0xffc070, 10); lamp(13, 3.4, 6, 0xffc070, 10);
+
+    const mat = (name, rx, ry, extra) => new T.MeshLambertMaterial({ map: tex(ims[name], rx, ry), ...extra });
+    const add = (geo, m, x, y, z, ry = 0) => { const q = new T.Mesh(geo, m); q.position.set(x, y, z); q.rotation.y = ry; scene.add(q); return q; };
+    const box = (w, h, d, m, x, y, z) => add(new T.BoxGeometry(w, h, d), m, x, y, z);
+    const flat = (w, h, m) => { const q = add(new T.PlaneGeometry(w, h), m, 0, 0, 0); return q; };
+
+    const floor = flat(WALL * 2, WALL * 2, mat('pavimento', 8, 8)); floor.rotation.x = -Math.PI / 2;
+    // pareti: le tue foto, due per lato (la seconda allo specchio, così non si vede la giuntura)
+    const sides = [[0, -WALL, 0, 'muro-a'], [WALL, 0, -Math.PI / 2, 'muro-b'], [0, WALL, Math.PI, 'muro-c'], [-WALL, 0, Math.PI / 2, 'muro-b']];
+    for (const [x, z, ry, n] of sides) for (const k of [-1, 1]) {
+      const m = new T.MeshBasicMaterial({ map: tex(ims[n]), color: 0xd8d2c8, side: T.DoubleSide, fog: false });
+      const q = add(new T.PlaneGeometry(WALL, 12), m, x + Math.cos(ry) * k * WALL / 2, 6, z - Math.sin(ry) * k * WALL / 2, ry);
+      q.scale.x = k;
+    }
+    const roof = flat(WALL * 2, WALL * 2, new T.MeshBasicMaterial({ map: tex(ims.tetto, 3, 6), fog: false })); roof.rotation.x = Math.PI / 2; roof.position.y = 12;
+    // travi, pilastri e ballatoio
+    const iron = new T.MeshLambertMaterial({ color: 0x3b3630 }), rail = new T.MeshLambertMaterial({ color: 0x9a7a2a });
+    for (let z = -12; z <= 12; z += 6) { box(WALL * 2, .35, .25, iron, 0, 9.6, z); box(WALL * 2, .14, .14, iron, 0, 8.6, z); for (let x = -14; x <= 14; x += 4) box(.1, 1, .1, iron, x, 9.1, z); }
+    for (const s of [-1, 1]) {
+      for (let z = -15; z <= 15; z += 7.5) box(.35, 9.6, .35, iron, s * 14.6, 4.8, z);
+      for (let x = -14.6; x <= 14.6; x += 7.3) box(.35, 9.6, .35, iron, x, 4.8, s * 14.6);
+      box(1.6, .18, 30, iron, s * 15, 3.9, 0); box(30, .18, 1.6, iron, 0, 3.9, s * 15);
+      box(.07, .07, 30, rail, s * 14.25, 4.95, 0); box(30, .07, .07, rail, 0, 4.95, s * 14.25);
+      for (let v = -14; v <= 14; v += 2) { box(.05, 1, .05, rail, s * 14.25, 4.45, v); box(.05, 1, .05, rail, v, 4.45, s * 14.25); }
+    }
+    // ombre a terra e ripari
+    const shade = new T.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: .34, depthWrite: false });
+    const M = { cemento: mat('cemento', 2, 1), sacchi: mat('sacchi', 1, 1), container: mat('container', 2, 1), lamiera: mat('lamiera', 2, 1.6), legno: mat('legno', 1, 1) };
+    const bag = new T.SphereGeometry(.5, 12, 8);
+    for (const b of OBST) {
+      const sh = add(new T.PlaneGeometry(b.w + .5, b.d + .5), shade, b.x + .15, .012, b.z - .1); sh.rotation.x = -Math.PI / 2;
+      if (b.t === 'barriera') {
+        box(b.w, b.h * .72, b.d * .62, M.cemento, b.x, b.h * .64, b.z);
+        box(b.w, b.h * .28, b.d, M.cemento, b.x, b.h * .14, b.z);
+      } else if (b.t === 'sacchi') {
+        const rows = 5, rh = b.h / rows, n = Math.round(b.w / .62);
+        for (let j = 0; j < rows; j++) for (let i = 0; i < n; i++) {
+          const w = b.w / n;
+          for (const k of [-1, 1]) { const q = add(bag, M.sacchi, b.x - b.w / 2 + w * (i + .5) + (j % 2 ? .1 : -.1), rh * (j + .5), b.z + k * b.d * .22, rnd(-.12, .12)); q.scale.set(w * 1.12, rh * 1.25, b.d * .6); }
+        }
+      } else if (b.t === 'container') {
+        box(b.w, b.h, b.d, M.container, b.x, b.h / 2, b.z);
+        for (const y of [.06, b.h - .06]) box(b.w + .06, .12, b.d + .06, iron, b.x, y, b.z);
+      } else if (b.t === 'lamiera') {
+        box(b.w, b.h, b.d, M.lamiera, b.x, b.h / 2, b.z);
+        for (const k of [-1, 1]) box(.16, b.h, .5, iron, b.x + k * b.w / 2.3, b.h / 2, b.z);
+      } else if (b.t === 'pilastro') box(b.w, b.h, b.d, M.cemento, b.x, b.h / 2, b.z);
+      else box(b.w, b.h, b.d, M.legno, b.x, b.h / 2, b.z);
+    }
+    // cose a terra: gomme, barili, bersagli di legno
+    const tire = new T.TorusGeometry(.34, .14, 10, 18), rubber = new T.MeshLambertMaterial({ color: 0x1c1b1a });
+    for (const [x, z, n] of [[-13.6, -13.4, 4], [13.2, 11.8, 3], [6.8, -13.8, 3], [-13.8, 1.2, 2]]) for (let i = 0; i < n; i++) add(tire, rubber, x, .14 + i * .27, z).rotation.x = Math.PI / 2;
+    const drum = new T.CylinderGeometry(.34, .34, .95, 16), paint = new T.MeshLambertMaterial({ color: 0x4d5238 });
+    for (const [x, z] of [[13.8, -.6], [13.1, -1.1], [-13.9, -9], [10.6, 12.9]]) add(drum, paint, x, .48, z);
+  }
+
+  // un soldato: un cartellone sempre girato verso chi guarda, con la sua ombra
+  soldier() {
+    const T = this.T, run = this.run.clone(), aim = this.aim.clone();
+    run.needsUpdate = aim.needsUpdate = true;
+    const g = new T.Group();
+    g.rotation.order = 'YXZ';
+    const geo = new T.PlaneGeometry(1, 1); geo.translate(0, .5, 0);
+    const mat = new T.MeshBasicMaterial({ map: aim, alphaTest: .5, side: T.DoubleSide, color: 0xd6d0c4 });
+    const mesh = new T.Mesh(geo, mat);
+    g.add(mesh);
+    const sh = new T.Mesh(new T.CircleGeometry(.38, 20), new T.MeshBasicMaterial({ color: 0, transparent: true, opacity: .42, depthWrite: false }));
+    sh.rotation.x = -Math.PI / 2; sh.position.y = .02;
+    if (!this.glow) { const k = document.createElement('canvas'); k.width = k.height = 64; const x = k.getContext('2d'), gr = x.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, '#fffbe6'); gr.addColorStop(.3, 'rgba(255,205,90,.95)'); gr.addColorStop(1, 'rgba(255,120,20,0)'); x.fillStyle = gr; x.fillRect(0, 0, 64, 64); this.glow = new T.CanvasTexture(k); }
+    const flash = new T.Sprite(new T.SpriteMaterial({ map: this.glow, blending: T.AdditiveBlending, depthWrite: false, transparent: true }));
+    flash.scale.set(.5, .5, 1); flash.visible = false;
+    this.scene.add(g, sh, flash);
+    return { g, mesh, mat, run, aim, sh, flash };
+  }
+
+  remove(v) { this.scene.remove(v.g, v.sh, v.flash); v.mesh.geometry.dispose(); v.mat.dispose(); v.run.dispose(); v.aim.dispose(); }
 }
 
 export class Arena {
@@ -93,9 +184,11 @@ export class Arena {
     this.cv = document.createElement('canvas');
     this.cv.width = 1280; this.cv.height = 720;
     this.x = this.cv.getContext('2d', { alpha: false });
-    this.yaw = 0; this.pitch = 0; this.roll = 0;
+    this.yaw = 0; this.pitch = 0; this.roll = 0; this.turn = 0;
+    this.pos = { x: 0, z: 11 };
+    this.stick = { x: 0, y: 0 };
     this.running = false; this.gyro = false; this.ori = null;
-    this.sol = []; this.boxes = [];
+    this.sol = [];
     this.onOri = e => {
       if (e.alpha == null || e.beta == null) return;
       this.ori = [e.alpha, e.beta, e.gamma || 0];
@@ -106,15 +199,14 @@ export class Arena {
   async start() {
     const im = await load();
     if (this.gone) return;
-    this.im = im;
     window.addEventListener('deviceorientation', this.onOri);
     this.hp = this.max = HUMAN_MAX;
     this.kills = this.wave = this.queue = this.dmg = 0;
     this.shieldUntil = this.odUntil = this.blindUntil = 0;
-    this.sol = [];
     this.yaw0 = null;
     this.nextAt = Infinity;
     this.running = true;
+    this.im = im;
     this.draw(performance.now());
   }
 
@@ -125,13 +217,15 @@ export class Arena {
     this.gone = true;
     this.running = false;
     window.removeEventListener('deviceorientation', this.onOri);
+    this.sol.forEach(s => this.im.world.remove(s.v));
+    this.sol = [];
   }
 
+  // dito trascinato sullo schermo: ci si gira (col giroscopio si aggiunge a quello del telefono)
   drag(dx, dy) {
-    if (this.gyro) return;
     const k = FOV / Math.max(innerWidth, innerHeight);
-    this.yaw -= dx * k;
-    this.pitch = Math.max(-25, Math.min(22, this.pitch + dy * k));
+    this.turn -= dx * k;
+    if (!this.gyro) { this.yaw = this.turn; this.pitch = Math.max(-28, Math.min(28, this.pitch + dy * k)); }
   }
 
   look() {
@@ -143,80 +237,107 @@ export class Arena {
     // il "su" del mondo visto sullo schermo: l'orizzonte resta dritto se inclini il telefono
     const rl = Math.atan2(R[6] * Math.cos(ang) - R[7] * Math.sin(ang), R[6] * Math.sin(ang) + R[7] * Math.cos(ang)) / DEG;
     if (this.yaw0 == null) { this.yaw0 = az; this.roll = 0; }
-    this.yaw = az - this.yaw0;
+    this.yaw = az - this.yaw0 + this.turn;
     this.pitch = el;
     if (Math.abs(el) < 60) this.roll = Math.max(-35, Math.min(35, rl));
   }
 
+  // cammina: l'analogico è riferito a dove stai guardando
+  walk(dt) {
+    let { x, y } = this.stick;
+    const l = Math.hypot(x, y);
+    if (l < .08) return;
+    const v = SPEED * dt / Math.max(1, l), a = this.yaw * DEG;
+    const dx = (x * Math.cos(a) + y * Math.sin(a)) * v, dz = (x * Math.sin(a) - y * Math.cos(a)) * v;
+    const p = this.pos;
+    // non si va addosso ai soldati: coprirebbero tutto lo schermo
+    const free = (nx, nz) => !blocked(nx, nz) && !this.sol.some(s => !s.dead && Math.hypot(nx - s.x, nz - s.z) < Math.min(1.8, Math.hypot(p.x - s.x, p.z - s.z)));
+    if (free(p.x + dx, p.z)) p.x += dx;
+    if (free(p.x, p.z + dz)) p.z += dz;
+  }
+
+  eye() { return [this.pos.x, EYE, this.pos.z]; }
+  // di quanti gradi il soldato è a destra di dove guardi
+  angle(s) { return wrap(Math.atan2(s.x - this.pos.x, -(s.z - this.pos.z)) / DEG - this.yaw); }
+  // da qui ti vede?
+  lineOf(x, z) { return sees([x, 1.45, z], this.eye()) || sees([x, 1.45, z], [this.pos.x, 1.15, this.pos.z]); }
+
   // ---- soldati
-  spot(p, i) { return this.sol.some(s => !s.dead && s.pan === p && (s.to === i || s.node === i)); }
+  taken(i, me) { return this.sol.some(s => s !== me && !s.dead && (s.to === i || s.node === i)); }
 
   spawn(now) {
-    // davanti e ai lati di dove guardi adesso (senza giroscopio più vicino)
-    const reach = this.gyro ? 95 : 60, opt = [];
-    RING.forEach(([k, m], p) => SCENES[k].nodes.forEach((n, i) => {
-      const a = Math.abs(wrap(this.deg(p, m, n.x) - this.yaw));
-      if (n.c && a < reach && !this.spot(p, i)) opt.push({ p, i, w: a < 40 ? 3 : 1 });
-    }));
+    const opt = [];
+    NODES.forEach((n, i) => {
+      const d = Math.hypot(n.x - this.pos.x, n.z - this.pos.z);
+      if (d < 6 || d > 19 || this.taken(i)) return;
+      const a = Math.abs(this.angle(n));
+      opt.push({ i, w: (a < 45 ? 4 : a < 100 ? 2 : .4) * (this.lineOf(n.x, n.z) ? 3 : 1) * (n.c ? 1.5 : 1) });
+    });
     if (!opt.length) return false;
     let r = Math.random() * opt.reduce((s, o) => s + o.w, 0);
-    const o = opt.find(q => (r -= q.w) <= 0) || opt[0], n = SCENES[RING[o.p][0]].nodes[o.i];
+    const o = opt.find(q => (r -= q.w) <= 0) || opt[0], n = NODES[o.i];
     this.sol.push({
-      id: 's' + (this.sid = (this.sid || 0) + 1), name: 'Soldato', pan: o.p, node: o.i, to: null, x: n.x, y: n.y,
-      hp: HUMAN_MAX, max: HUMAN_MAX, st: 'hide', until: now + rnd(300, 1500), sink: 1, dir: 1, run: 0, ph: Math.random() * 9,
-      dead: false, flash: 0, jolt: 0, shots: 0,
+      id: 's' + (this.sid = (this.sid || 0) + 1), name: 'Soldato', node: o.i, to: null, x: n.x, z: n.z,
+      hp: HUMAN_MAX, max: HUMAN_MAX, st: n.c ? 'hide' : 'aim', until: now + rnd(500, 1500), sink: n.c ? 1 : 0, dir: 1, run: 0, ph: Math.random() * 9,
+      dead: false, flash: 0, jolt: 0, shots: 0, v: this.im.world.soldier(),
     });
     return true;
   }
 
-  deg(p, m, x) { return (p - 0.5) * PAN + (m ? 100 - x : x) / 100 * PAN; }
-
   face(s) {
-    // punta l'arma dalla parte di chi guarda
-    const [, m] = RING[s.pan];
-    const right = wrap(this.deg(s.pan, m, s.x) - this.yaw) < 0;
-    s.dir = (right ? 1 : -1) * (m ? -1 : 1);
+    // l'arma punta verso il centro dello schermo, cioè verso di te
+    s.dir = this.angle(s) < 0 ? 1 : -1;
   }
 
   step(s, now, dt) {
-    const [k] = RING[s.pan], N = SCENES[k].nodes;
     s.jolt = Math.max(0, s.jolt - dt * 5);
     if (s.dead) return;
-    const n = N[s.node], blind = now < this.blindUntil;
+    const n = NODES[s.node], blind = now < this.blindUntil;
     const set = (st, ms) => { s.st = st; s.until = now + ms; };
-    // giù dietro il riparo / su
-    const sink = s.st === 'hide' ? 1 : 0;
-    s.sink += Math.max(-dt * 3.6, Math.min(dt * 3.6, sink - s.sink));
+    s.sink += Math.max(-dt * 3.6, Math.min(dt * 3.6, (s.st === 'hide' ? 1 : 0) - s.sink));
     if (s.st === 'run') {
-      const t = N[s.to], h = SCENES[k].h(s.y), dx = t.x - s.x, dy = t.y - s.y;
-      // la foto è larga 60° e alta 107°: le distanze si misurano in altezze di persona
-      const d = Math.hypot(dx * PAN / 107, dy * 2), v = h * 2.1 * dt;
+      const t = NODES[s.to], dx = t.x - s.x, dz = t.z - s.z, d = Math.hypot(dx, dz), v = 3.3 * dt;
       s.run += dt * 13;
-      if (d <= v) { s.x = t.x; s.y = t.y; s.node = s.to; s.to = null; this.face(s); set('aim', rnd(350, 800)); } else { s.x += dx * v / d; s.y += dy * v / d; s.dir = dx > 0 ? 1 : -1; }
+      if (d <= v) { s.x = t.x; s.z = t.z; s.node = s.to; s.to = null; this.face(s); set('aim', rnd(350, 800)); }
+      else {
+        s.x += dx * v / d; s.z += dz * v / d;
+        const side = dx * Math.cos(this.yaw * DEG) + dz * Math.sin(this.yaw * DEG);
+        s.dir = side > 0 ? 1 : -1;
+      }
       return;
     }
+    this.face(s);
     if (now < s.until) return;
     if (s.st === 'hide') {
       if (blind) return;
-      if (Math.random() < 0.3 && this.move(s)) return;
-      this.face(s); set('aim', rnd(650, 1300));
+      if (Math.random() < .25 && this.move(s)) return;
+      set('aim', rnd(650, 1300));
     } else if (s.st === 'aim') {
       if (blind) { set('aim', 300); return; }
+      // non ti vede: va a cercarti
+      if (!this.lineOf(s.x, s.z)) { if (!this.move(s)) set('aim', 700); return; }
       s.shots = 3 + Math.floor(Math.random() * 3); set('fire', 0);
     } else if (s.st === 'fire') {
       if (s.shots-- > 0 && !blind) { this.shoot(s, now); s.until = now + WEAPONS.raffica.rate * 1.3; return; }
       if (s.bursts = (s.bursts || 0) + 1, s.bursts < 2 + (s.id.charCodeAt(1) % 2)) { set('aim', rnd(500, 1000)); return; }
       s.bursts = 0;
-      if (n.c && Math.random() < 0.55) set('hide', rnd(700, 1900));
+      if (n.c && Math.random() < .55) set('hide', rnd(700, 1900));
       else if (!this.move(s)) set(n.c ? 'hide' : 'aim', rnd(700, 1500));
     }
   }
 
+  // corre in un altro posto raggiungibile in linea retta, meglio se da lì ti vede
   move(s) {
-    const N = SCENES[RING[s.pan][0]].nodes, g = N[s.node].g;
-    const o = N.map((_, i) => i).filter(i => i !== s.node && N[i].g === g && !this.spot(s.pan, i));
-    if (!o.length) return false;
-    s.to = o[Math.floor(Math.random() * o.length)];
+    const opt = [];
+    NODES.forEach((n, i) => {
+      if (i === s.node || this.taken(i, s)) return;
+      const d = Math.hypot(n.x - s.x, n.z - s.z);
+      if (d > 11 || Math.hypot(n.x - this.pos.x, n.z - this.pos.z) < 4 || !clear(s, n)) return;
+      opt.push({ i, w: (this.lineOf(n.x, n.z) ? 5 : 1) * (n.c ? 2 : 1) });
+    });
+    if (!opt.length) return false;
+    let r = Math.random() * opt.reduce((a, o) => a + o.w, 0);
+    s.to = (opt.find(q => (r -= q.w) <= 0) || opt[0]).i;
     s.st = 'run';
     return true;
   }
@@ -224,9 +345,11 @@ export class Arena {
   shoot(s, now) {
     s.flash = now + 55;
     sfx.farShot();
-    if (now < this.shieldUntil || !this.running) return;
-    if (Math.random() > 0.11 + Math.min(0.2, this.wave * 0.02)) return;
-    const head = Math.random() < 0.1;
+    // dietro un riparo non ti prende
+    if (now < this.shieldUntil || !this.running || !this.lineOf(s.x, s.z)) return;
+    const d = Math.hypot(s.x - this.pos.x, s.z - this.pos.z), moving = Math.hypot(this.stick.x, this.stick.y) > .5;
+    if (Math.random() > (.13 + Math.min(.2, this.wave * .02)) * (moving ? .6 : 1) * (d > 14 ? .7 : 1)) return;
+    const head = Math.random() < .1;
     const dmg = Math.min(this.hp, Math.round(WEAPONS.raffica.dmg * (head ? HEAD_MULT : 1)));
     this.hp -= dmg;
     s.seenAt = now;
@@ -260,7 +383,8 @@ export class Arena {
     const now = performance.now();
     this.look();
     if (this.running) {
-      this.sol = this.sol.filter(s => !s.dead || now - s.deadAt < 2200);
+      this.walk(dt);
+      this.sol = this.sol.filter(s => { if (!s.dead || now - s.deadAt < 2200) return true; this.im.world.remove(s.v); return false; });
       const alive = this.sol.filter(s => !s.dead).length;
       if (!alive && !this.queue && this.nextAt !== Infinity) {
         if (!this.pause) { this.pause = true; if (this.wave) { this.nextAt = now + 3000; this.hp = Math.min(this.max, this.hp + this.max / 4); } }
@@ -273,148 +397,90 @@ export class Arena {
   }
 
   // ---- disegno
+  place(s, now) {
+    const v = s.v, run = s.st === 'run' && !s.dead, F = run ? RUN : AIM;
+    const H = TALL / (F.foot - F.top), W = H * F.w / F.h;
+    const fr = run ? Math.floor(s.run) % F.n : 0;
+    const map = run ? v.run : v.aim;
+    if (run) { map.repeat.set(1 / F.n, 1); map.offset.set(fr / F.n, 0); }
+    v.mat.map = map;
+    const face = Math.atan2(this.pos.x - s.x, this.pos.z - s.z);
+    let tilt = s.jolt * s.dir * .05, sink = s.sink * TALL * .45;
+    if (s.dead) {
+      const t = Math.min(1, (now - s.deadAt) / 480);
+      tilt = s.dir * t * t * 86 * DEG;
+    }
+    v.g.position.set(s.x, 0, s.z);
+    v.g.rotation.set(0, face, tilt);
+    v.mesh.scale.set(W * s.dir, H, 1);
+    v.mesh.position.set(-(F.cx - .5) * W * s.dir, -(1 - F.foot) * H - sink + (run ? 0 : Math.sin(now / 420 + s.ph) * .007), 0);
+    v.mat.color.setHex(s.jolt > .6 ? 0xff9a8a : 0xd6d0c4);
+    v.sh.position.set(s.x, .02, s.z);
+    v.sh.visible = !s.dead || now - s.deadAt < 1400;
+    v.g.visible = !s.dead || now - s.deadAt < 1900;
+    v.flash.visible = !run && !s.dead && now < s.flash;
+    if (v.flash.visible) {
+      const mx = (F.mx - F.cx) * W * s.dir, my = (F.foot - F.my) * H - sink;
+      v.flash.position.set(s.x + Math.cos(face) * mx + Math.sin(face) * .08, my, s.z - Math.sin(face) * mx + Math.cos(face) * .08);
+    }
+    s.cell = { F, fr, run, H };
+  }
+
   draw(now) {
-    const c = this.x, rot = this.cam.rot;
+    const c = this.x, rot = this.cam.rot, W = this.im.world;
     // col telefono girato e lo schermo bloccato in verticale anche l'immagine è in verticale, come quella vera
     const w = rot ? 720 : 1280, h = rot ? 1280 : 720;
     if (this.cv.width !== w) { this.cv.width = w; this.cv.height = h; }
-    c.setTransform(1, 0, 0, 1, 0, 0);
-    c.fillStyle = '#0c0b0a';
-    c.fillRect(0, 0, w, h);
+    for (const s of this.sol) this.place(s, now);
+    const cam = W.cam;
+    cam.position.set(this.pos.x, EYE, this.pos.z);
+    cam.rotation.set(Math.max(-70, Math.min(70, this.pitch)) * DEG, -this.yaw * DEG, this.roll * DEG);
+    cam.updateMatrixWorld();
+    W.scene.updateMatrixWorld();
+    W.r.render(W.scene, cam);
     const base = rot === 90 ? [0, 1, -1, 0] : rot === -90 ? [0, -1, 1, 0] : [1, 0, 0, 1];
     c.setTransform(...base, w / 2, h / 2);
-    const k = 1280 / FOV / PPD, r = this.roll * DEG;
-    c.rotate(r);
-    c.scale(k, k);
-    // metà inquadratura in pixel della foto, contando l'inclinazione
-    const hw = (640 * Math.abs(Math.cos(r)) + 360 * Math.abs(Math.sin(r))) / k, hh = (360 * Math.abs(Math.cos(r)) + 640 * Math.abs(Math.sin(r))) / k;
-    const cy = Math.max(hh, Math.min(IH - hh, LEVEL - this.pitch * PPD));
-    this.view = { cy };
-    this.boxes = [];
-    RING.forEach(([key, m], p) => {
-      const cx = wrap(p * PAN - this.yaw) * PPD;
-      if (Math.abs(cx) > hw + IW / 2 + 60) return;
-      c.save();
-      c.translate(cx, -cy);
-      if (m) c.scale(-1, 1);
-      c.translate(-IW / 2, 0);
-      this.panel(c, key, p, m, now);
-      c.restore();
-    });
-    // pilastri dove una foto finisce e comincia l'altra
-    for (let p = 0; p < 6; p++) {
-      const x = wrap(p * PAN + PAN / 2 - this.yaw) * PPD;
-      if (Math.abs(x) < hw + 60) this.pillar(c, x, -cy);
-    }
-  }
-
-  pillar(c, x, y) {
-    if (!this.pil) {
-      const k = this.pil = document.createElement('canvas'), w = k.width = 92, h = k.height = 512, g = k.getContext('2d');
-      const gr = g.createLinearGradient(0, 0, w, 0);
-      [[0, '#15130f'], [0.12, '#4b463d'], [0.2, '#2b2822'], [0.24, '#39342c'], [0.76, '#302c25'], [0.8, '#1c1a16'], [0.9, '#403b32'], [1, '#100e0c']].forEach(q => gr.addColorStop(...q));
-      g.fillStyle = gr; g.fillRect(0, 0, w, h);
-      for (let i = 0; i < 900; i++) { g.fillStyle = Math.random() < 0.3 ? 'rgba(120,62,30,.16)' : 'rgba(0,0,0,.13)'; const s = Math.random() * 7; g.fillRect(Math.random() * w, Math.random() * h, s, s * (1 + Math.random() * 3)); }
-      for (let i = 0; i < 4; i++) for (const q of [28, 62]) { g.fillStyle = '#14120f'; g.beginPath(); g.arc(q, 64 + i * 128, 4, 0, 7); g.fill(); g.fillStyle = '#5d564a'; g.beginPath(); g.arc(q - 1, 63 + i * 128, 2.4, 0, 7); g.fill(); }
-    }
-    for (let i = 0; i * 510 < IH; i++) c.drawImage(this.pil, x - 46, y + i * 510);
-  }
-
-  panel(c, key, p, m, now) {
-    const S = SCENES[key], im = this.im[key];
-    c.drawImage(im, 0, 0, IW, IH);
-    const L = this.sol.filter(s => s.pan === p).sort((a, b) => a.y - b.y);
-    L.forEach(s => {
-      const b = this.soldier(c, s, S, now);
-      if (b) this.boxes.push(b);
-      // quello che gli sta davanti lo ricopre
-      if (b) for (const v of S.covers) if (v.y > s.y) this.cover(c, v, im, b);
-    });
-  }
-
-  cover(c, v, im, b) {
-    const P = v.p;
-    let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
-    for (let i = 0; i < P.length; i += 2) { const x = px(P[i]), y = py(P[i + 1]); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
-    x0 = Math.max(x0, b.x - 4, 0); x1 = Math.min(x1, b.x + b.w + 4, IW); y0 = Math.max(y0, b.y - 4, 0); y1 = Math.min(y1, b.y + b.h + 4, IH);
-    if (x1 <= x0 || y1 <= y0) return;
-    c.save();
-    c.beginPath();
-    for (let i = 0; i < P.length; i += 2) c.lineTo(px(P[i]), py(P[i + 1]));
-    c.closePath();
-    c.clip();
-    const q = im.naturalWidth / IW;
-    c.drawImage(im, x0 * q, y0 * q, (x1 - x0) * q, (y1 - y0) * q, x0, y0, x1 - x0, y1 - y0);
-    c.restore();
-  }
-
-  soldier(c, s, S, now) {
-    if (s.sink > 0.98 && !s.dead) return null;
-    const run = s.st === 'run' && !s.dead, F = run ? RUN : AIM;
-    const hpx = S.h(s.y) / (100 - Y0) * IH;               // altezza della persona in pixel della foto
-    const H = hpx / (F.foot - F.top), W = H * F.w / F.h;
-    const fx = px(s.x), fy = py(s.y);
-    const fr = run ? Math.floor(s.run) % F.n : 0;
-    const bob = run ? 0 : Math.sin(now / 420 + s.ph) * hpx * 0.004;
-    const down = s.sink * hpx * 0.92;
-    c.save();
-    c.translate(fx, fy);
-    // ombra a terra
-    if (!s.sink) { c.fillStyle = 'rgba(0,0,0,.38)'; c.beginPath(); c.ellipse(0, 0, hpx * 0.24, hpx * 0.045, 0, 0, 7); c.fill(); }
-    let fade = 1, tilt = 0;
-    if (s.dead) {
-      const t = Math.min(1, (now - s.deadAt) / 480);
-      tilt = -s.dir * t * t * 84 * DEG;
-      fade = 1 - Math.max(0, Math.min(1, (now - s.deadAt - 1400) / 700));
-    } else if (s.sink) { c.beginPath(); c.rect(-W, -H * 1.5, W * 2, H * 1.5); c.clip(); }
-    c.globalAlpha = fade;
-    c.rotate(tilt + s.jolt * -s.dir * 0.05);
-    if (now < s.flash && !run) c.translate(-s.dir * hpx * 0.012, 0);
-    c.scale(s.dir, 1);
-    const dx = -F.cx * W, dy = -F.foot * H + down + bob;
-    c.drawImage(run ? this.im.run : this.im.aim, fr * F.w, 0, F.w, F.h, dx, dy, W, H);
-    if (now < s.flash && !run) {
-      const mx = dx + F.mx * W, my = dy + F.my * H, q = hpx * 0.17;
-      const g = c.createRadialGradient(mx, my, 0, mx, my, q);
-      g.addColorStop(0, '#fffbe6'); g.addColorStop(0.3, 'rgba(255,205,90,.95)'); g.addColorStop(1, 'rgba(255,120,20,0)');
-      c.fillStyle = g; c.fillRect(mx - q, my - q, q * 2, q * 2);
-    }
-    c.restore();
-    const wide = s.dead ? hpx : W / 2;
-    return { s, fr, run, F, dx, dy, W, H, fx, fy, x: fx - wide, y: fy - H * 1.02, w: wide * 2, h: H * 1.1, m: RING[s.pan][1] };
+    c.drawImage(W.gl, -640, -360);
   }
 
   // punto dello schermo -> chi c'è lì davvero. exact: il punto è sul corpo e non coperto
   at(sx, sy) {
-    const v = this.cam.toVideo(sx, sy), rot = this.cam.rot;
+    const v = this.cam.toVideo(sx, sy), rot = this.cam.rot, { T, world } = this.im;
     let a = v.x - this.cv.width / 2, b = v.y - this.cv.height / 2;
     if (rot === 90) [a, b] = [b, -a]; else if (rot === -90) [a, b] = [-b, a];
-    const k = 1280 / FOV / PPD, r = -this.roll * DEG, x = (a * Math.cos(r) - b * Math.sin(r)) / k, y = (a * Math.sin(r) + b * Math.cos(r)) / k + this.view.cy;
-    let near = null, nd = 1e9;
-    for (const q of [...this.boxes].sort((m, n) => n.s.y - m.s.y)) {
-      const s = q.s;
-      if (s.dead) continue;
-      let u = x - wrap(s.pan * PAN - this.yaw) * PPD;
-      if (q.m) u = -u;
-      u += IW / 2;
-      const lx = ((u - q.fx) * s.dir - q.dx) / q.W, ly = (y - q.fy - q.dy) / q.H;
-      const F = q.F, M = q.run ? this.im.mRun : this.im.mAim, mw = F.w * (F.n || 1);
-      if (lx >= 0 && lx < 1 && ly >= 0 && ly < 1 && y <= q.fy + 6 && M[Math.floor(ly * F.h) * mw + q.fr * F.w + Math.floor(lx * F.w)]
-        && !SCENES[RING[s.pan][0]].covers.some(c => c.y > s.y && inPoly(c.p, u / IW * 100, y / IH * (100 - Y0) + Y0))) return { s, exact: true, head: ly < F.top + (F.foot - F.top) * 0.15 };
-      // il bordo della sagoma riconosciuta può sbordare di poco: chi è il più vicino
-      const d = Math.hypot(Math.max(0, Math.abs(u - q.fx) - q.H * 0.27), Math.max(0, q.fy - q.H * 0.9 - y, y - q.fy)) / q.H;
-      if (d < nd) { nd = d; near = s; }
+    const ray = this.ray || (this.ray = new T.Raycaster());
+    ray.setFromCamera(new T.Vector2(a / 640, -b / 360), world.cam);
+    const o = ray.ray.origin.toArray(), d = ray.ray.direction.toArray();
+    const wall = firstHit(o, d);
+    let best = null, bt = wall, near = null, nd = .12;
+    for (const s of this.sol) {
+      if (s.dead || !s.cell) continue;
+      const { F, fr, run, H } = s.cell, mask = run ? this.im.mRun : this.im.mAim;
+      for (const q of ray.intersectObject(s.v.mesh, false)) {
+        if (q.distance >= bt) continue;
+        const px = Math.floor((fr + q.uv.x) * F.w), py = Math.floor((1 - q.uv.y) * F.h);
+        if (mask.m[py * mask.w + px]) { bt = q.distance; best = { s, exact: true, head: 1 - q.uv.y < F.top + (F.foot - F.top) * .15 }; }
+      }
+      // il bordo della sagoma riconosciuta può sbordare di poco: chi è il più vicino, se non è coperto
+      const top = TALL * (1 - .45 * s.sink);
+      if (!sees(o, [s.x, top * .8, s.z])) continue;
+      const P = y => { const p = new T.Vector3(s.x, y, s.z).project(world.cam); return p.z < 1 ? [p.x * 640, -p.y * 360] : null; };
+      const f = P(.1), h = P(top * .92);
+      if (!f || !h) continue;
+      const vx = h[0] - f[0], vy = h[1] - f[1], L = Math.hypot(vx, vy) || 1;
+      const t = Math.max(0, Math.min(1, ((a - f[0]) * vx + (b - f[1]) * vy) / (L * L)));
+      const dist = Math.hypot(a - f[0] - vx * t, b - f[1] - vy * t) / L - .27;
+      if (dist < nd) { nd = dist; near = s; }
     }
-    return nd < 0.12 ? { s: near, exact: false } : null;
+    return best || (near ? { s: near, exact: false } : null);
   }
 
   // frecce ai bordi: da che parte sono i soldati fuori dallo schermo (rosse quando ti colpiscono)
   arrows(ctx, W, H, now) {
-    const half = FOV / 2;
     for (const s of this.sol) {
-      if (s.dead || s.st === 'hide') continue;
-      const a = wrap(this.deg(s.pan, RING[s.pan][1], s.x) - this.yaw);
-      if (Math.abs(a) < half) continue;
+      if (s.dead) continue;
+      const a = this.angle(s);
+      if (Math.abs(a) < FOV / 2) continue;
       const d = a > 0 ? 1 : -1, hot = now - (s.seenAt || -1e9) < 700, x = W / 2 + d * W * 0.33, y = H * 0.42;
       ctx.fillStyle = hot ? '#ff3b52' : 'rgba(255,255,255,.6)';
       ctx.beginPath(); ctx.moveTo(x + d * 14, y); ctx.lineTo(x, y - 11); ctx.lineTo(x, y + 11); ctx.closePath(); ctx.fill();

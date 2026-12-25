@@ -615,3 +615,9 @@ html.fs-swipe body::after { content: ''; display: block; height: 300vh; }
 
 /* arena: ondata e punteggio a sinistra (in alto ci sono gia' i tasti del test) */
 #v-game.mode-arena .mid-top { position: absolute; left: calc(74px + var(--safe-l)); right: auto; top: calc(10px + var(--safe-t)); transform: none; margin: 0; }
+
+/* arena 3D: analogico in basso a sinistra, MIRA e RICARICA accanto */
+.stick { display: none; }
+#v-game.mode-arena .stick { display: block; position: absolute; left: 0; bottom: 0; width: 112px; height: 112px; border-radius: 50%; background: rgba(10, 12, 18, .45); box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .4); touch-action: none; pointer-events: auto; }
+.stick i { position: absolute; left: 33px; top: 33px; width: 46px; height: 46px; border-radius: 50%; background: rgba(255, 255, 255, .82); pointer-events: none; }
+#v-game.mode-arena .ctl-row, #v-game.mode-arena .gads { margin-left: 126px; }

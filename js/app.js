@@ -1,19 +1,19 @@
-import { Net } from './net.js?v=59';
-import { Host, loadSavedHost, clearSavedHost } from './host.js?v=59';
-import { Camera } from './camera.js?v=59';
-import { Vision, NO_EYE } from './detect.js?v=59';
-import { Drones } from './drones.js?v=59';
-import { Arena } from './arena.js?v=59';
-import { WeaponView } from './weapon.js?v=59';
-import { Chi } from './chi.js?v=59';
-import { Geo, makeKeys, seal } from './geo.js?v=59';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=59';
-import { Defuser } from './defuser.js?v=59';
-import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=59';
+import { Net } from './net.js?v=61';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=61';
+import { Camera } from './camera.js?v=61';
+import { Vision, NO_EYE } from './detect.js?v=61';
+import { Drones } from './drones.js?v=61';
+import { Arena } from './arena.js?v=61';
+import { WeaponView } from './weapon.js?v=61';
+import { Chi } from './chi.js?v=61';
+import { Geo, makeKeys, seal } from './geo.js?v=61';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=61';
+import { Defuser } from './defuser.js?v=61';
+import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=61';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, DM_TIME, teamMode,
   headDamage, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js?v=59';
+} from './data.js?v=61';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -2676,7 +2676,7 @@ async function startArena() {
   A.localCd = {};
   const load = a.start().then(() => true, () => false);
   await enterCamera('arena');
-  if (!await load && arena === a) { exitCamera(); show('home'); modal('Arena', '<p>Non riesco a scaricare l’arena. Controlla la connessione e riprova.</p>', [{ label: 'Ok', primary: true, value: 1 }]); }
+  if (!await load && arena === a) { exitCamera(); show('home'); modal('Arena', '<p>Non riesco ad avviare l’arena. Controlla la connessione e riprova.</p>', [{ label: 'Ok', primary: true, value: 1 }]); }
 }
 // il colpo vale: la vita del soldato scende come quella di un giocatore
 function arenaHit(t, o, s) {
@@ -2700,7 +2700,7 @@ function arenaHud() {
   put('#timer', a.wave ? `Ondata ${a.wave}` : 'Preparati…');
   if (A._lv !== '') { A._lv = ''; $('#lives').innerHTML = ''; }
   const ch = vision.loading ? `<span class="chip">Carico il riconoscimento delle persone…${vision.eyeDown != null ? ` ${vision.eyeDown}% (solo la prima volta)` : ''}</span>`
-    : !a.wave ? `<span class="chip">${a.gyro ? 'Girati col telefono per cercare i soldati' : 'Trascina il dito per girarti'}</span>` : A.infoOn ? testChip() : '';
+    : !a.wave ? `<span class="chip">${a.gyro ? 'Cammina con l’analogico, girati col telefono' : 'Cammina con l’analogico, trascina il dito per girarti'}</span>` : A.infoOn ? testChip() : '';
   if (A._ch !== ch) { A._ch = ch; $('#chips').innerHTML = ch; }
 }
 
@@ -2761,6 +2761,7 @@ window.addEventListener('blur', () => letGo());
 window.addEventListener('pagehide', () => letGo());
 // Molla FUOCO e MIRA: quando il telefono gira o arriva un'altra app, il "dito alzato" può non arrivare mai
 function letGo() {
+  if (stickId !== null) stickUp();
   A.firing = false;
   A.firePid = A.aimHeld = null;
   touchesDown.clear();
@@ -3035,7 +3036,7 @@ plantBtn.addEventListener('pointerdown', e => {
 // toccare lo schermo spara (senza giroscopio, nell'allenamento colpisce il punto toccato)
 const screenDown = e => {
   A.inAt = e.timeStamp;
-  if (A.camMode === 'arena' && arena && !arena.gyro) { const p = toGame(e); lookDrag = { id: e.pointerId, ...p, moved: 0 }; return; }
+  if (A.camMode === 'arena' && arena) { const p = toGame(e); lookDrag = { id: e.pointerId, ...p, moved: 0 }; return; }
   if (A.camMode === 'solo' && drones && !drones.gyro) {
     fire(toGame(e), true);
   } else if (A.camMode === 'game' || A.camMode === 'practice' || A.camMode === 'solo' || A.camMode === 'arena') {
@@ -3059,6 +3060,38 @@ document.addEventListener('pointermove', e => {
   if (ev === 'pointerup' && d.moved < 8 && A.camMode === 'arena') { A.inAt = e.timeStamp; fire(null, true); }
 }));
 canvas.addEventListener('pointerdown', screenDown);
+
+// l'analogico dell'arena: il pollice sinistro cammina, il resto dello schermo gira lo sguardo
+const stickEl = $('#stick');
+let stickId = null;
+function stickAt(e) {
+  const r = stickEl.getBoundingClientRect(), c = toGame({ clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }), p = toGame(e), R = r.width * 0.36;
+  let x = (p.x - c.x) / R, y = (c.y - p.y) / R;
+  const l = Math.hypot(x, y);
+  if (l > 1) { x /= l; y /= l; }
+  if (arena) arena.stick = { x, y };
+  stickEl.firstElementChild.style.transform = `translate(${x * R}px, ${-y * R}px)`;
+}
+function stickUp(e) {
+  if (e && e.pointerId !== stickId) return;
+  stickId = null;
+  if (arena) arena.stick = { x: 0, y: 0 };
+  stickEl.firstElementChild.style.transform = '';
+}
+stickEl.addEventListener('pointerdown', e => { e.preventDefault(); stickId = e.pointerId; try { stickEl.setPointerCapture(e.pointerId); } catch (err) {} stickAt(e); });
+stickEl.addEventListener('pointermove', e => { if (e.pointerId === stickId) stickAt(e); });
+['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev => stickEl.addEventListener(ev, stickUp));
+// col computer: W A S D o le frecce
+const keys = new Set();
+const KEYS = { w: [0, 1], s: [0, -1], a: [-1, 0], d: [1, 0], arrowup: [0, 1], arrowdown: [0, -1], arrowleft: [-1, 0], arrowright: [1, 0] };
+function keyStick(e, on) {
+  const k = e.key.toLowerCase();
+  if (!KEYS[k] || A.camMode !== 'arena' || !arena) return;
+  keys[on ? 'add' : 'delete'](k);
+  arena.stick = [...keys].reduce((a, q) => ({ x: a.x + KEYS[q][0], y: a.y + KEYS[q][1] }), { x: 0, y: 0 });
+}
+window.addEventListener('keydown', e => keyStick(e, true));
+window.addEventListener('keyup', e => keyStick(e, false));
 if (hxScreen) hxScreen.addEventListener('pointerdown', screenDown);
 
 $('#print-size').addEventListener('click', e => {
@@ -3091,7 +3124,7 @@ window.addEventListener('beforeunload', () => {
 // ---------------------------------------------------------------- versione
 // Il telefono tiene in memoria la pagina per un po': se online c'è una versione più nuova, la
 // ricarico con un indirizzo diverso, così arriva quella giusta. Mai durante una partita.
-const APP_VERSION = 59;
+const APP_VERSION = 61;
 async function checkUpdate() {
   if (A.camMode || A.room) return;
   try {
