@@ -1,8 +1,8 @@
 // Arma in prima persona: posizione (fianco / mira), rinculo, fiammata,
 // bossoli, scintille, fumo, traccianti e animazione di ricarica.
-import { ART, MAG, SHELLS } from './weapon-art.js?v=61';
-import { sfx } from './audio.js?v=61';
-import { WEAPONS } from './data.js?v=61';
+import { ART, MAG, SHELLS } from './weapon-art.js?v=62';
+import { sfx } from './audio.js?v=62';
+import { WEAPONS } from './data.js?v=62';
 
 let uidc = 0;
 // il bossolo della pompa che salta fuori è quello della foto
@@ -81,6 +81,8 @@ export class WeaponView {
     this.hipImg = this.rear.querySelector('.hipimg');
     this.adsImg = this.rear.querySelector('.adsimg');
     this.adsMix = -1;
+    // appena presa l'arma la foto in mira è già disegnata (invisibile): alla prima mira non si inceppa
+    this.primeUntil = performance.now() + 1500;
     const q = (s) => this.side.querySelector(s);
     this.parts = { mag: q('.mag'), handl: q('.handl'), newmag: q('.newmag'), slide: q('.slide'), shell: q('.shell'), left: q('.left'), box: q('.box') };
     this.cfg = { ...this.baseCfg, ...(this.art.cfg || {}) };
@@ -355,11 +357,11 @@ export class WeaponView {
     if (this.adsImg) {
       // la foto in mira entra sopra quella a fianco, che resta piena finché l'altra non la copre
       // tutta: così a metà strada la pistola non diventa trasparente
-      const mix = Math.round(clamp((a - 0.35) / 0.3, 0, 1) * 20) / 20;
+      const mix = Math.max(now < this.primeUntil ? 0.004 : 0, Math.round(clamp((a - 0.35) / 0.3, 0, 1) * 20) / 20);
       if (mix !== this.adsMix) {
         this.adsMix = mix;
-        this.adsImg.setAttribute('opacity', mix);
-        this.hipImg.setAttribute('opacity', mix >= 1 ? 0 : 1);
+        this.adsImg.style.opacity = mix;
+        this.hipImg.style.opacity = mix >= 1 ? 0 : 1;
       }
     }
 

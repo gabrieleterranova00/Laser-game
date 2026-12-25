@@ -1,19 +1,19 @@
-import { Net } from './net.js?v=61';
-import { Host, loadSavedHost, clearSavedHost } from './host.js?v=61';
-import { Camera } from './camera.js?v=61';
-import { Vision, NO_EYE } from './detect.js?v=61';
-import { Drones } from './drones.js?v=61';
-import { Arena } from './arena.js?v=61';
-import { WeaponView } from './weapon.js?v=61';
-import { Chi } from './chi.js?v=61';
-import { Geo, makeKeys, seal } from './geo.js?v=61';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=61';
-import { Defuser } from './defuser.js?v=61';
-import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=61';
+import { Net } from './net.js?v=62';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=62';
+import { Camera } from './camera.js?v=62';
+import { Vision, NO_EYE } from './detect.js?v=62';
+import { Drones } from './drones.js?v=62';
+import { Arena } from './arena.js?v=62';
+import { WeaponView } from './weapon.js?v=62';
+import { Chi } from './chi.js?v=62';
+import { Geo, makeKeys, seal } from './geo.js?v=62';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=62';
+import { Defuser } from './defuser.js?v=62';
+import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=62';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, DM_TIME, teamMode,
   headDamage, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js?v=61';
+} from './data.js?v=62';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -987,6 +987,9 @@ function loop(t) {
   fctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   fctx.clearRect(0, 0, W, H);
   const now = performance.now();
+  // fotogrammi al secondo per la riga Info, aggiornati una volta ogni 2 secondi
+  A.fpsN = (A.fpsN || 0) + 1;
+  if (now - (A.fpsAt || 0) > 2000) { A.fps = A.fpsAt ? A.fpsN * 1000 / (now - A.fpsAt) : 0; A.fpsN = 0; A.fpsAt = now; }
   // l'arena si disegna prima di tutto: il riconoscimento guarda il fotogramma di adesso
   if (A.camMode === 'arena' && arena && arena.im) {
     if (!vision.loading) arena.go();
@@ -2183,7 +2186,7 @@ function setSty(el, prop, val) {
 // la riga coi numeri del Test (e dell'arena)
 function testChip() {
   const t = A.ts || { n: 0 };
-  return `<span class="chip xray">${A.camMode === 'arena' ? 'Arena' : 'Test'} v${APP_VERSION} · ${esc(vision.eyeTxt)}${A.xrayOn ? '<i style="background:#33e178"></i>corpo<i style="background:#ffdc40"></i>testa' : ''}${t.n ? ` · presi ${t.hit}/${t.n} · colpo ${t.ms} ms${t.src === 'subito' ? '' : (t.by === 'occhio' ? ' (occhio' : t.by === 'rapido' ? ' (controllo rapido' : t.by === 'mappa' ? ' (sagoma appena arrivata' : ' (dal calcolo') + (t.why ? ': ' + (STALE_TXT[t.why] || t.why) : '') + ')'}${t.img != null ? ` · immagine ${t.img} ms` : ''}${t.calc != null ? ` · calcolo ${t.calc} ms${t.nc ? ' (' + t.nc + ')' : ''}` : ''}${scoutTxt()}` : ''}</span>`;
+  return `<span class="chip xray">${A.camMode === 'arena' ? 'Arena' : 'Test'} v${APP_VERSION} · ${Math.round(A.fps || 0)} fps · ${esc(vision.eyeTxt)}${A.xrayOn ? '<i style="background:#33e178"></i>corpo<i style="background:#ffdc40"></i>testa' : ''}${t.n ? ` · presi ${t.hit}/${t.n} · colpo ${t.ms} ms${t.src === 'subito' ? '' : (t.by === 'occhio' ? ' (occhio' : t.by === 'rapido' ? ' (controllo rapido' : t.by === 'mappa' ? ' (sagoma appena arrivata' : ' (dal calcolo') + (t.why ? ': ' + (STALE_TXT[t.why] || t.why) : '') + ')'}${t.img != null ? ` · immagine ${t.img} ms` : ''}${t.calc != null ? ` · calcolo ${t.calc} ms${t.nc ? ' (' + t.nc + ')' : ''}` : ''}${scoutTxt()}` : ''}</span>`;
 }
 
 function renderHud() {
@@ -3124,7 +3127,7 @@ window.addEventListener('beforeunload', () => {
 // ---------------------------------------------------------------- versione
 // Il telefono tiene in memoria la pagina per un po': se online c'è una versione più nuova, la
 // ricarico con un indirizzo diverso, così arriva quella giusta. Mai durante una partita.
-const APP_VERSION = 61;
+const APP_VERSION = 62;
 async function checkUpdate() {
   if (A.camMode || A.room) return;
   try {

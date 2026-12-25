@@ -119,12 +119,14 @@ const placed = (cls, src, P) => {
   const x = 200 - P.sx * P.u, y = 52 - P.sy * P.u;
   return `<image class="${cls}" href="${src}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${(P.w * P.u).toFixed(1)}" height="${(P.h * P.u).toFixed(1)}"/>`;
 };
-function pistolPhotoRear(k, pc) {
-  return `<svg viewBox="0 0 400 400" class="rear photo">${defs(k, pc)}
-  ${placed('hipimg', 'img/pistola-dietro.webp', PR)}
-  ${placed('adsimg', 'img/pistola-mira.webp', PA).replace('/>', ' opacity="0"/>')}
-  ${flash(k, 200, 47, 0.7)}
-  </svg>`;
+// Le armi con due foto (a fianco e in mira): due immagini vere, non dentro un disegno SVG. Così la
+// dissolvenza la fa la scheda grafica; nell'SVG ogni passo ridisegnava tutta la foto (su Android a scatti)
+const layer = (cls, src, P, o) => {
+  const pc = v => (v / 4).toFixed(3) + '%';
+  return `<img class="${cls}" src="${src}" alt="" draggable="false" style="left:${pc(200 - P.sx * P.u)};top:${pc(52 - P.sy * P.u)};width:${pc(P.w * P.u)};height:${pc(P.h * P.u)};opacity:${o}">`;
+};
+function pistolPhotoRear() {
+  return layer('hipimg', 'img/pistola-dietro.webp', PR, 1) + layer('adsimg', 'img/pistola-mira.webp', PA, 0);
 }
 
 // Vista di lato (900x594, coordinate della foto; il file ha il braccio allungato di 300 px a sinistra e in basso). Il caricatore e la mano sono davanti alla
@@ -256,11 +258,8 @@ function shotgunPhotoSide(k) {
 // cannocchiale (il centro del reticolo, 512,511), più grande: la lente è trasparente.
 const CH = { w: 1024, h: 1024, sx: 512, sy: 451, u: 0.6 };
 const CA = { w: 1024, h: 1024, sx: 512, sy: 511.5, u: 0.94 };
-function sniperPhotoRear(k, pc) {
-  return `<svg viewBox="0 0 400 400" class="rear photo">${defs(k, pc)}
-  ${placed('hipimg', 'img/cecchino-dietro.webp', CH)}
-  ${placed('adsimg', 'img/cecchino-mira.webp', CA).replace('/>', ' opacity="0"/>')}
-  </svg>`;
+function sniperPhotoRear() {
+  return layer('hipimg', 'img/cecchino-dietro.webp', CH, 1) + layer('adsimg', 'img/cecchino-mira.webp', CA, 0);
 }
 // Di lato (900x594, braccio allungato di 300 px): il caricatore è un pezzo a parte, che esce e rientra
 function sniperPhotoSide(k) {

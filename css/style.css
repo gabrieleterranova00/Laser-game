@@ -511,6 +511,7 @@ body[data-view="game"] .toast { font-size: 13px; padding: 7px 13px; border-radiu
 .gun svg { width: 100%; height: 100%; display: block; overflow: visible; filter: drop-shadow(0 6px 14px rgba(0,0,0,.45)); }
 .gun .mflash { transition: none; mix-blend-mode: screen; }
 .gun svg.photo { filter: none; }
+.gun .hipimg, .gun .adsimg { position: absolute; display: block; max-width: none; will-change: opacity; }
 .gun.scoped .g-rear { visibility: hidden !important; }
 .scope { position: absolute; inset: 0; pointer-events: none; display: none;
   background: radial-gradient(circle at 50% 50%, transparent 0, transparent calc(min(46vh, 46vw) - 2px), #000 calc(min(46vh, 46vw) + 1px)); }
