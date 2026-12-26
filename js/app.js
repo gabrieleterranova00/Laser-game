@@ -1,20 +1,20 @@
-import { Net } from './net.js?v=65';
-import { Host, loadSavedHost, clearSavedHost } from './host.js?v=65';
-import { Camera } from './camera.js?v=65';
-import { Vision, NO_EYE } from './detect.js?v=65';
-import { Drones } from './drones.js?v=65';
-import { Arena } from './arena.js?v=65';
-import { WeaponView } from './weapon.js?v=65';
-import { Chi } from './chi.js?v=65';
-import { Abiti, clothes, remember, pick } from './abiti.js?v=65';
-import { Geo, makeKeys, seal } from './geo.js?v=65';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=65';
-import { Defuser } from './defuser.js?v=65';
-import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=65';
+import { Net } from './net.js?v=66';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=66';
+import { Camera } from './camera.js?v=66';
+import { Vision, NO_EYE } from './detect.js?v=66';
+import { Drones } from './drones.js?v=66';
+import { Arena } from './arena.js?v=66';
+import { WeaponView } from './weapon.js?v=66';
+import { Chi } from './chi.js?v=66';
+import { Abiti, clothes, remember, pick } from './abiti.js?v=66';
+import { Geo, makeKeys, seal } from './geo.js?v=66';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=66';
+import { Defuser } from './defuser.js?v=66';
+import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=66';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, DM_TIME, teamMode,
   headDamage, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js?v=65';
+} from './data.js?v=66';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -3288,7 +3288,7 @@ window.addEventListener('beforeunload', () => {
 // ---------------------------------------------------------------- versione
 // Il telefono tiene in memoria la pagina per un po': se online c'è una versione più nuova, la
 // ricarico con un indirizzo diverso, così arriva quella giusta. Mai durante una partita.
-const APP_VERSION = 65;
+const APP_VERSION = 66;
 async function checkUpdate() {
   if (A.camMode || A.room) return;
   try {

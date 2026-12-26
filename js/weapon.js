@@ -1,8 +1,8 @@
 // Arma in prima persona: posizione (fianco / mira), rinculo, fiammata,
 // bossoli, scintille, fumo, traccianti e animazione di ricarica.
-import { ART, MAG, SHELLS } from './weapon-art.js?v=65';
-import { sfx } from './audio.js?v=65';
-import { WEAPONS } from './data.js?v=65';
+import { ART, MAG, SHELLS } from './weapon-art.js?v=66';
+import { sfx } from './audio.js?v=66';
+import { WEAPONS } from './data.js?v=66';
 
 let uidc = 0;
 // il bossolo della pompa che salta fuori è quello della foto

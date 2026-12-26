@@ -15,7 +15,7 @@
 // lavoro e chiude la pagina (github.com/microsoft/onnxruntime/issues/26827)
 // (?occhio=m32, le prove senza scheda grafica, usa quella nuova: su più thread va solo lì)
 const cdn = v => `https://cdn.jsdelivr.net/npm/onnxruntime-web@${v}/dist/`, V = '1.20.1', V_TEST = '1.31.1';
-import { clothes } from './abiti.js?v=65';
+import { clothes } from './abiti.js?v=66';
 // lato dell'immagine che guarda il modello (256 per quello più leggero); i ritagli arrivano sempre da SRC
 const SRC = 320, NM = 32, NC = 84;
 let N = SRC;
