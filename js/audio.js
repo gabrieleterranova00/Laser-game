@@ -52,15 +52,39 @@ export function unlockAudio() {
     if (!ctx) {
       ctx = new (window.AudioContext || window.webkitAudioContext)();
       master = ctx.createGain();
-      master.gain.value = 0.55;
-      master.connect(ctx.destination);
+      master.gain.value = LOUD;
+      // quando più suoni si sommano i picchi si arrotondano invece di gracchiare (nessun ritardo)
+      const soft = ctx.createWaveShaper();
+      soft.curve = softCurve();
+      master.connect(soft).connect(ctx.destination);
+      warm();
     }
     if (ctx.state === 'suspended') ctx.resume();
   } catch (e) {}
 }
 
+const LOUD = 1.35; // volume generale: si deve sentire dall'altoparlante del telefono, anche all'aperto
+function softCurve() {
+  const n = 2049, c = new Float32Array(n), K = 0.5, TOP = 0.76;
+  for (let i = 0; i < n; i++) {
+    const x = (i / (n - 1)) * 2 - 1, a = Math.abs(x);
+    // fino a metà resta uguale, poi si piega verso il massimo
+    c[i] = Math.sign(x) * (a <= K ? a : K + (TOP - K) * Math.tanh((a - K) / (TOP - K)));
+  }
+  return c;
+}
+
 export function setMuted(m) {
   muted = m;
+}
+
+// ogni sparo esce un filo diverso (tono e volume), se no una raffica sembra un disco rotto
+let vary = 1, loud = 1, out = null;
+function varied(pitch, vol, f, dest = null) {
+  vary = 1 + (Math.random() * 2 - 1) * pitch;
+  loud = 1 + (Math.random() * 2 - 1) * vol;
+  out = dest;
+  try { f(); } finally { vary = loud = 1; out = null; }
 }
 
 function tone({ type = 'square', f0 = 440, f1 = null, dur = 0.15, vol = 0.3, delay = 0, attack = 0.005 }) {
@@ -69,31 +93,52 @@ function tone({ type = 'square', f0 = 440, f1 = null, dur = 0.15, vol = 0.3, del
   const o = ctx.createOscillator();
   const g = ctx.createGain();
   o.type = type;
-  o.frequency.setValueAtTime(f0, t);
-  if (f1) o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+  o.frequency.setValueAtTime(f0 * vary, t);
+  if (f1) o.frequency.exponentialRampToValueAtTime(Math.max(20, f1 * vary), t + dur);
   g.gain.setValueAtTime(0.0001, t);
-  g.gain.exponentialRampToValueAtTime(vol, t + attack);
+  g.gain.exponentialRampToValueAtTime(vol * loud, t + attack);
   g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  o.connect(g).connect(master);
+  o.connect(g).connect(out || master);
   o.start(t);
   o.stop(t + dur + 0.02);
+}
+
+// I fruscii (spari, clic) si calcolano una volta sola e si riusano: prima ogni colpo ne rifaceva
+// uno nuovo proprio nell'istante dello sparo
+const hisses = new Map();
+const TAKES = 3;
+function hiss(dur, decay) {
+  const key = dur + '/' + decay;
+  let L = hisses.get(key);
+  if (!L) {
+    const len = Math.max(1, Math.floor(ctx.sampleRate * dur));
+    L = Array.from({ length: TAKES }, () => {
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate), d = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay);
+      return buf;
+    });
+    L.k = 0;
+    hisses.set(key, L);
+  }
+  return L[L.k = (L.k + 1) % TAKES];
+}
+// quelli degli spari si preparano appena si accende l'audio
+function warm() {
+  for (const [d, k] of [[0.06, 2], [0.7, 3], [0.5, 2], [0.45, 2.5], [0.09, 2], [0.16, 2.5], [0.12, 2], [0.12, 1], [0.035, 3], [0.08, 2]]) hiss(d, k);
 }
 
 function noise({ dur = 0.3, vol = 0.25, delay = 0, hp = 800, lp = 0, decay = 1 }) {
   if (!ctx || muted) return;
   const t = ctx.currentTime + delay;
-  const len = Math.max(1, Math.floor(ctx.sampleRate * dur));
-  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
-  const d = buf.getChannelData(0);
-  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay);
   const s = ctx.createBufferSource();
-  s.buffer = buf;
+  s.buffer = hiss(dur, decay);
+  s.playbackRate.value = vary;
   let node = s;
   if (hp) { const f = ctx.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = hp; node.connect(f); node = f; }
   if (lp) { const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = lp; node.connect(f); node = f; }
   const g = ctx.createGain();
-  g.gain.value = vol;
-  node.connect(g).connect(master);
+  g.gain.value = vol * loud;
+  node.connect(g).connect(out || master);
   s.start(t);
 }
 
@@ -103,27 +148,35 @@ function click(delay = 0, f = 2400, vol = 0.25) {
   tone({ type: 'square', f0: f / 3, f1: f / 6, dur: 0.03, vol: vol * 0.4, delay });
 }
 
+function shotSound(w) {
+  if (w === 'cecchino') {
+    noise({ dur: 0.06, vol: 0.38, hp: 1800, decay: 2 });
+    noise({ dur: 0.7, vol: 0.55, hp: 60, lp: 1400, decay: 3 });
+    tone({ type: 'sine', f0: 140, f1: 35, dur: 0.35, vol: 0.6 });
+    noise({ dur: 0.5, vol: 0.12, hp: 200, lp: 900, delay: 0.18, decay: 2 });
+  } else if (w === 'pompa') {
+    noise({ dur: 0.45, vol: 0.7, hp: 50, lp: 2200, decay: 2.5 });
+    tone({ type: 'sine', f0: 110, f1: 30, dur: 0.3, vol: 0.7 });
+  } else if (w === 'raffica') {
+    noise({ dur: 0.09, vol: 0.4, hp: 400, lp: 5000, decay: 2 });
+    tone({ type: 'sine', f0: 180, f1: 60, dur: 0.06, vol: 0.35 });
+  } else {
+    noise({ dur: 0.16, vol: 0.5, hp: 300, lp: 4500, decay: 2.5 });
+    tone({ type: 'sine', f0: 170, f1: 45, dur: 0.12, vol: 0.5 });
+    click(0, 3000, 0.15);
+  }
+}
+
 export const sfx = {
-  shot(w) {
-    if (w === 'cecchino') {
-      noise({ dur: 0.06, vol: 0.6, hp: 1800, decay: 2 });
-      noise({ dur: 0.7, vol: 0.55, hp: 60, lp: 1400, decay: 3 });
-      tone({ type: 'sine', f0: 140, f1: 35, dur: 0.35, vol: 0.6 });
-      noise({ dur: 0.5, vol: 0.12, hp: 200, lp: 900, delay: 0.18, decay: 2 });
-    } else if (w === 'pompa') {
-      noise({ dur: 0.45, vol: 0.7, hp: 50, lp: 2200, decay: 2.5 });
-      tone({ type: 'sine', f0: 110, f1: 30, dur: 0.3, vol: 0.7 });
-    } else if (w === 'raffica') {
-      noise({ dur: 0.09, vol: 0.4, hp: 400, lp: 5000, decay: 2 });
-      tone({ type: 'sine', f0: 180, f1: 60, dur: 0.06, vol: 0.35 });
-    } else {
-      noise({ dur: 0.16, vol: 0.5, hp: 300, lp: 4500, decay: 2.5 });
-      tone({ type: 'sine', f0: 170, f1: 45, dur: 0.12, vol: 0.5 });
-      click(0, 3000, 0.15);
-    }
-  },
+  shot(w) { varied(0.05, 0.1, () => shotSound(w)); },
   // sparo dei soldati dell'arena: più lontano e più cupo del proprio
-  farShot() { noise({ dur: 0.12, vol: 0.2, hp: 200, lp: 2400, decay: 2 }); tone({ type: 'sine', f0: 130, f1: 50, dur: 0.08, vol: 0.16 }); },
+  // side: da che parte arriva (-1 sinistra, 1 destra) · near: quanto è vicino (0…1)
+  farShot(side = 0, near = 0.5) {
+    if (!ctx || muted) return;
+    let to = null;
+    if (ctx.createStereoPanner) { to = ctx.createStereoPanner(); to.pan.value = Math.max(-0.85, Math.min(0.85, side)); to.connect(master); }
+    varied(0.06, 0.1, () => { loud *= 0.6 + near * 0.8; noise({ dur: 0.12, vol: 0.2, hp: 200, lp: 2400, decay: 2 }); tone({ type: 'sine', f0: 130, f1: 50, dur: 0.08, vol: 0.16 }); }, to);
+  },
   casing() { const d = 0.35 + Math.random() * 0.2; [0, 0.09, 0.15].forEach((x, i) => tone({ type: 'triangle', f0: 3800 + Math.random() * 900, dur: 0.05, vol: 0.06 / (i + 1), delay: d + x })); },
   pump(delay = 0.25) { noise({ dur: 0.08, vol: 0.3, hp: 900, lp: 4000, delay, decay: 2 }); click(delay + 0.03, 1600, 0.3); noise({ dur: 0.08, vol: 0.3, hp: 900, lp: 4000, delay: delay + 0.18, decay: 2 }); click(delay + 0.22, 1900, 0.35); },
   bolt(delay = 0.3) { click(delay, 1500, 0.3); noise({ dur: 0.12, vol: 0.18, hp: 1200, delay: delay + 0.05 }); click(delay + 0.22, 2100, 0.3); click(delay + 0.38, 1300, 0.35); },
@@ -131,7 +184,11 @@ export const sfx = {
   magIn() { click(0, 1100, 0.45); tone({ type: 'square', f0: 260, f1: 140, dur: 0.05, vol: 0.15 }); },
   rack() { noise({ dur: 0.07, vol: 0.25, hp: 1000, decay: 2 }); click(0.02, 2000, 0.3); click(0.14, 2600, 0.35); },
   shell() { click(0, 1200, 0.3); noise({ dur: 0.06, vol: 0.12, hp: 600, lp: 2000, delay: 0.02 }); },
-  hitConfirm() { tone({ type: 'triangle', f0: 1650, dur: 0.06, vol: 0.28 }); tone({ type: 'triangle', f0: 2300, dur: 0.08, vol: 0.22, delay: 0.05 }); },
+  // in testa il suono è diverso: più acuto e con un colpo secco, si riconosce senza guardare
+  hitConfirm(head) {
+    if (head) { click(0, 3800, 0.3); tone({ type: 'triangle', f0: 2100, dur: 0.07, vol: 0.32 }); tone({ type: 'triangle', f0: 3150, dur: 0.16, vol: 0.28, delay: 0.045 }); return; }
+    tone({ type: 'triangle', f0: 1650, dur: 0.06, vol: 0.28 }); tone({ type: 'triangle', f0: 2300, dur: 0.08, vol: 0.22, delay: 0.05 });
+  },
   kill() { [660, 880, 1320].forEach((f, i) => tone({ type: 'triangle', f0: f, dur: 0.18, vol: 0.3, delay: i * 0.08 })); },
   hurt() { noise({ dur: 0.12, vol: 0.35, hp: 200, lp: 1500 }); tone({ type: 'sawtooth', f0: 160, f1: 60, dur: 0.25, vol: 0.35 }); },
   die() { tone({ type: 'sawtooth', f0: 400, f1: 40, dur: 0.9, vol: 0.4 }); noise({ dur: 0.6, vol: 0.2, hp: 200 }); },

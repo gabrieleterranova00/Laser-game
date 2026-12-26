@@ -3,9 +3,9 @@
 // persone, hitbox, armi e danni sono gli stessi delle partite vere, perché guardano questa immagine
 // come guarderebbero la stanza. Ci si gira col telefono (giroscopio); senza, si trascina il dito.
 
-import { sfx } from './audio.js?v=66';
-import { rotMatrix } from './drones.js?v=66';
-import { HUMAN_MAX, WEAPONS, HEAD_MULT } from './data.js?v=66';
+import { sfx } from './audio.js?v=67';
+import { rotMatrix } from './drones.js?v=67';
+import { HUMAN_MAX, WEAPONS, HEAD_MULT } from './data.js?v=67';
 
 const DEG = Math.PI / 180;
 // gradi inquadrati sul lato lungo, come una fotocamera
@@ -69,7 +69,7 @@ const blocked = (x, z) => Math.abs(x) > WALL - .8 || Math.abs(z) > WALL - .8 || 
 let assets = null;
 function load() {
   if (assets) return assets;
-  const img = (n, e = 'webp') => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = `img/${n}.${e}?v=66`; });
+  const img = (n, e = 'webp') => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = `img/${n}.${e}?v=67`; });
   const names = ['muro-a', 'muro-b', 'muro-c', 'pavimento', 'cemento', 'sacchi', 'container', 'lamiera', 'legno', 'tetto'];
   assets = Promise.all([import('../vendor/three.module.min.js'), img('soldato-corre'), img('soldato-mira'), ...names.map(n => img('3d-' + n))]).then(([T, run, aim, ...ims]) => {
     // forma dei soldati (dove sono pieni), per sapere chi c'è sotto il mirino
@@ -223,10 +223,14 @@ export class Arena {
 
   // dito trascinato sullo schermo: ci si gira (col giroscopio si aggiunge a quello del telefono)
   drag(dx, dy) {
-    const k = FOV / Math.max(innerWidth, innerHeight);
+    // con lo zoom si gira meno: l'immagine segue il dito anche nel cannocchiale
+    const k = FOV / Math.max(innerWidth, innerHeight) / Math.max(1, this.cam.zoom || 1);
     this.turn -= dx * k;
     if (!this.gyro) { this.yaw = this.turn; this.pitch = Math.max(-28, Math.min(28, this.pitch + dy * k)); }
   }
+
+  // da che parte sta un soldato rispetto a dove guardi (gradi: 0 davanti, 90 a destra)
+  bearing(s) { return Math.atan2(s.x - this.pos.x, -(s.z - this.pos.z)) / DEG - this.yaw; }
 
   look() {
     if (!this.ori) return;
@@ -344,7 +348,8 @@ export class Arena {
 
   shoot(s, now) {
     s.flash = now + 55;
-    sfx.farShot();
+    const from = this.bearing(s) * DEG;
+    sfx.farShot(Math.sin(from), Math.max(0, 1 - Math.hypot(s.x - this.pos.x, s.z - this.pos.z) / 25));
     // dietro un riparo non ti prende
     if (now < this.shieldUntil || !this.running || !this.lineOf(s.x, s.z)) return;
     const d = Math.hypot(s.x - this.pos.x, s.z - this.pos.z), moving = Math.hypot(this.stick.x, this.stick.y) > .5;

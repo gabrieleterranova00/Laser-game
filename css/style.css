@@ -215,6 +215,8 @@ html, body, button, a, input, label { touch-action: manipulation; }
     linear-gradient(to top, rgba(255, 0, 40, .7), transparent 22%) no-repeat; }
 /* colpito: bordi rossi. Sono già disegnati e invisibili: al colpo cambia solo l'opacità (hurtFx in app.js),
    così compaiono al fotogramma dopo anche su un telefono occupato */
+#hurtdir { position: absolute; left: 50%; top: 50%; width: 190px; height: 190px; margin: -95px 0 0 -95px; pointer-events: none; opacity: 0; will-change: opacity; }
+#hurtdir::before { content: ''; position: absolute; inset: 0; border-radius: 50%; border: 9px solid transparent; border-top-color: #ff3b4e; filter: drop-shadow(0 0 2px rgba(0, 0, 0, .8)); -webkit-mask: conic-gradient(from -24deg, #000 48deg, transparent 0); mask: conic-gradient(from -24deg, #000 48deg, transparent 0); }
 #hurtfx { position: absolute; inset: 0; pointer-events: none; opacity: 0; will-change: opacity;
   background:
     linear-gradient(to right, rgba(255, 0, 40, .95), rgba(255, 0, 40, .45) 7%, transparent 24%) no-repeat,

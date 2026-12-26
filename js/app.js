@@ -1,20 +1,20 @@
-import { Net } from './net.js?v=66';
-import { Host, loadSavedHost, clearSavedHost } from './host.js?v=66';
-import { Camera } from './camera.js?v=66';
-import { Vision, NO_EYE } from './detect.js?v=66';
-import { Drones } from './drones.js?v=66';
-import { Arena } from './arena.js?v=66';
-import { WeaponView } from './weapon.js?v=66';
-import { Chi } from './chi.js?v=66';
-import { Abiti, clothes, remember, pick } from './abiti.js?v=66';
-import { Geo, makeKeys, seal } from './geo.js?v=66';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=66';
-import { Defuser } from './defuser.js?v=66';
-import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=66';
+import { Net } from './net.js?v=67';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=67';
+import { Camera } from './camera.js?v=67';
+import { Vision, NO_EYE } from './detect.js?v=67';
+import { Drones } from './drones.js?v=67';
+import { Arena } from './arena.js?v=67';
+import { WeaponView } from './weapon.js?v=67';
+import { Chi } from './chi.js?v=67';
+import { Abiti, clothes, remember, pick } from './abiti.js?v=67';
+import { Geo, makeKeys, seal } from './geo.js?v=67';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=67';
+import { Defuser } from './defuser.js?v=67';
+import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=67';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, DM_TIME, teamMode,
   headDamage, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js?v=66';
+} from './data.js?v=67';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -546,7 +546,7 @@ function onEvents(list) {
         if (e.by === A.pid) {
           // già mostrato subito allo sparo: qui si corregge solo il numero, se diverso
           if (optimDone(e)) break;
-          sfx.hitConfirm();
+          sfx.hitConfirm(!!e.head);
           if (!(performance.now() - (A.hitBuzzAt || 0) < 600)) hitHaptic(!!e.head);
           const hp = A.hitPts[e.to] || A.hitPts['?'];
           const pt = hp && performance.now() - hp.at < 2000 ? hp : null;
@@ -1425,6 +1425,14 @@ function hurtFx(k = 0.8) {
   hurtAn = $('#hurtfx').animate([{ opacity: top }, { opacity: top, offset: 0.16 }, { opacity: top * 0.45, offset: 0.5 }, { opacity: 0 }], { duration: 620, easing: 'linear' });
   if (old) old.cancel();
 }
+// Arena: un arco rosso intorno al centro dice da che parte ti hanno sparato (0 = davanti)
+let fromAn = null;
+function hurtFrom(deg) {
+  const e = $('#hurtdir'), old = fromAn;
+  e.style.transform = `rotate(${deg.toFixed(0)}deg)`;
+  fromAn = e.animate([{ opacity: 0.95 }, { opacity: 0.95, offset: 0.4 }, { opacity: 0 }], { duration: 1100, easing: 'linear' });
+  if (old) old.cancel();
+}
 // Colpito: prima i bordi, poi suono e vibrazione
 function hurt(dmg, head) {
   hurtFx(0.6 + dmg / 80 + (head ? 0.2 : 0));
@@ -1488,8 +1496,9 @@ function fire(tap, manual = false) {
     startReload();
     return;
   }
-  // telefono lento: il mitra tenuto premuto recupera il ritardo del fotogramma, se no spara la metà dei colpi
-  A.lastShot = !manual && w.auto && vision.slow && now - A.lastShot < w.rate * 2 ? A.lastShot + w.rate : now;
+  // il mitra tenuto premuto recupera il ritardo del fotogramma: stessa cadenza su tutti i telefoni,
+  // fluidi o no (prima 8,5 colpi al secondo a 60 fps e 7,5 a 30, invece dei 9,5 dell'arma)
+  A.lastShot = !manual && w.auto && now - A.lastShot < w.rate * 2 ? A.lastShot + w.rate : now;
   A.shots++;
   if (!inf) A.ammo--;
   if (A.ammo <= Math.ceil(w.mag * 0.25) && A.ammo > 0 && !A.lowWarned) { A.lowWarned = true; sfx.lowAmmo(); }
@@ -1635,7 +1644,7 @@ function hitShow(aim, s, who) {
   if (A.camMode === 'practice') {
     gun.confirm(s.tracers);
     hitAnim(aim.head ? 'head' : 'hit', pt);
-    sfx.hitConfirm();
+    sfx.hitConfirm(aim.head);
     hitHaptic(aim.head);
     const key = t ? t.id : A.test ? 'p' + aim.track : 'prova';
     const dmg = predictDmg(null, s.wk, aim);
@@ -1650,7 +1659,7 @@ function hitShow(aim, s, who) {
   hitHaptic(aim.head);
   // colpo e danno si vedono subito (calcolati qui come li calcola l'host); quando arriva la conferma
   // dell'host si corregge il numero se serve, se non arriva (scudo, già eliminato) si toglie
-  sfx.hitConfirm();
+  sfx.hitConfirm(aim.head);
   const o = optimHit(t, s.wk, aim, pt);
   A.hitPts[t.id] = { x: s.px, y: s.py, at: s.now };
   return { t, key: t.id, dmg: o.dmg, head: o.head, aim, who, o };
@@ -2818,7 +2827,7 @@ async function startArena() {
   A.ts = { n: 0, hit: 0, ms: 0 };
   const a = arena = new Arena({
     cam,
-    onHurt: (dmg, head) => hurt(dmg, head),
+    onHurt: (dmg, head, s) => { hurt(dmg, head); hurtFrom(arena.bearing(s)); },
     onWave: n => { sfx.beep(true); popMsg(`Ondata ${n}`, '#ffc940'); },
     onEnd: async r => {
       sfx.die();
@@ -3288,7 +3297,7 @@ window.addEventListener('beforeunload', () => {
 // ---------------------------------------------------------------- versione
 // Il telefono tiene in memoria la pagina per un po': se online c'è una versione più nuova, la
 // ricarico con un indirizzo diverso, così arriva quella giusta. Mai durante una partita.
-const APP_VERSION = 66;
+const APP_VERSION = 67;
 async function checkUpdate() {
   if (A.camMode || A.room) return;
   try {
