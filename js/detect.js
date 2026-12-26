@@ -10,9 +10,9 @@
 //  - "gps": basta colpire una persona; chi sia lo decide l'host con la posizione dei telefoni
 //    (chi non gioca non ha un telefono in partita in quella direzione, quindi non conta).
 
-import { SagomaEngine, mpLoad as mpLoadAt, rgbToLab, colorDist, chroma, median, sampleColor, bodyFrame, holdsPhone, PHONE_GRACE } from './sagoma.js?v=68';
-import { Occhio } from './occhio.js?v=68';
-import { lumaHalf, register as regImg, bodyWeights, bodyOnly } from './register.js?v=68';
+import { SagomaEngine, mpLoad as mpLoadAt, rgbToLab, colorDist, chroma, median, sampleColor, bodyFrame, holdsPhone, PHONE_GRACE } from './sagoma.js?v=69';
+import { Occhio } from './occhio.js?v=69';
+import { lumaHalf, register as regImg, bodyWeights, bodyOnly } from './register.js?v=69';
 
 export { rgbToLab, colorDist, chroma, bodyFrame, holdsPhone, PHONE_GRACE };
 
@@ -264,7 +264,7 @@ export class Vision {
     try {
       // le opzioni per le prove (?nofast, ?nomv, ?noshift) arrivano anche al thread a parte
       const q = new URLSearchParams(location.search), dq = ['nofast', 'nomv', 'noshift', 'slow'].filter(k => q.has(k)).map(k => '&' + k + (q.get(k) ? '=' + q.get(k) : '')).join('');
-      const w = new Worker(new URL('./sagoma-worker.js?v=68' + dq + (q.get('lag') ? '&lag=' + q.get('lag') : ''), import.meta.url), { type: 'module' });
+      const w = new Worker(new URL('./sagoma-worker.js?v=69' + dq + (q.get('lag') ? '&lag=' + q.get('lag') : ''), import.meta.url), { type: 'module' });
       w.onmessage = e => this.onSagoma(e.data);
       w.onerror = e => { console.warn('sagoma worker', e && e.message); this.sagomaHere(); };
       this.sgW = w;
@@ -298,7 +298,7 @@ export class Vision {
   startLook() {
     if (this.lkW || NO_LOOK || !SEG_MODEL) return;
     try {
-      const w = new Worker(new URL('./sguardo-worker.js?v=68' + (q.get('slow') ? '&slow=' + q.get('slow') : ''), import.meta.url), { type: 'module' });
+      const w = new Worker(new URL('./sguardo-worker.js?v=69' + (q.get('slow') ? '&slow=' + q.get('slow') : ''), import.meta.url), { type: 'module' });
       w.onmessage = e => this.onLook(e.data);
       w.onerror = () => { this.lkOn = false; };
       w.postMessage({ t: 'load', opts: SG_OPTS });
@@ -312,7 +312,7 @@ export class Vision {
   startScout() {
     if (this.scW || NO_SCOUT || !VER_MODEL) return;
     try {
-      const w = new Worker(new URL('./sguardo-worker.js?v=68&sentinella' + (q.get('slow') ? '&slow=' + q.get('slow') : ''), import.meta.url), { type: 'module' });
+      const w = new Worker(new URL('./sguardo-worker.js?v=69&sentinella' + (q.get('slow') ? '&slow=' + q.get('slow') : ''), import.meta.url), { type: 'module' });
       w.onmessage = e => { const d = e.data; if (d.t === 'state') this.scOn = !!d.scout; else this.onLook(d); };
       w.onerror = () => { this.scOn = false; };
       w.postMessage({ t: 'load', opts: SG_OPTS, scout: true });
@@ -599,21 +599,21 @@ export class Vision {
 
   // Miniatura in bianco e nero di quello che si vede adesso sullo schermo (larga TW pixel), con lo
   // zoom k (per confrontarla con un'immagine presa con un altro zoom)
-  thumbNow(g, k = g.k) {
+  thumbNow(g, k = g.k, lazy = false) {
     if (NO_REG || NO_QUICK) return null;
     const v = this.cam.video;
-    if (!v || !v.videoWidth || !g.W || !g.H) return null;
+    if (!v || !v.videoWidth || !g.W || !g.H) return lazy ? { T: null } : null;
     // leggere i pixel della fotocamera ferma il gioco finché la scheda grafica non ha finito (su certi
     // Android tanto): la miniatura dello stesso fotogramma si riusa. Dove leggerla costa molto va bene
     // anche quella di un attimo fa (meno di un fotogramma della fotocamera)
     const t0 = performance.now(), fr = this.cam.frameNo, P = this.lastThumb;
-    if (P && P.k === k && P.rot === g.rot && P.W === g.W && P.H === g.H && P.v === v && ((fr && P.fr === fr && t0 - P.at < 60) || (this.thumbMs > 12 && t0 - P.at < 30))) return P.T;
+    if (P && P.k === k && P.rot === g.rot && P.W === g.W && P.H === g.H && P.v === v && ((fr && P.fr === fr && t0 - P.at < 60) || (this.thumbMs > 12 && t0 - P.at < 30))) return lazy ? P : P.T;
     const w = TW * 2, s = w / g.W, h = Math.max(24, Math.round(g.H * s / 2) * 2);
     let c = this._tcan;
     if (!c) { c = this._tcan = document.createElement('canvas'); this._tctx = c.getContext('2d', { willReadFrequently: true }); }
     if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
     const x = this._tctx;
-    try {
+    const draw = x => {
       x.setTransform(1, 0, 0, 1, 0, 0);
       x.fillStyle = '#000';
       x.fillRect(0, 0, w, h);
@@ -621,6 +621,27 @@ export class Vision {
       x.rotate(-g.rot * Math.PI / 180);
       x.scale(k * s, k * s);
       x.drawImage(v, -g.vw / 2, -g.vh / 2, g.vw, g.vh);
+    };
+    // sparo su un telefono lento: qui si copia solo l'immagine di questo istante (la scheda grafica lo fa
+    // al volo); i pixel si leggono dopo, quando lo sparo è già sullo schermo
+    if (lazy) {
+      const G = (this.grabs || (this.grabs = [])).pop() || document.createElement('canvas');
+      if (G.width !== w || G.height !== h) { G.width = w; G.height = h; }
+      try { draw(G.getContext('2d', { alpha: false })); } catch (e) { return { T: null }; }
+      const n = this.thumbN = (this.thumbN || 0) + 1;
+      let T;
+      const L = { k, rot: g.rot, W: g.W, H: g.H, v, fr, at: t0, get T() {
+        if (T !== undefined) return T;
+        T = null;
+        if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+        try { x.setTransform(1, 0, 0, 1, 0, 0); x.drawImage(G, 0, 0); T = lumaHalf(x.getImageData(0, 0, w, h).data, w, h); T.s = s / 2; T.k = k; T.rot = g.rot; T.n = n; } catch (e) {}
+        self.grabs.push(G);
+        return T;
+      } }, self = this;
+      return this.lastThumb = L;
+    }
+    try {
+      draw(x);
       const T = lumaHalf(x.getImageData(0, 0, w, h).data, w, h);
       // s: pixel della miniatura per pixel dello schermo
       T.s = s / 2; T.k = k; T.rot = g.rot; T.n = this.thumbN = (this.thumbN || 0) + 1;
@@ -634,8 +655,11 @@ export class Vision {
   }
 
   // ogni immagine mandata al calcolo: quando è stata presa, la sua miniatura, zoom e giroscopio
-  keepFrame(cap, g, T = this.thumbNow(g)) {
-    this.frames.push({ cap, T, k: g.k, rot: g.rot, turn: g.turn || 0, rv: g.rv || null, W: g.W, H: g.H });
+  // (L: miniatura copiata ma non ancora letta, vedi thumbNow)
+  keepFrame(cap, g, L = null) {
+    const F = { cap, k: g.k, rot: g.rot, turn: g.turn || 0, rv: g.rv || null, W: g.W, H: g.H };
+    if (L) Object.defineProperty(F, 'T', { get: () => L.T }); else F.T = this.thumbNow(g);
+    this.frames.push(F);
     if (this.frames.length > 48) this.frames.shift();
   }
 
@@ -732,6 +756,15 @@ export class Vision {
   // nessuno ('none').
   quickHit(px, py) {
     return this.quickAt(px, py, null);
+  }
+
+  // L'istante dello sparo messo da parte: immagine, zoom e verso di adesso. Le sagome si confrontano con
+  // questo anche un fotogramma dopo, come se si facesse subito
+  holdNow() {
+    const g = this.cam.geom(), cap = performance.now(), L = [];
+    for (const k of [g.k, ...this.eyeMaps.map(m => (this.frameAt(m.cap) || m).k)]) if (!L.some(q => Math.abs(q.k - k) <= k * 0.01)) L.push({ k, t: this.thumbNow(g, k, true) });
+    return { cap, k: g.k, rot: g.rot, rv: g.rv || null, turn: g.turn || 0, g, key: 'h' + cap, L,
+      thumb: k => { const q = L.find(q => Math.abs(q.k - k) <= k * 0.01); return q ? q.t.T : null; } };
   }
 
   // La sentinella non sa chi è: se in quel punto c'è una persona già seguita, si sa anche se ha il telefono

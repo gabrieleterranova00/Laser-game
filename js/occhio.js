@@ -5,8 +5,8 @@
 // Il riconoscimento completo (sagoma-worker) resta, più lento, per sapere chi ha il telefono in mano,
 // dov'è la testa e di che colore è vestito.
 
-import { remember } from './abiti.js?v=68';
-import { rgbToLab } from './sagoma.js?v=68';
+import { remember } from './abiti.js?v=69';
+import { rgbToLab } from './sagoma.js?v=69';
 
 // errore del confronto delle miniature (pixel della miniatura), come in detect.js
 const regErr = c => 0.15 + 0.6 * Math.max(0, 1 - c);
@@ -28,6 +28,7 @@ const [SURE, YES, ALSO] = LITE ? [0.7, 0.5, 0.3] : [0.8, 0.6, 0.4];
 const SLOW_MS = 260, HEAD_MS = 400, SAID_MS = 500;
 // scheda grafica lenta (ms a sguardo): uno sparo alla volta, e un po' di respiro tra uno sguardo e l'altro
 const CPU_MAX_MS = 900, TIRED_MS = 70, HELD_MS = 900;
+const TAP_MS = 7;
 const NEAR_MS = 260, WAIT_MS = 340, GIVEUP_MS = 2500;
 // quello che si sa di una persona dal riconoscimento completo
 const WHO_MS = 4000;
@@ -121,7 +122,7 @@ export const Occhio = {
     try {
       if (this.eyeCrash) { end(false, `pagina chiusa: ${this.eyeCrash}`); return; }
       if (!wasm && !LITE && !navigator.gpu) { end(false, 'niente scheda grafica'); return; }
-      const w = this.eyeW = new Worker(new URL('./occhio-worker.js?v=68', import.meta.url), { type: 'module' });
+      const w = this.eyeW = new Worker(new URL('./occhio-worker.js?v=69', import.meta.url), { type: 'module' });
       w.onmessage = e => { const d = e.data; if (d.t === 'state') { this.eyeEp = d.ep || ''; end(d.ok, d.why); } else this.eyeSeen(d); };
       w.onerror = e => { if (this.eyeState === 'loading') end(false, (e && e.message) || 'thread'); else this.eyeFail((e && e.message) || 'thread'); };
       this.eyeNote('scarico');
@@ -179,9 +180,9 @@ export const Occhio = {
   },
 
   eyeSend(m) {
-    const g = m.g = this.cam.geom(), id = m.id = ++this.reqId;
-    m.cap = performance.now();
-    this.keepFrame(m.cap, g);
+    const h = m.hold, g = m.g = h ? h.g : this.cam.geom(), id = m.id = ++this.reqId;
+    m.cap = h ? h.cap : performance.now();
+    this.keepFrame(m.cap, g, h && h.L[0].t);
     m.F = this.frames[this.frames.length - 1];
     if (m.px == null) { m.px = g.W / 2; m.py = g.H / 2; }
     this.eyeR.set(id, m);
@@ -421,13 +422,19 @@ export const Occhio = {
   // Come liveView, con le sagome dell'occhio: ognuna portata all'istante T0. Sono di pochi centesimi
   // di secondo prima: basta ritrovare il corpo (o la scena) nella miniatura; niente previsioni
   eyeView(T0) {
+    const { C, item } = this.eyeItems(T0), list = this.eyeMaps.map(item);
+    // nel disegno una sagoma sola per persona: la più completa tra le più fresche
+    for (const a of list) a.alt = list.some(b => b !== a && b.m.id === a.m.id && !b.stale && (b.m.side > a.m.side || a.stale)) || list.some(b => b !== a && !b.stale && b.m.id !== a.m.id && a.age - b.age > 100 && inter(a.m.box, b.m.box) > 0.7 * Math.max(a.m.box.w * a.m.box.h, b.m.box.w * b.m.box.h));
+    return { age0: list.length ? Math.min(...list.map(i => Math.abs(i.age))) : 1e9, C, list };
+  },
+  eyeItems(T0) {
     const now = performance.now();
     T0 = T0 || this.nowTarget(now);
     const g = T0.g, C = { x: g.W / 2, y: g.H / 2 }, memo = this.regNow || (this.regNow = new Map());
     for (const [k, r] of memo) if (now - r.at > 1500) memo.delete(k);
     const reg = (key, make) => { const c = memo.get(key); if (c && (T0.key || key[0] === 'T' || now - c.at < 40)) return c.v; const v = make(); memo.set(key, { v, at: now }); return v; };
     const f = Math.max(g.vw, g.vh) * 0.74 * g.k;
-    const list = this.eyeMaps.map(m => {
+    const item = m => {
       const F = this.frameAt(m.cap) || { cap: m.cap, T: null, k: m.k, rot: m.rot, turn: 0, rv: null }, age = T0.cap - m.cap, aa = Math.abs(age), mn = Math.min(m.box.w, m.box.h);
       const out = (dx, dy, u, stale, by, S, B) => ({ m, age, dx, dy, z: F.k / T0.k, u, stale, seg: false, reg: S ? +S.c.toFixed(2) : null, body: B ? +B.c.toFixed(2) : null, still: false, why: `${m.id}:${Math.round(age)}ms ${by} u${u.toFixed(1)}${stale ? ' ' + stale : ''}` });
       if (F.rot !== T0.rot) return out(0, 0, 0, 'zoom', 'verso');
@@ -443,19 +450,19 @@ export const Occhio = {
       if (S) { const u = regErr(S.c) / F.T.s + 0.05 * Math.hypot(S.dx, S.dy) + walk; return out(S.dx, S.dy, u, u > mn * 0.25 ? 'moving' : null, 'scena', S, null); }
       const gy = F.rv && T0.rv, dg = gy ? Math.hypot(T0.rv[0] - F.rv[0], T0.rv[1] - F.rv[1]) : Math.abs((T0.turn || 0) - (F.turn || 0)), u = f * dg * Math.PI / 180 + (gy ? 0 : 0.05 * aa) + walk;
       return out(0, 0, u, u > mn * 0.2 ? 'turn' : null, 'ferma', null, null);
-    });
-    // nel disegno una sagoma sola per persona: la più completa tra le più fresche
-    for (const a of list) a.alt = list.some(b => b !== a && b.m.id === a.m.id && !b.stale && (b.m.side > a.m.side || a.stale)) || list.some(b => b !== a && !b.stale && b.m.id !== a.m.id && a.age - b.age > 100 && inter(a.m.box, b.m.box) > 0.7 * Math.max(a.m.box.w * a.m.box.h, b.m.box.w * b.m.box.h));
-    return { age0: list.length ? Math.min(...list.map(i => Math.abs(i.age))) : 1e9, C, list };
+    };
+    return { cap: T0.cap, C, item };
   },
 
   // Il punto è addosso a qualcuno? Decide la sagoma più vicina nel tempo che lo dice. maxAge: età massima
   eyeQuick(px, py, T0 = null, maxAge = KEEP_MS) {
-    const V = this.eyeView(T0);
+    // una sagoma alla volta, dalla più vicina nel tempo: appena una lo dice le altre non servono
+    const V = this.eyeItems(T0), ages = m => Math.abs(V.cap - m.cap), seen = [];
     let stale = null;
-    for (const it of V.list.sort((a, b) => Math.abs(a.age) - Math.abs(b.age))) {
-      if (Math.abs(it.age) > maxAge) continue;
-      const m = it.m, x = V.C.x + (px - V.C.x) * it.z - it.dx, y = V.C.y + (py - V.C.y) * it.z - it.dy;
+    for (const m of [...this.eyeMaps].sort((a, b) => ages(a) - ages(b))) {
+      if (ages(m) > maxAge) break;
+      const it = V.item(m), x = V.C.x + (px - V.C.x) * it.z - it.dx, y = V.C.y + (py - V.C.y) * it.z - it.dy;
+      seen.push(it.why);
       const cell = (a, b) => { const c = Math.floor((a - m.x0) / m.step), r = Math.floor((b - m.y0) / m.step); return c < 0 || r < 0 || c >= m.cols || r >= m.rows ? 0 : m.data[r * m.cols + c]; };
       const v = cell(x, y);
       if (!v) continue;
@@ -465,13 +472,18 @@ export const Occhio = {
       if (![[u, 0], [-u, 0], [0, u], [0, -u]].every(([a, b]) => cell(x + a, y + b))) { stale = stale || 'edge'; continue; }
       return { aim: { ...this.eyeAim(m, x, y), head: v === 2 }, ageMs: Math.round(Math.abs(it.age)), map: m, dx: it.dx, dy: it.dy, z: it.z, u: it.u, reg: it.reg, body: it.body, seg: false, still: false, why: it.why };
     }
-    return { stale: stale || (this.eyeMaps.length || this.eyeAt ? 'none' : 'nomap'), ageMs: V.age0 < 1e8 ? Math.round(V.age0) : null, why: V.list.map(i => i.why).join(' ') };
+    return { stale: stale || (this.eyeMaps.length || this.eyeAt ? 'none' : 'nomap'), ageMs: this.eyeMaps.length ? Math.round(Math.min(...this.eyeMaps.map(ages))) : null, why: seen.join(' ') };
   },
+
+  // Quanto pesano i conti di uno sparo su questo telefono (ms, media): sopra TAP_MS si fanno dopo aver
+  // mostrato lo sparo. Sugli Android si parte già così
+  tapTook(ms) { this.tapMs = (this.tapMs == null ? ms : this.tapMs * 0.7 + ms * 0.3); this.tapSlow = this.tapMs > (this.tapSlow ? TAP_MS * 0.6 : TAP_MS); },
+  tapLate() { return this.tapSlow == null ? LITE : this.tapSlow; },
 
   eyeShoot(px, py, info) {
     this.eyeHotAt = performance.now();
     return new Promise(res => {
-      const t0 = performance.now(), R = { shot: true, sides: SHOT, px, py };
+      const t0 = performance.now(), R = { shot: true, sides: SHOT, px, py, hold: info.hold || null };
       R.finish = (aim, diag) => {
         if (R.end) return;
         R.end = true;

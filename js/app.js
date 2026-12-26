@@ -1,22 +1,31 @@
-import { Net } from './net.js?v=68';
-import { Host, loadSavedHost, clearSavedHost } from './host.js?v=68';
-import { Camera } from './camera.js?v=68';
-import { Vision, NO_EYE } from './detect.js?v=68';
-import { Drones } from './drones.js?v=68';
-import { Arena } from './arena.js?v=68';
-import { WeaponView } from './weapon.js?v=68';
-import { Chi } from './chi.js?v=68';
-import { Abiti, clothes, remember, pick } from './abiti.js?v=68';
-import { Geo, makeKeys, seal } from './geo.js?v=68';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=68';
-import { Defuser } from './defuser.js?v=68';
-import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=68';
+import { Net } from './net.js?v=69';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=69';
+import { Camera } from './camera.js?v=69';
+import { Vision, NO_EYE } from './detect.js?v=69';
+import { Drones } from './drones.js?v=69';
+import { Arena } from './arena.js?v=69';
+import { WeaponView } from './weapon.js?v=69';
+import { Chi } from './chi.js?v=69';
+import { Abiti, clothes, remember, pick } from './abiti.js?v=69';
+import { Geo, makeKeys, seal } from './geo.js?v=69';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=69';
+import { Defuser } from './defuser.js?v=69';
+import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=69';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, DM_TIME, teamMode,
   headDamage, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js?v=68';
+} from './data.js?v=69';
 
-const $ = s => document.querySelector(s);
+// gli elementi fissi si cercano una volta sola (il gioco li usa a ogni fotogramma)
+const found = new Map();
+const $ = s => {
+  const c = found.get(s);
+  if (c && c.isConnected) return c;
+  const e = document.querySelector(s);
+  if (e && /^#[\w-]+$/.test(s)) found.set(s, e);
+  return e;
+};
+const setTxt = (e, t) => { if (e.textContent !== t) e.textContent = t; };
 const $$ = s => [...document.querySelectorAll(s)];
 
 const store = {
@@ -78,6 +87,12 @@ const canvas = $('#overlay');
 const ctx = canvas.getContext('2d');
 const fxCanvas = $('#fx');
 const fctx = fxCanvas.getContext('2d');
+// Le due tele sono grandi quanto lo schermo: si puliscono (e il telefono le ricopia) solo se nel
+// fotogramma prima ci si è disegnato qualcosa
+for (const c of [ctx, fctx]) for (const m of ['fill', 'stroke', 'fillRect', 'strokeRect', 'drawImage', 'fillText', 'strokeText']) {
+  const o = c[m];
+  c[m] = function (...a) { c.used = true; return o.apply(c, a); };
+}
 const geo = new Geo();
 const gun = new WeaponView($('#gunhost'));
 const roomSense = new RoomSense(cam);
@@ -990,19 +1005,19 @@ function loop(t) {
   if (DEBUG) debugFps(t);
   lastT = t;
   const W = canvas.clientWidth, H = canvas.clientHeight;
-  const dpr = Math.min(vision.slow ? 1 : ANDROID ? 1.25 : 2, window.devicePixelRatio || 1);
+  const dpr = Math.min(vision.slow ? 1 : ANDROID ? 1 : 1.5, window.devicePixelRatio || 1);
   if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
     canvas.width = Math.round(W * dpr);
     canvas.height = Math.round(H * dpr);
   }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, W, H);
+  if (ctx.used) { ctx.used = false; ctx.clearRect(0, 0, W, H); }
   if (fxCanvas.width !== canvas.width || fxCanvas.height !== canvas.height) {
     fxCanvas.width = canvas.width;
     fxCanvas.height = canvas.height;
   }
   fctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  fctx.clearRect(0, 0, W, H);
+  if (fctx.used) { fctx.used = false; fctx.clearRect(0, 0, W, H); }
   const now = performance.now();
   // fotogrammi al secondo per la riga Info, aggiornati una volta ogni 2 secondi
   A.fpsN = (A.fpsN || 0) + 1;
@@ -1041,7 +1056,9 @@ function loop(t) {
     if (A.camMode === 'abiti') clothStep(now);
   }
   if (A.camMode === 'game') bombFrame(now, W, H);
+  A.inLoop = true;
   if (A.firing && w.auto) fire();
+  A.inLoop = false;
   const g = $('#v-game');
   gun.setVisible(A.camMode !== 'scan' && A.camMode !== 'abiti' && !g.classList.contains('spectate') && !g.classList.contains('dead'));
   gun.update(now, W, H, dt);
@@ -1506,7 +1523,8 @@ function fire(tap, manual = false) {
   haptic(w.kick >= 1 ? 'shotHeavy' : 'shot', manual && oneFinger());
 
   // senza mirare i colpi vanno un po' a caso intorno al centro; mirando vanno dritti
-  const W = canvas.clientWidth, H = canvas.clientHeight;
+  // (misure prese all'ultimo fotogramma: chiederle adesso farebbe rifare i conti di tutta la pagina)
+  const W = gun.W || canvas.clientWidth, H = gun.H || canvas.clientHeight;
   let px = W / 2, py = H / 2;
   if (tap) { px = tap.x; py = tap.y; }
   else {
@@ -1546,11 +1564,16 @@ function fire(tap, manual = false) {
     A.inAt = 0;
     const shot = { px, py, pt, wk, now, inAt, tracers, camMode: A.camMode, epoch: A.camEpoch, shown: null };
     if (A.camMode === 'arena') shot.who = arena.at(px, py);
-    const q = vision.quickHit(px, py);
+    // Telefono che ci mette tanto a decidere: prima si vede lo sparo, e il conto si fa subito dopo che
+    // il fotogramma è uscito, sull'immagine di ADESSO messa da parte. Chi è veloce fa tutto subito
+    const later = vision.eyeOn && cam.ready && vision.tapLate();
+    const hold = later ? vision.holdNow() : null, t0 = performance.now();
+    const q = later ? null : vision.quickHit(px, py);
+    let spent = performance.now() - now;
     shot.q = q;
     if (q && q.aim) sagomaFirst(q.aim, shot);
     // la griglia del calcolo preciso serve solo nella prova con Hitbox (nel Test basta il disegno dal vivo)
-    const info = { xray: A.xrayOn && A.camMode === 'practice' && !A.test };
+    const info = { xray: A.xrayOn && A.camMode === 'practice' && !A.test, hold };
     shot.info = info;
     info.shown = !!shot.shown;
     info.aimR = shot.shown ? shot.shown.aim.r : null;
@@ -1564,7 +1587,23 @@ function fire(tap, manual = false) {
     shotTiming(shot);
     // con Hitbox acceso: il punto esatto del colpo e chi l'ha deciso
     if (hitboxOn()) A.xray = { img: null, step: 6, at: now, x: px, y: py, hit: !!shot.shown, how: shot.shown ? 'subito' : q && q.stale ? 'attendo il calcolo (' + (STALE_TXT[q.stale] || q.stale) + ')' : 'attendo il calcolo', shot };
-    vision.shoot(px, py, tol, info).then(a => {
+    const t1 = performance.now();
+    const answer = vision.shoot(px, py, tol, info);
+    spent = (later ? t0 - now : spent) + performance.now() - t1;
+    shot.after = later;
+    if (later) afterPaint(() => {
+      const t2 = performance.now();
+      if (!shot.final && !shot.shown && A.camMode === shot.camMode && A.camEpoch === shot.epoch) {
+        const q = shot.q = vision.quickAt(px, py, hold);
+        if (q && q.aim) sagomaFirst(q.aim, shot);
+        const X = A.xray;
+        if (X && X.shot === shot) { X.hit = !!shot.shown; X.how = shot.shown ? 'subito' : 'attendo il calcolo'; }
+      }
+      for (const l of hold.L) void l.t.T;
+      vision.tapTook(spent + performance.now() - t2);
+    });
+    else if (vision.eyeOn) vision.tapTook(spent);
+    answer.then(a => {
       if (info.xray) xrayShow(info, shot);
       sagomaResult(a, shot);
       if (A.test || A.camMode === 'arena') testStat(a, info, shot);
@@ -1573,7 +1612,7 @@ function fire(tap, manual = false) {
     return;
   }
   if (A.camMode === 'solo') {
-    hit = drones.fire(tol, pt, !!tap);
+    hit = drones.fire(tol, pt, !!tap, wk);
   } else if (vision.mode === 'gps') {
     aim = vision.hitAt(px, py, tol);
     hit = !!aim;
@@ -1583,11 +1622,17 @@ function fire(tap, manual = false) {
     if (t && A.camMode === 'practice') hit = true;
     else if (t && isActive(t) && canHurt(me(), t)) hit = true;
   }
-  gun.fire(now, { hit, tx: px, ty: py });
+  gun.fire(now, { hit: !!hit, tx: px, ty: py });
   autoReload();
 
   if (A.camMode === 'solo') {
-    if (hit) { hitAnim('hit', pt); sfx.hitConfirm(); hitHaptic(false); }
+    if (hit) {
+      showDmg(hit.id, hit.dmg, pt, hit.crit);
+      hitAnim(hit.kill ? 'kill' : hit.crit ? 'head' : 'hit', pt);
+      sfx.hitConfirm(hit.crit);
+      if (hit.broke) popMsg('Motore distrutto', '#ffc940');
+      if (hit.kill) haptic('kill'); else hitHaptic(hit.crit);
+    }
     return;
   }
   if (vision.mode === 'gps') {
@@ -1899,11 +1944,18 @@ function shotTimes(s, info) {
   const r = v => v == null ? null : Math.round(v);
   return {
     inputToShotMs: r(s.shotMs),
-    inputToHitMs: s.shown ? r(s.late ? s.shownAt - s.inAt : s.shotMs) : null,
+    inputToHitMs: s.shown ? r(s.late || s.after ? s.shownAt - s.inAt : s.shotMs) : null,
     detectorAgeMs: s.q && s.q.ageMs != null ? r(s.q.ageMs) : null,
     inferenceMs: r(info.inferMs),
     totalMs: r(performance.now() - s.inAt),
   };
+}
+// dopo che il prossimo fotogramma (o questo, se lo si sta già preparando) è uscito sullo schermo
+const paintQ = [], paintCh = new MessageChannel();
+paintCh.port1.onmessage = () => { const f = paintQ.shift(); if (f) f(); };
+function afterPaint(f) {
+  const go = () => { paintQ.push(f); paintCh.port2.postMessage(0); };
+  if (A.inLoop) go(); else requestAnimationFrame(go);
 }
 function shotTiming(s) {
   s.shotMs = performance.now() - s.inAt;
@@ -2403,11 +2455,12 @@ function renderHud() {
   if (A.camMode === 'solo') return;
   if (A.camMode === 'arena') { arenaHud(); return; }
   if (A.camMode !== 'game' || !s) {
-    $('#timer').textContent = '';
-    $('#score').textContent = '';
+    setTxt($('#timer'), '');
+    setTxt($('#score'), '');
+    A._sc = null;
     setSty($('#hp-fill'), '--hp', '100');
-    $('#hp-num').textContent = '100';
-    $('#lives').innerHTML = '';
+    setTxt($('#hp-num'), '100');
+    if (A._lv !== '') { A._lv = ''; $('#lives').innerHTML = ''; }
     if (A.camMode === 'practice' && vision.mode === 'sagoma' && (vision.loading || vision.sgPose === 'failed')) {
       const ch = `<span class="chip">${vision.loading ? 'Carico il riconoscimento delle persone…' + (vision.eyeDown != null ? ` ${vision.eyeDown}% (solo la prima volta)` : '') : 'Riconoscimento del corpo non disponibile: conta il riquadro della persona'}</span>`;
       if (A._ch !== ch) { A._ch = ch; $('#chips').innerHTML = ch; }
@@ -2786,7 +2839,7 @@ async function startSolo() {
       setSty($('#hp-fill'), '--hp', String(h.hp));
       $('#hp-fill').classList.toggle('low', h.hp <= 30);
       $('#hp-fill').classList.toggle('shield', drones && drones.shieldUntil > performance.now());
-      $('#hp-num').textContent = String(h.hp);
+      setTxt($('#hp-num'), String(h.hp));
       const sc = `${h.score}`;
       if ($('#score').textContent !== sc) $('#score').textContent = sc;
       const tt = `Ondata ${h.wave}`;
@@ -3179,9 +3232,9 @@ fireBtn.addEventListener('pointerdown', e => {
   if (!hxFire) try { fireBtn.setPointerCapture(e.pointerId); } catch (err) {}
   A.firing = true;
   A.firePid = e.pointerId;
-  fireBtn.classList.add('down');
   A.inAt = e.timeStamp;
   fire(null, true);
+  fireBtn.classList.add('down');
 });
 // (il dito di prima che si alza in ritardo non ferma la raffica di quello nuovo)
 const stopFire = e => { if (A.firePid != null && e.pointerId !== A.firePid) return; A.firePid = null; A.firing = false; fireBtn.classList.remove('down'); };
@@ -3297,7 +3350,7 @@ window.addEventListener('beforeunload', () => {
 // ---------------------------------------------------------------- versione
 // Il telefono tiene in memoria la pagina per un po': se online c'è una versione più nuova, la
 // ricarico con un indirizzo diverso, così arriva quella giusta. Mai durante una partita.
-const APP_VERSION = 68;
+const APP_VERSION = 69;
 async function checkUpdate() {
   if (A.camMode || A.room) return;
   try {

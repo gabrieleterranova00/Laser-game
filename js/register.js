@@ -19,6 +19,7 @@ export function lumaHalf(d, w, h) {
   return { L, w: tw, h: th };
 }
 
+const half = T => T.half || (T.half = down({ L: T.L, w: T.w, h: T.h }));
 // metà larghezza e metà altezza (media di 2×2), anche dei pesi
 function down(T) {
   const w = T.w >> 1, h = T.h >> 1, L = new Float32Array(w * h), W = T.W ? new Float32Array(w * h) : null;
@@ -30,10 +31,20 @@ function down(T) {
   return { L, W, w, h };
 }
 
+// il rettangolo dove i pesi non sono zero: fuori non c'è niente da sommare (una persona copre una piccola
+// parte della miniatura: si fa molto meno lavoro e il risultato è lo stesso)
+function extent({ W, w, h }) {
+  if (!W) return { x0: 0, x1: w, y0: 0, y1: h };
+  let x0 = w, x1 = 0, y0 = h, y1 = 0;
+  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) if (W[i]) { if (x < x0) x0 = x; if (x >= x1) x1 = x + 1; if (y < y0) y0 = y; y1 = y + 1; }
+  return { x0, x1, y0, y1 };
+}
+
 // correlazione tra a e b spostata di (ox, oy) (il punto x di a è in x + ox in b), solo dove si
 // sovrappongono, pesata (W di a: le persone contano poco, si muovono per conto loro)
 function ncc(a, b, ox, oy) {
-  const x0 = Math.max(0, -ox), x1 = Math.min(a.w, b.w - ox), y0 = Math.max(0, -oy), y1 = Math.min(a.h, b.h - oy);
+  const V = a.V || (a.V = extent(a));
+  const x0 = Math.max(V.x0, -ox), x1 = Math.min(V.x1, b.w - ox), y0 = Math.max(V.y0, -oy), y1 = Math.min(V.y1, b.h - oy);
   let n = 0, sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0;
   const A = a.L, B = b.L, W = a.W;
   for (let y = y0; y < y1; y++) {
@@ -59,6 +70,7 @@ function ncc(a, b, ox, oy) {
 // Opzioni: rx, ry spostamento massimo nella miniatura più piccola (un quarto), min correlazione.
 export function register(a, b, o = {}) {
   if (!a || !b || a.w !== b.w || a.h !== b.h || a.w < 16 || a.h < 12) return { fail: 'flat' };
+  a = { L: a.L, W: a.W, w: a.w, h: a.h };
   const rx = o.rx || 7, ry = o.ry || 6, minC = o.min || 0.6, minW = o.minW != null ? o.minW : 0.2, minN = o.minN || 0.4;
   // quanta parte conta (non tutta persone) e c'è abbastanza disegno (non un muro bianco)
   let tw = 0, s = 0, ss = 0;
@@ -66,7 +78,8 @@ export function register(a, b, o = {}) {
   if (tw < a.L.length * minW || tw < 12) return { fail: 'flat', tw: tw / a.L.length };
   const sd = Math.sqrt(Math.max(0, ss / tw - (s / tw) * (s / tw)));
   if (sd < 4) return { fail: 'flat', sd };
-  const a1 = down(a), b1 = down(b), a2 = down(a1), b2 = down(b1);
+  // (le riduzioni dell'immagine di adesso servono a più confronti: si fanno una volta)
+  const a1 = down(a), b1 = half(b), a2 = down(a1), b2 = half(b1);
   const tot2 = a2.W ? a2.W.reduce((p, q) => p + q, 0) : a2.L.length;
   // 1) miniatura più piccola: tutti gli spostamenti; tengo i migliori tre punti (massimi locali)
   const gw = 2 * rx + 1, sc = new Float32Array(gw * (2 * ry + 1)).fill(-2);

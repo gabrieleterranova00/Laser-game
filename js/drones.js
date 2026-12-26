@@ -2,9 +2,70 @@
 // Con il giroscopio i droni restano "fermi nella stanza" e devi girarti per trovarli;
 // senza giroscopio (computer) si muovono sullo schermo e li colpisci toccandoli.
 
-import { sfx, buzz } from './audio.js?v=68';
+import { sfx, buzz } from './audio.js?v=69';
+import { weaponDamage } from './data.js?v=69';
 
 const DEG = Math.PI / 180;
+
+// I tipi di drone. hp: vita · size: grandezza · sp: velocità · dmg: danno del suo colpo
+const KINDS = {
+  scout: { hp: 60, size: 0.8, sp: 1.5, dmg: 8, pts: 100, col: '#35d6f0', shell: ['#e9eef4', '#93a1b3', '#3c4858'] },
+  guardia: { hp: 100, size: 1, sp: 1, dmg: 12, pts: 150, col: '#ff8a3c', shell: ['#8d99a8', '#4b5665', '#1e2631'] },
+  corazzato: { hp: 200, size: 1.3, sp: 0.6, dmg: 18, pts: 300, col: '#ff3b5c', shell: ['#77705f', '#3f3b33', '#191714'] },
+};
+// punti critici: l'occhio (danni doppi, e gli blocca lo sparo) e i due motori (una volta e mezza; a metà
+// della vita del motore si rompe e il drone rallenta)
+const EYE = { x: 0, y: 0.12, r: 0.34, k: 2 }, MOTOR = { x: 1.22, y: -0.34, rx: 0.62, ry: 0.3, k: 1.5, hp: 0.35 };
+
+// I droni si disegnano una volta sola in memoria; in partita si copiano (gradienti e bagliori rifatti a
+// ogni fotogramma costavano tanto ai telefoni lenti)
+const PX = 96, art = {};
+function sheet(w, h, f) { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); x.translate(w / 2, h / 2); x.scale(PX, PX); x.lineJoin = x.lineCap = 'round'; f(x); return c; }
+function glow(col) {
+  return art[col] || (art[col] = sheet(PX * 2, PX * 2, x => { const g = x.createRadialGradient(0, 0, 0, 0, 0, 1); g.addColorStop(0, '#fff'); g.addColorStop(0.18, col); g.addColorStop(0.45, col + '66'); g.addColorStop(1, col + '00'); x.fillStyle = g; x.fillRect(-1, -1, 2, 2); }));
+}
+function poly(x, p) { x.beginPath(); p.forEach(([a, b], i) => (i ? x.lineTo(a, b) : x.moveTo(a, b))); x.closePath(); }
+// la scocca (senza eliche e senza la luce dell'occhio, che si muovono)
+function body(kind) {
+  if (art[kind]) return art[kind];
+  const K = KINDS[kind], [hi, mid, lo] = K.shell, big = kind === 'corazzato', small = kind === 'scout';
+  const paint = x => {
+    const metal = (y0, y1) => { const g = x.createLinearGradient(0, y0, 0, y1); g.addColorStop(0, hi); g.addColorStop(0.5, mid); g.addColorStop(1, lo); return g; };
+    x.strokeStyle = '#0b0f15'; x.lineWidth = 0.045;
+    // bracci
+    for (const s of [-1, 1]) {
+      poly(x, [[s * 0.35, -0.22], [s * 1.2, -0.3], [s * 1.2, -0.12], [s * 0.4, 0.12]]);
+      x.fillStyle = metal(-0.4, 0.15); x.fill(); x.stroke();
+      // motore: anello esterno e mozzo
+      x.beginPath(); x.ellipse(s * MOTOR.x, MOTOR.y, 0.66, 0.24, 0, 0, 7); x.fillStyle = 'rgba(8,12,18,.5)'; x.fill();
+      x.lineWidth = 0.1; x.strokeStyle = lo; x.stroke(); x.lineWidth = 0.035; x.strokeStyle = hi; x.stroke();
+      x.strokeStyle = '#0b0f15'; x.lineWidth = 0.045;
+      x.beginPath(); x.rect(s * MOTOR.x - 0.1, MOTOR.y - 0.16, 0.2, 0.42); x.fillStyle = metal(-0.5, 0.1); x.fill(); x.stroke();
+      x.fillStyle = K.col; x.fillRect(s * MOTOR.x - 0.1, MOTOR.y + 0.16, 0.2, 0.05);
+      // cannoncini sotto
+      if (!small) { x.beginPath(); x.rect(s * 0.52 - 0.07, 0.4, 0.14, big ? 0.52 : 0.38); x.fillStyle = metal(0.3, 0.9); x.fill(); x.stroke(); }
+    }
+    // antenna
+    x.beginPath(); x.moveTo(0.3, -0.62); x.lineTo(0.46, -1); x.lineWidth = 0.05; x.stroke(); x.fillStyle = K.col; x.beginPath(); x.arc(0.46, -1, 0.06, 0, 7); x.fill(); x.lineWidth = 0.045;
+    // corpo a scudo
+    poly(x, small ? [[-0.52, -0.55], [0.52, -0.55], [0.8, 0], [0.42, 0.62], [-0.42, 0.62], [-0.8, 0]] : [[-0.6, -0.68], [0.6, -0.68], [0.9, -0.12], [0.72, 0.5], [0.3, 0.84], [-0.3, 0.84], [-0.72, 0.5], [-0.9, -0.12]]);
+    x.fillStyle = metal(-0.7, 0.85); x.fill(); x.stroke();
+    // lastra sopra, prese d'aria, righe colorate
+    poly(x, [[-0.46, -0.6], [0.46, -0.6], [0.56, -0.3], [-0.56, -0.3]]); x.fillStyle = 'rgba(255,255,255,.14)'; x.fill();
+    x.fillStyle = K.col; for (const s of [-1, 1]) { poly(x, [[s * 0.6, -0.2], [s * 0.76, -0.1], [s * 0.62, 0.34], [s * 0.5, 0.3]]); x.fill(); }
+    x.strokeStyle = 'rgba(0,0,0,.55)'; x.lineWidth = 0.035; for (const y of [-0.5, -0.42, -0.34]) { x.beginPath(); x.moveTo(-0.24, y); x.lineTo(0.24, y); x.stroke(); }
+    if (big) { x.fillStyle = metal(-0.9, -0.5); x.strokeStyle = '#0b0f15'; x.lineWidth = 0.045; for (const s of [-1, 1]) { poly(x, [[s * 0.2, -0.86], [s * 0.74, -0.74], [s * 1, -0.2], [s * 0.8, -0.16], [s * 0.56, -0.58], [s * 0.2, -0.66]]); x.fill(); x.stroke(); } }
+    // sede dell'occhio
+    x.beginPath(); x.arc(0, EYE.y, 0.42, 0, 7); x.fillStyle = '#0a0e14'; x.fill(); x.lineWidth = 0.06; x.strokeStyle = hi; x.stroke();
+    x.beginPath(); x.arc(0, EYE.y, 0.3, 0, 7); x.lineWidth = 0.03; x.strokeStyle = K.col; x.stroke();
+  };
+  const n = sheet(PX * 4, PX * 2.4, paint);
+  // la stessa forma tutta bianca: il lampo quando lo colpisci
+  const w = sheet(PX * 4, PX * 2.4, x => { x.save(); x.setTransform(1, 0, 0, 1, 0, 0); x.drawImage(n, 0, 0); x.globalCompositeOperation = 'source-in'; x.fillStyle = '#fff'; x.fillRect(0, 0, n.width, n.height); x.restore(); });
+  return art[kind] = { n, w };
+}
+const blade = () => art.blade || (art.blade = sheet(PX * 1.3, PX * 0.6, x => { x.scale(1, 0.34); const g = x.createRadialGradient(0, 0, 0.05, 0, 0, 0.6); g.addColorStop(0, 'rgba(210,225,240,.15)'); g.addColorStop(1, 'rgba(220,235,250,.4)'); x.beginPath(); x.arc(0, 0, 0.6, 0, 7); x.fillStyle = g; x.fill(); x.fillStyle = 'rgba(25,32,42,.75)'; x.fillRect(-0.58, -0.09, 1.16, 0.18); }));
+const puff = () => art.puff || (art.puff = sheet(PX, PX, x => { const g = x.createRadialGradient(0, 0, 0, 0, 0, 0.5); g.addColorStop(0, 'rgba(70,72,78,.6)'); g.addColorStop(1, 'rgba(70,72,78,0)'); x.fillStyle = g; x.fillRect(-0.5, -0.5, 1, 1); }));
 
 export function rotMatrix(alpha, beta, gamma) {
   const x = beta * DEG, y = gamma * DEG, z = alpha * DEG;
@@ -58,6 +119,9 @@ export class Drones {
     this.fx = [];
     this.shieldUntil = 0;
     this.odUntil = 0;
+    // disegni pronti prima della prima ondata: il primo drone non fa inceppare il gioco
+    for (const k in KINDS) { body(k); glow(KINDS[k].col); }
+    blade(); puff(); glow('#ffb347'); glow('#ff3355');
     this.running = true;
     this.waveAt = performance.now() + 1500;
     this.banner = { text: 'Preparati…', until: performance.now() + 1500 };
@@ -100,21 +164,23 @@ export class Drones {
 
   spawnWave(fi) {
     this.wave++;
-    const n = Math.min(2 + this.wave, 8);
+    const n = Math.min(2 + Math.floor(this.wave * 0.75), 7);
     const az0 = Math.atan2(fi.fw[0], fi.fw[1]);
     const sp = 1 + this.wave * 0.12;
     for (let i = 0; i < n; i++) {
+      // dalla seconda ondata le guardie, dalla quarta anche i corazzati (al massimo due)
+      const q = Math.random(), kind = this.wave >= 4 && i < 2 && q < 0.6 ? 'corazzato' : this.wave >= 2 && q < 0.5 ? 'guardia' : 'scout', K = KINDS[kind];
       const d = {
+        kind, K, max: K.hp, hp: K.hp, motor: [1, 1], tilt: 0, hitAt: 0, critAt: 0, bar: 1, smokeAt: 0,
         id: Math.random(),
         az: az0 + (Math.random() * 2 - 1) * (this.gyro ? 110 : 40) * DEG,
         el: (Math.random() * 30 - 5) * DEG,
-        vaz: (Math.random() < 0.5 ? -1 : 1) * (0.08 + Math.random() * 0.18) * sp,
+        vaz: (Math.random() < 0.5 ? -1 : 1) * (0.08 + Math.random() * 0.18) * sp * K.sp,
         ph: Math.random() * 6,
-        hp: this.wave >= 4 && Math.random() < 0.35 ? 2 : 1,
         nextAtk: 3 + Math.random() * 6 / sp,
         charge: 0,
         sx: Math.random(), sy: 0.2 + Math.random() * 0.5,
-        vx: (Math.random() * 2 - 1) * 0.12 * sp, vy: (Math.random() * 2 - 1) * 0.08 * sp,
+        vx: (Math.random() * 2 - 1) * 0.12 * sp * K.sp, vy: (Math.random() * 2 - 1) * 0.08 * sp * K.sp,
         spin: 0,
       };
       this.drones.push(d);
@@ -131,33 +197,68 @@ export class Drones {
     if (gk === 'flash') for (const d of this.drones) { d.charge = 0; d.nextAtk += 3; }
   }
 
-  // colpo nel punto pt dello schermo (centro, punto sparso se non miri, o punto toccato)
-  fire(tol = 1, pt = null, tap = false) {
+  // che cosa c'è del drone in quel punto dello schermo: 'eye', 'm0', 'm1' (motori), 'body' o niente.
+  // pad: margine in pixel
+  part(d, px, py, pad) {
+    const r = d.rad, c = Math.cos(-d.tilt), s = Math.sin(-d.tilt), X = px - d.scr.x, Y = py - d.scr.y, x = (X * c - Y * s) / r, y = (X * s + Y * c) / r, p = pad / r;
+    if (Math.hypot(x - EYE.x, y - EYE.y) <= EYE.r + p * 0.5) return 'eye';
+    // il corpo arriva fin dove comincia il braccio: lì in mezzo non è motore
+    if (Math.abs(x) > 0.8) for (const i of [0, 1]) { const u = (x - (i ? 1 : -1) * MOTOR.x) / (MOTOR.rx + p), v = (y - MOTOR.y) / (MOTOR.ry + p); if (u * u + v * v <= 1) return 'm' + i; }
+    return Math.hypot(x, y) <= 0.88 + p || (Math.abs(x) <= 1.2 && y > -0.34 - p && y < 0.05 + p) ? 'body' : null;
+  }
+
+  // colpo nel punto pt dello schermo (centro, punto sparso se non miri, o punto toccato).
+  // Restituisce { id, dmg, crit, kill, broke } o false
+  fire(tol = 1, pt = null, tap = false, wk = 'impulso') {
     if (!this.running) return false;
     const fi = this.last;
     if (!fi) return false;
-    let best = null, bd = Infinity;
+    const now = performance.now(), px = pt ? pt.x : fi.W / 2, py = pt ? pt.y : fi.H / 2;
+    let best = null, part = null, bd = Infinity;
     for (const d of this.drones) {
       if (!d.scr || !d.scr.vis) continue;
-      const px = pt ? pt.x : fi.W / 2, py = pt ? pt.y : fi.H / 2;
       const dist = Math.hypot(d.scr.x - px, d.scr.y - py);
-      const lim = d.rad * (tap ? 1.4 : 1.25 * tol);
-      if (dist < lim && dist < bd) { bd = dist; best = d; }
+      if (dist > d.rad * 2.4 + 30 || dist >= bd) continue;
+      // un piccolo margine; col dito (senza giroscopio) un po' di più
+      const q = this.part(d, px, py, tap ? Math.max(8, d.rad * 0.3) : 3 + 3 * tol);
+      if (q) { bd = dist; best = d; part = q; }
     }
     if (!best) return false;
-    best.hp -= performance.now() < this.odUntil ? 2 : 1;
-    if (best.hp <= 0) {
-      this.drones = this.drones.filter(d => d !== best);
-      this.kills++;
-      this.score += 100 + Math.round(best.charge * 100) + this.wave * 10;
-      this.fx.push({ x: best.scr.x, y: best.scr.y, t: performance.now(), r: best.rad });
-      sfx.boom();
-      if (!this.drones.length) this.waveAt = performance.now() + 2200;
-    } else {
-      best.charge = 0;
-      best.nextAtk += 2;
+    const d = best, m = part === 'm0' ? 0 : part === 'm1' ? 1 : -1, alive = m >= 0 && d.motor[m] > 0;
+    const base = weaponDamage(wk, d.kind === 'scout' ? 0.12 : 0.2) * (now < this.odUntil ? 2 : 1);
+    const crit = part === 'eye' || alive, dmg = Math.min(d.hp, Math.round(base * (part === 'eye' ? EYE.k : alive ? MOTOR.k : 1)));
+    const out = { id: d.id, dmg, crit, kill: false, broke: false };
+    d.hp -= dmg;
+    d.hitAt = now;
+    if (crit) d.critAt = now;
+    if (alive && (d.motor[m] -= dmg / (d.max * MOTOR.hp)) <= 0) {
+      // motore rotto: pende da quella parte e va piano
+      d.motor[m] = 0;
+      out.broke = d.hp > 0;
+      for (const k of ['vaz', 'vx', 'vy']) d[k] *= 0.55;
+      this.boom(d.scr.x + (m ? 1 : -1) * d.rad * MOTOR.x, d.scr.y + d.rad * MOTOR.y, d.rad * 0.45, '#ffb347');
     }
-    return true;
+    if (d.hp <= 0) {
+      out.kill = true;
+      this.drones = this.drones.filter(q => q !== d);
+      this.kills++;
+      this.score += d.K.pts + Math.round(d.charge * 100) + (crit ? 50 : 0) + this.wave * 10;
+      this.boom(d.scr.x, d.scr.y, d.rad, d.K.col, true);
+      sfx.boom();
+      if (!this.drones.length) this.waveAt = now + 2200;
+    } else if (part === 'eye' && d.charge > 0) {
+      // colpito nell'occhio mentre carica: lo sparo salta
+      d.charge = 0;
+      d.nextAtk = 2 + Math.random() * 2;
+    }
+    return out;
+  }
+
+  // scoppio: bagliore, anello e (big) pezzi che volano
+  boom(x, y, r, col, big = false) {
+    const bits = [];
+    for (let i = 0; i < (big ? 9 : 4); i++) { const a = Math.random() * 7, v = r * (2 + Math.random() * 4); bits.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - r * 2, a, va: (Math.random() - 0.5) * 20, l: r * (0.12 + Math.random() * 0.25) }); }
+    this.fx.push({ x, y, t: performance.now(), r, col, bits, big, ms: big ? 650 : 400 });
   }
 
   frame(dt, ctx, W, H) {
@@ -173,7 +274,7 @@ export class Drones {
         d.az += d.vaz * dt;
         const el = d.el + Math.sin(now / 900 + d.ph) * 4 * DEG;
         d.scr = this.project(dirOf(d.az, el), fi);
-        d.rad = Math.max(18, fi.f * 0.07);
+        d.rad = Math.max(16, fi.f * 0.062 * d.K.size);
       } else {
         d.sx += d.vx * dt; d.sy += d.vy * dt;
         if (d.sx < 0.08 || d.sx > 0.92) d.vx *= -1;
@@ -181,7 +282,7 @@ export class Drones {
         d.sx = Math.min(0.92, Math.max(0.08, d.sx));
         d.sy = Math.min(0.7, Math.max(0.15, d.sy));
         d.scr = { x: d.sx * W, y: d.sy * H + Math.sin(now / 700 + d.ph) * 8, vis: true };
-        d.rad = Math.max(22, Math.min(W, H) * 0.07);
+        d.rad = Math.max(20, Math.min(W, H) * 0.075 * d.K.size);
       }
       // attacco
       if (d.charge > 0) {
@@ -190,7 +291,7 @@ export class Drones {
           d.charge = 0;
           d.nextAtk = 3 + Math.random() * 5 / (1 + this.wave * 0.1);
           if (now < this.shieldUntil) { sfx.blocked(); continue; }
-          this.hp -= 12;
+          this.hp -= d.K.dmg;
           this.onHurt();
           sfx.hurt();
           buzz(150);
@@ -212,20 +313,7 @@ export class Drones {
       if (d.scr.vis) this.drawDrone(ctx, d.scr.x, d.scr.y, d.rad, d, now);
       else if (d.charge > 0 || !this.drones.some(o => o.scr.vis)) this.drawArrow(ctx, d, W, H, now);
     }
-    this.fx = this.fx.filter(e => now - e.t < 500);
-    for (const e of this.fx) {
-      const k = (now - e.t) / 500;
-      ctx.beginPath();
-      ctx.arc(e.x, e.y, e.r * (1 + k * 2), 0, Math.PI * 2);
-      ctx.strokeStyle = `rgba(255,210,80,${1 - k})`;
-      ctx.lineWidth = 6 * (1 - k) + 1;
-      ctx.stroke();
-      for (let i = 0; i < 8; i++) {
-        const a = (i / 8) * Math.PI * 2;
-        ctx.fillStyle = `rgba(255,120,60,${1 - k})`;
-        ctx.fillRect(e.x + Math.cos(a) * e.r * k * 2.4 - 3, e.y + Math.sin(a) * e.r * k * 2.4 - 3, 6, 6);
-      }
-    }
+    this.drawFx(ctx, dt, now);
     if (this.banner && now < this.banner.until) {
       ctx.font = '700 34px "Chakra Petch", system-ui, sans-serif';
       ctx.textAlign = 'center';
@@ -238,67 +326,60 @@ export class Drones {
   }
 
   drawDrone(ctx, x, y, r, d, now) {
+    const K = d.K, B = body(d.kind), k = r / PX, charging = d.charge > 0;
+    // pende quando gira e quando ha perso un motore
+    const lean = (d.motor[0] > 0 ? 0 : -0.3) + (d.motor[1] > 0 ? 0 : 0.3) + Math.sin(now / 600 + d.ph) * 0.05;
+    d.tilt += (lean - d.tilt) * 0.12;
     ctx.save();
     ctx.translate(x, y);
-    // bracci e rotori
-    ctx.strokeStyle = '#2b3442';
-    ctx.lineWidth = r * 0.16;
-    ctx.lineCap = 'round';
-    for (const s of [-1, 1]) {
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(s * r * 1.25, -r * 0.45);
-      ctx.stroke();
-      ctx.save();
-      ctx.translate(s * r * 1.25, -r * 0.5);
-      ctx.scale(1, 0.28);
-      ctx.beginPath();
-      ctx.arc(0, 0, r * 0.62, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(200,220,240,.35)';
-      ctx.fill();
-      ctx.rotate(d.spin * s);
-      ctx.fillStyle = 'rgba(30,40,50,.8)';
-      ctx.fillRect(-r * 0.6, -r * 0.07, r * 1.2, r * 0.14);
-      ctx.restore();
-    }
-    // corpo
-    const g = ctx.createRadialGradient(-r * 0.3, -r * 0.35, r * 0.1, 0, 0, r);
-    g.addColorStop(0, '#f2f5f8');
-    g.addColorStop(0.55, '#a9b6c6');
-    g.addColorStop(1, '#4a5768');
-    ctx.beginPath();
-    ctx.arc(0, 0, r * 0.8, 0, Math.PI * 2);
-    ctx.fillStyle = g;
-    ctx.fill();
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = '#1d2430';
-    ctx.stroke();
-    // occhio
-    const charging = d.charge > 0;
-    const pulse = charging ? 0.6 + 0.4 * Math.sin(now / (60 - d.charge * 40)) : 1;
-    ctx.beginPath();
-    ctx.arc(0, r * 0.08, r * 0.36, 0, Math.PI * 2);
-    ctx.fillStyle = '#111821';
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(0, r * 0.08, r * 0.22, 0, Math.PI * 2);
-    ctx.fillStyle = charging ? `rgba(255,${Math.round(60 * pulse)},70,1)` : '#35d6f0';
-    ctx.shadowColor = charging ? '#ff3355' : '#35d6f0';
-    ctx.shadowBlur = 18 * pulse;
-    ctx.fill();
-    ctx.shadowBlur = 0;
-    if (d.hp > 1) {
-      ctx.beginPath();
-      ctx.arc(0, 0, r * 0.95, 0, Math.PI * 2);
-      ctx.strokeStyle = '#ffc940';
-      ctx.lineWidth = 3;
-      ctx.stroke();
-    }
+    ctx.rotate(d.tilt);
+    ctx.imageSmoothingQuality = 'medium';
+    const put = (c, px, py, s = 1, sx = 1) => ctx.drawImage(c, px * r - c.width * k * s * sx / 2, py * r - c.height * k * s / 2, c.width * k * s * sx, c.height * k * s);
+    put(B.n, 0, 0);
+    // eliche: si vedono larghe e strette mentre girano
+    for (const i of [0, 1]) if (d.motor[i] > 0) put(blade(), (i ? 1 : -1) * MOTOR.x, MOTOR.y - 0.12, 1, 0.55 + 0.45 * Math.abs(Math.cos(d.spin * (1.1 + i * 0.13))));
+    // lampo bianco del colpo
+    const f = 1 - (now - d.hitAt) / 110;
+    if (f > 0) { ctx.globalAlpha = 0.75 * f; put(B.w, 0, 0); ctx.globalAlpha = 1; }
+    // occhio: luce fissa, rossa e sempre più grande mentre carica
+    put(glow(charging ? '#ff3355' : K.col), EYE.x, EYE.y, charging ? 0.42 + d.charge * 0.35 + 0.06 * Math.sin(now / 45) : 0.36);
     if (charging) {
       ctx.beginPath();
-      ctx.arc(0, 0, r * 1.15, -Math.PI / 2, -Math.PI / 2 + d.charge * Math.PI * 2);
+      ctx.arc(0, EYE.y * r, r * 0.46, -Math.PI / 2, -Math.PI / 2 + d.charge * Math.PI * 2);
       ctx.strokeStyle = '#ff3355';
-      ctx.lineWidth = 5;
+      ctx.lineWidth = Math.max(3, r * 0.09);
+      ctx.stroke();
+    }
+    ctx.restore();
+    // motore rotto o quasi abbattuto: fuma
+    const broken = d.motor[0] <= 0 ? -1 : d.motor[1] <= 0 ? 1 : 0;
+    if ((broken || d.hp < d.max * 0.35) && now - d.smokeAt > 90) { d.smokeAt = now; this.fx.push({ smoke: true, x: x + broken * r * MOTOR.x, y: y - r * 0.3, t: now, r: r * 0.5, ms: 600 }); }
+    // vita: compare appena lo colpisci; la parte chiara mostra quanto gli hai appena tolto
+    const h = d.hp / d.max;
+    d.bar += (h - d.bar) * 0.1;
+    if (h >= 1) return;
+    const w = r * 1.9, bh = Math.max(4, r * 0.1), bx = x - w / 2, by = y - r * 1.25;
+    ctx.fillStyle = 'rgba(6,9,14,.75)'; ctx.fillRect(bx - 1.5, by - 1.5, w + 3, bh + 3);
+    ctx.fillStyle = '#fff'; ctx.fillRect(bx, by, w * Math.max(h, d.bar), bh);
+    ctx.fillStyle = h > 0.5 ? '#3ee08f' : h > 0.25 ? '#ffc940' : '#ff3b5c'; ctx.fillRect(bx, by, w * h, bh);
+  }
+
+  drawFx(ctx, dt, now) {
+    if (!this.fx.length) return;
+    this.fx = this.fx.filter(e => now - e.t < e.ms);
+    ctx.save();
+    for (const e of this.fx) {
+      const k = (now - e.t) / e.ms, put = (c, r) => ctx.drawImage(c, e.x - r, e.y - r, r * 2, r * 2);
+      if (e.smoke) { ctx.globalAlpha = 1 - k; e.y -= 40 * dt; put(puff(), e.r * (0.6 + k)); continue; }
+      ctx.globalAlpha = 1 - k;
+      put(glow('#ffb347'), e.r * (1.2 + k * 1.6));
+      if (e.big && k < 0.4) { ctx.globalAlpha = 1 - k / 0.4; put(glow(e.col), e.r * 2.4 * (0.5 + k)); }
+      ctx.globalAlpha = 1 - k;
+      ctx.beginPath(); ctx.arc(e.x, e.y, e.r * (0.8 + k * 2), 0, 7);
+      ctx.strokeStyle = e.col; ctx.lineWidth = e.r * 0.12 * (1 - k) + 0.5; ctx.stroke();
+      ctx.lineWidth = Math.max(2, e.r * 0.09); ctx.strokeStyle = '#2a323e';
+      ctx.beginPath();
+      for (const b of e.bits) { b.vy += e.r * 14 * dt; b.x += b.vx * dt; b.y += b.vy * dt; b.a += b.va * dt; const c = Math.cos(b.a) * b.l, s = Math.sin(b.a) * b.l; ctx.moveTo(b.x - c, b.y - s); ctx.lineTo(b.x + c, b.y + s); }
       ctx.stroke();
     }
     ctx.restore();
