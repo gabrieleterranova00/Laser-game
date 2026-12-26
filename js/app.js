@@ -1,20 +1,20 @@
-import { Net } from './net.js?v=67';
-import { Host, loadSavedHost, clearSavedHost } from './host.js?v=67';
-import { Camera } from './camera.js?v=67';
-import { Vision, NO_EYE } from './detect.js?v=67';
-import { Drones } from './drones.js?v=67';
-import { Arena } from './arena.js?v=67';
-import { WeaponView } from './weapon.js?v=67';
-import { Chi } from './chi.js?v=67';
-import { Abiti, clothes, remember, pick } from './abiti.js?v=67';
-import { Geo, makeKeys, seal } from './geo.js?v=67';
-import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=67';
-import { Defuser } from './defuser.js?v=67';
-import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=67';
+import { Net } from './net.js?v=68';
+import { Host, loadSavedHost, clearSavedHost } from './host.js?v=68';
+import { Camera } from './camera.js?v=68';
+import { Vision, NO_EYE } from './detect.js?v=68';
+import { Drones } from './drones.js?v=68';
+import { Arena } from './arena.js?v=68';
+import { WeaponView } from './weapon.js?v=68';
+import { Chi } from './chi.js?v=68';
+import { Abiti, clothes, remember, pick } from './abiti.js?v=68';
+import { Geo, makeKeys, seal } from './geo.js?v=68';
+import { RoomSense, prepareRooms, roomOverlap } from './rooms.js?v=68';
+import { Defuser } from './defuser.js?v=68';
+import { sfx, buzz, haptic, hapticSurface, unlockAudio } from './audio.js?v=68';
 import {
   WEAPONS, GADGETS, DROPS, MODES, MARKER_COLORS, TEAM_COLORS, TEAM_NAMES, ZOMBIE_COLOR, MAX_PLAYERS, BOMB, DM_TIME, teamMode,
   headDamage, weaponDamage, esc, uid, roomCode, fmtTime,
-} from './data.js?v=67';
+} from './data.js?v=68';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -741,7 +741,7 @@ function renderMySetup() {
   h += `<h4>Arma</h4><div class="picks">${Object.entries(WEAPONS).map(([k, w]) => `
     <button class="pick${A.lo.w === k ? ' on' : ''}" data-act="weapon" data-w="${k}">
       <b>${w.name}</b><span>${w.desc}</span>
-      <span class="stats-mini">Danno<i style="--w:${Math.round(Math.sqrt(w.dmg / 200) * 100)}%"></i>Velocità<i style="--w:${Math.min(100, Math.round(Math.sqrt(105 / w.rate) * 100))}%"></i>Colpi<i style="--w:${Math.round((w.mag / 30) * 100)}%"></i></span>
+      <span class="stats-mini">Danno<i style="--w:${Math.round(Math.sqrt(w.dmg / 200) * 100)}%"></i>Velocità<i style="--w:${Math.min(100, Math.round(Math.sqrt(105 / w.rate) * 100))}%"></i>Colpi<i style="--w:${Math.round((w.mag / 50) * 100)}%"></i></span>
     </button>`).join('')}</div>`;
   h += `<h4>Gadget: scegline 2</h4><div class="gad-picks">${Object.entries(GADGETS).map(([k, g]) => `
     <button class="gad-pick${A.lo.g.includes(k) ? ' on' : ''}" data-act="gadget" data-g="${k}">${icon(k)}<span><b>${g.name}</b><span>${g.desc}</span></span></button>`).join('')}</div>`;
@@ -3297,7 +3297,7 @@ window.addEventListener('beforeunload', () => {
 // ---------------------------------------------------------------- versione
 // Il telefono tiene in memoria la pagina per un po': se online c'è una versione più nuova, la
 // ricarico con un indirizzo diverso, così arriva quella giusta. Mai durante una partita.
-const APP_VERSION = 67;
+const APP_VERSION = 68;
 async function checkUpdate() {
   if (A.camMode || A.room) return;
   try {
